@@ -33,7 +33,7 @@ services:
       retries: 5
 
   app:
-    image: ghcr.io/jkweks/forgedesk3dev:latest
+    image: ghcr.io/vos-apps/forgedesk3dev:latest
     container_name: forgedesk_app
     restart: unless-stopped
     working_dir: /var/www/html
@@ -120,7 +120,7 @@ services:
       - forgedesk_network
 
   queue:
-    image: ghcr.io/jkweks/forgedesk3dev:latest
+    image: ghcr.io/vosapps/forgedesk3dev:latest
     container_name: forgedesk_queue
     restart: unless-stopped
     working_dir: /var/www/html

@@ -1,8 +1,8 @@
 name: Build and Publish Field App Images
 
 # Publishes the field app (node server + its Postgres) to GHCR when a release is published.
-#   ghcr.io/jkweks/forgedesk-field-app:<version|latest>
-#   ghcr.io/jkweks/forgedesk-field-db:<version|latest>
+#   ghcr.io/vos-apps/forgedesk-field-app:<version|latest>
+#   ghcr.io/vos-apps/forgedesk-field-db:<version|latest>
 # Pull on the field server with field-app/docker-compose.prod.yml.
 on:
   release:
@@ -11,7 +11,7 @@ on:
 
 env:
   REGISTRY: ghcr.io
-  OWNER: jkweks
+  OWNER: vos-apps
 
 jobs:
   build-and-push:
