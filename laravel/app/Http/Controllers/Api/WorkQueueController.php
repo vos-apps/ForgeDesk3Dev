@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Models\CompanyCalendarEvent;
 use App\Models\FdScheduleEntry;
 use App\Models\FdUser;
 use App\Models\FdStageLog;
@@ -197,6 +198,11 @@ class WorkQueueController extends Controller
                     'start_quarter' => $e->start_quarter,
                     'end_quarter' => $e->end_quarter,
                 ])->values(),
+            // Holidays / meeting days the schedule shades (and skips when sizing a new bar)
+            'calendar_events' => CompanyCalendarEvent::where('affects_work', true)
+                ->where('end_date', '>=', today()->subYear())
+                ->orderBy('start_date')->orderBy('start_quarter')
+                ->get(),
             // Per-operator planning windows; an operator without one uses the work order's planned dates
             'operator_windows' => FdWoOperatorSchedule::whereIn('work_order_id', $workOrders->pluck('id'))
                 ->get()

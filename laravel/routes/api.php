@@ -349,6 +349,13 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::patch('/company-locations/{companyLocation}', [CompanyLocationController::class, 'update'])->middleware('permission:settings.edit');
         Route::delete('/company-locations/{companyLocation}', [CompanyLocationController::class, 'destroy'])->middleware('permission:settings.edit');
 
+        // Company calendar, edited under Admin (holidays / meeting days shaded on the queues). Any signed-in user can read it.
+        $cal = \App\Http\Controllers\Api\CompanyCalendarEventController::class;
+        Route::get('/calendar-events', [$cal, 'index']);
+        Route::post('/calendar-events', [$cal, 'store'])->middleware('permission:calendar.manage');
+        Route::patch('/calendar-events/{id}', [$cal, 'update'])->middleware('permission:calendar.manage');
+        Route::delete('/calendar-events/{id}', [$cal, 'destroy'])->middleware('permission:calendar.manage');
+
         // Company-wide settings (branding)
         Route::get('/company-settings', [CompanySettingController::class, 'show'])->middleware('permission:settings.view');
         Route::post('/company-settings/logo', [CompanySettingController::class, 'uploadLogo'])->middleware('permission:settings.edit');

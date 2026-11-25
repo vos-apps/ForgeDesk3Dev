@@ -272,6 +272,7 @@
 @endsection
 
 @push('scripts')
+@include('partials.company-calendar-js')
 <script>
 const API = (p, o = {}) => fetch('/api/v1' + p, {
   ...o,
@@ -834,7 +835,7 @@ function wqRenderCalendar() {
     ${weekTable(days.filter(d => wqYmd(d) < wk2))}
     <div style="height:.75rem"></div>
     ${weekTable(days.filter(d => wqYmd(d) >= wk2))}
-    <div class="small mt-2">Bars span planned start → planned completion in 2-hour blocks (or sit on the due date). <span style="color:#d63939">Red</span> = past its end date; dashed = waiting on an earlier step; green = assist; yellow = note.
+    <div class="small mt-2">Bars span planned start → planned completion in 2-hour blocks (or sit on the due date). <span style="color:#d63939">Red</span> = past its end date; dashed = waiting on an earlier step; green = assist; yellow = note; purple hatching = holiday / meeting.
     ${unassignedList ? `<br>Unassigned: ${esc(unassignedList)}` : ''}
     ${unscheduled.size ? `<br>No dates set (not shown): ${esc([...unscheduled].join(', '))}` : ''}</div>`;
 }
@@ -863,12 +864,16 @@ const wqFromAbs = a => ({ d: new Date(Math.floor(a / 4) * 86400000).toISOString(
 // Work content -> schedule length in quarters: hours rounded to the nearest 2h block (24h = 12 quarters = 3 days)
 const wqSchedQuarters = est => est ? Math.max(1, Math.round(est / 120)) : 4;
 // Last slot of a block of n quarters starting at `start`, stepping over Sat/Sun when weekends are hidden
+// and over holiday / meeting time. Starting on blocked time is deliberate, so that first day counts as worked.
 function wqEndFrom(start, n, skipWeekends) {
   let pos = start, left = n - 1;
+  const blocked = a => { const { d, q } = wqFromAbs(a); return ccQuarterBlocked(wqData?.calendar_events, d, q, 'work'); };
+  const startBlocked = blocked(start);
   while (left > 0) {
     pos++;
     const g = new Date(Math.floor(pos / 4) * 86400000).getUTCDay();
     if (skipWeekends && (g === 0 || g === 6)) continue;
+    if (blocked(pos) && !(startBlocked && Math.floor(pos / 4) === Math.floor(start / 4))) continue;
     left--;
   }
   return pos;
@@ -886,8 +891,10 @@ function wqWeekGrid(wkDays, opRows, entries, o) {
     const colFrom = k => { for (let i = 0; i < n; i++) if (keys[i] >= k) return i; return n; };
     const colTo = k => { for (let i = n - 1; i >= 0; i--) if (keys[i] <= k) return i; return -1; };
     const cols = `grid-template-columns: 8rem repeat(${n}, minmax(0, 1fr))`;
+    const events = wqData?.calendar_events || [];
+    const tags = k => ccEventsOn(events, k, 'work').map(ev => `<span class="cc-tag" title="${esc(ccText(ev))}">${esc(ccText(ev))}</span>`).join('');
     const head = `<div class="wq-sg-head" style="${cols}"><div>Week of ${fmt(keys[0])}</div>${wkDays.map((d, i) =>
-      `<div class="${wk(d)}${keys[i] === today ? ' today' : ''}">${d.toLocaleDateString([], { weekday: 'short' })}<br>${fmt(keys[i])}</div>`).join('')}</div>`;
+      `<div class="${wk(d)}${keys[i] === today ? ' today' : ''}">${d.toLocaleDateString([], { weekday: 'short' })}<br>${fmt(keys[i])}${tags(keys[i])}</div>`).join('')}</div>`;
 
     const body = opRows.map(r => {
       const bars = [];
@@ -920,7 +927,7 @@ function wqWeekGrid(wkDays, opRows, entries, o) {
       for (let l = 1; l <= lanes; l++) keys.forEach((k, i) => cells.push(
         `<div class="cell ${wk(wkDays[i])}${k === today ? ' today' : ''}" style="grid-row:${l};grid-column:${i + 2}"${!o.interactive ? '' : ` data-op="${r.opId}" data-day="${k}" data-lane="${l}"
           ondragover="wqSchedOver(event)" ondragleave="wqSchedLeave(event)" ondrop="wqSchedDrop(event, ${r.opId}, '${k}')"
-          oncontextmenu="wqSchedCellMenu(event, ${r.opId}, '${k}')"`}></div>`));
+          oncontextmenu="wqSchedCellMenu(event, ${r.opId}, '${k}')"`}>${ccStrips(events, k, 'work')}</div>`));
       const barHtml = placed.map(b => {
         let i = -1;
         if (o.interactive) { o.reg.push({ kind: b.kind, ref: b.ref, keys: keys.slice(b.a, b.b + 1), opId: r.opId }); i = o.reg.length - 1; }
@@ -938,7 +945,7 @@ function wqWeekGrid(wkDays, opRows, entries, o) {
       return `<div class="wq-sg-row" style="${cols}"><div class="op" style="grid-row:1 / span ${lanes};grid-column:1">${esc(r.title)}</div>${cells.join('')}${barHtml}</div>`;
     }).join('');
     // Blank rows to pencil in by hand (print only)
-    const blank = (o.extraRows || []).map(n => `<div class="wq-sg-row" style="${cols}"><div class="op">${esc(n)}</div>${keys.map((k, i) => `<div class="cell ${wk(wkDays[i])}" style="grid-row:1;grid-column:${i + 2}"></div>`).join('')}</div>`).join('');
+    const blank = (o.extraRows || []).map(n => `<div class="wq-sg-row" style="${cols}"><div class="op">${esc(n)}</div>${keys.map((k, i) => `<div class="cell ${wk(wkDays[i])}" style="grid-row:1;grid-column:${i + 2}">${ccStrips(events, k, 'work')}</div>`).join('')}</div>`).join('');
     return `<div class="wq-sg${o.interactive ? '' : ' print'}">${head}${body}${blank}</div>`;
 }
 
@@ -1000,7 +1007,7 @@ function wqRenderSchedule() {
       <div class="wq-sched-panel" ondragover="wqSchedOver(event)" ondragleave="wqSchedLeave(event)" ondrop="wqSchedDropPanel(event)"><div class="subheader mb-2">Unassigned (${panel.length}) <span class="text-secondary fw-normal">· drop here to unassign</span></div>${panelHtml}</div>
       <div class="flex-grow-1" style="min-width:0">${trayHtml}
         <div class="wq-sched-wrap">${weekBlock(days.filter(d => wqYmd(d) < wk2))}${weekBlock(days.filter(d => wqYmd(d) >= wk2))}</div>
-        <div class="small text-secondary">${fmt(first)} – ${fmt(last)} · <span class="text-danger">Red</span> = past its end date; dashed = waiting on an earlier step; green = assist; yellow = note. Right-click a bar or a day for more.</div>
+        <div class="small text-secondary">${fmt(first)} – ${fmt(last)} · <span class="text-danger">Red</span> = past its end date; dashed = waiting on an earlier step; green = assist; yellow = note; purple hatching = holiday / meeting (still schedulable; newly sized bars skip it). Right-click a bar or a day for more.</div>
       </div></div>`;
 }
 let wqSchedReg = [];
@@ -1098,7 +1105,8 @@ function wqSchedPreview(e, cell) {
   });
   if (endCell) {
     endCell.classList.add('drop-end');
-    const len = (span.e - span.s + 1) * 2;
+    const autoSized = d.mode === 'move' && !['assist', 'note'].includes(d.kind) && !(d.kind === 'wo' && d.ref.end);
+    const len = (autoSized ? wqSchedQuarters(d.ref.estMin) : span.e - span.s + 1) * 2;
     endCell.dataset.tip = `${len}h · ends ` + new Date(E.d + 'T00:00:00').toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' })
       + (E.q < 3 ? ` after ${(E.q + 1) * 2}h` : '');
   }

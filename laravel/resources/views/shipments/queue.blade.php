@@ -10,6 +10,7 @@
 .sq-day.weekend { background:var(--tblr-bg-surface-secondary); }
 .sq-day.today { background:var(--tblr-primary-lt); }
 .sq-day.past { background:var(--tblr-bg-surface-secondary); }
+.sq-event { margin-bottom:4px; padding:.15rem .35rem; border:1px solid #ae3ec9; border-radius:var(--tblr-border-radius-sm); background-color:var(--tblr-bg-surface); font-size:.75rem; font-weight:600; line-height:1.2; }
 .sq-day.drop-hover, .sq-panel.drop-hover { outline:2px dashed var(--tblr-primary); outline-offset:-2px; background:var(--tblr-primary-lt); }
 .sq-card { display:block; padding:.3rem .45rem; margin-bottom:4px; border:1px solid var(--tblr-border-color); border-left:4px solid var(--tblr-secondary); border-radius:var(--tblr-border-radius-sm); background:var(--tblr-bg-surface); color:inherit; text-decoration:none; font-size:.8rem; line-height:1.25; }
 .sq-card[draggable=true] { cursor:grab; }
@@ -53,7 +54,7 @@
         <button class="btn btn-sm btn-outline-secondary" onclick="sqShift(7)"><i class="ti ti-chevron-right"></i></button>
         <button class="btn btn-sm btn-outline-secondary" onclick="sqToday()">Today</button>
         <input type="text" id="sq-search" class="form-control form-control-sm" style="width:14rem" placeholder="Search shipment, job, destination…" oninput="sqRender()" autocomplete="off">
-        <span class="text-secondary small ms-2">Drag a shipment onto a day to set its ship date, or onto "Not scheduled" to clear it. Shipments that have left can't be moved. Right-click a day to request a shipment; dashed yellow cards are requests awaiting approval.</span>
+        <span class="text-secondary small ms-2">Drag a shipment onto a day to set its ship date, or onto "Not scheduled" to clear it. Shipments that have left can't be moved. Right-click a day to request a shipment; dashed yellow cards are requests awaiting approval. Purple marks holidays and meetings.</span>
       </div>
     </div>
   </div>
@@ -71,8 +72,9 @@
 @push('scripts')
 @include('fleet._js')
 @include('shipments._js')
+@include('partials.company-calendar-js')
 <script>
-let sqRows = [], sqReqs = [];
+let sqRows = [], sqReqs = [], sqEvents = [];
 let sqDragId = null;
 
 const ymd = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
@@ -91,6 +93,7 @@ async function sqLoad(fromPoll) {
     const d = await authenticatedFetch(`/shipments/queue?from=${days[0]}&to=${days[13]}`);
     sqRows = d.shipments;
     try { sqReqs = await authenticatedFetch('/shipment-requests?status=pending'); } catch (e) { sqReqs = []; }
+    try { sqEvents = await authenticatedFetch(`/calendar-events?from=${days[0]}&to=${days[13]}`); } catch (e) { sqEvents = []; }
     document.getElementById('sq-updated').textContent = 'Updated ' + new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
     sqRender();
   } catch (e) { console.error(e); }
@@ -129,9 +132,13 @@ function sqRender() {
     <div class="cards">${unsched.map(r => sqCard(r)).join('') || '<span class="text-muted small">Nothing waiting for a date.</span>'}</div></div>`;
 
   const dayLabel = d => { const dt = parseYmd(d); return `${dt.toLocaleDateString([], { weekday: 'short' })} <span class="fw-normal">${dt.toLocaleDateString([], { month: 'short', day: 'numeric' })}</span>`; };
+  // Holidays / meetings: all-day ones hatch the whole day, partial ones only their label. Days stay usable.
+  const dayEvents = d => ccEventsOn(sqEvents, d, 'shipping');
+  const eventTags = d => dayEvents(d).map(e => `<div class="sq-event${ccIsPartial(e) ? ' cc-hatch' : ''}" title="${esc(ccText(e) + (e.notes ? ' — ' + e.notes : ''))}"><i class="ti ti-${ccIcon(e)} me-1"></i>${esc(ccText(e))}</div>`).join('');
   const week = (ds, n) => `<div class="sq-grid mb-3">${ds.map(d => `<div class="sq-head${d === todayStr ? ' today' : ''}">${n === 0 && d === ds[0] ? 'This ' : ''}${dayLabel(d)}</div>`).join('')}${ds.map(d => {
     const wk = [0, 6].includes(parseYmd(d).getDay());
-    return `<div class="sq-day${wk ? ' weekend' : ''}${d === todayStr ? ' today' : d < todayStr ? ' past' : ''}" ondragover="sqOver(event)" ondragleave="sqLeave(event)" ondrop="sqDrop(event, '${d}')" oncontextmenu="sqDayMenu(event, '${d}')">${(byDay[d] || []).map(r => sqCard(r)).join('')}${reqsOn(d).map(sqReqCard).join('')}</div>`;
+    const closed = dayEvents(d).some(e => !ccIsPartial(e));
+    return `<div class="sq-day${closed ? ' cc-hatch' : ''}${wk ? ' weekend' : ''}${d === todayStr ? ' today' : d < todayStr ? ' past' : ''}" ondragover="sqOver(event)" ondragleave="sqLeave(event)" ondrop="sqDrop(event, '${d}')" oncontextmenu="sqDayMenu(event, '${d}')">${eventTags(d)}${(byDay[d] || []).map(r => sqCard(r)).join('')}${reqsOn(d).map(sqReqCard).join('')}</div>`;
   }).join('')}</div>`;
   document.getElementById('sq-body').innerHTML = week(days.slice(0, 7), 0) + week(days.slice(7), 1);
   if (typeof applyActionPermissions === 'function') applyActionPermissions();
@@ -259,6 +266,8 @@ async function sqDrop(e, day) {
   row.ship_date = day; sqRender();                           // optimistic; reverted if the server refuses
   try {
     await authenticatedFetch(`/shipments/${id}/schedule`, { method: 'PATCH', body: JSON.stringify({ ship_date: day }) });
+    const marked = day ? ccEventsOn(sqEvents, day, 'shipping') : [];
+    if (marked.length) showNotification(`Scheduled. Note: that day has ${marked.map(ccText).join(', ')}.`, 'warning');
   } catch (err) {
     row.ship_date = before;
     showNotification(err.message || 'Could not reschedule.', 'danger');
