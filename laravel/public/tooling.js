@@ -5,6 +5,7 @@ let machineTooling = [];
 let toolingStatistics = {};
 let compatibleTools = [];
 let searchTimeout = null;
+let pendingInstallToolId = null; // tool chosen via a row's install button
 
 // Load machine tooling data (combined inventory view)
 async function loadMachineTooling() {
@@ -88,7 +89,7 @@ function renderMachineTooling() {
     if (tool.installation_status === 'installed' && tool.installed_locations && tool.installed_locations.length > 0) {
       installedOn = tool.installed_locations.map(loc => {
         const statusIcon = loc.status === 'warning' ? '⚠️' : loc.status === 'needs_replacement' ? '🔴' : '';
-        return `<div>${statusIcon} ${escapeHtml(loc.machine_name)} (${escapeHtml(loc.location_on_machine)})</div>`;
+        return `<div>${statusIcon} ${escapeHtml(loc.machine_name)}</div>`;
       }).join('');
 
       // Show tool life for consumable tools
@@ -175,12 +176,7 @@ function getToolLifeProgressBar(percentage) {
 
 // Quick install tool - opens install modal with tool pre-selected
 function quickInstallTool(productId) {
-  openInstallToolModal();
-  // Select the product immediately (modal elements are already in DOM)
-  const productSelect = document.getElementById('installToolProduct');
-  if (productSelect) {
-    productSelect.value = productId;
-  }
+  openInstallToolModal(null, machineTooling.find(t => t.id === productId) || null);
 }
 
 // View all installations for a tool
@@ -197,7 +193,7 @@ async function viewInstallations(productId) {
   const installationsHtml = tool.installed_locations.map(loc => `
     <div class="card mb-2">
       <div class="card-body">
-        <h5>${escapeHtml(loc.machine_name)} - ${escapeHtml(loc.location_on_machine)}</h5>
+        <h5>${escapeHtml(loc.machine_name)}</h5>
         <p><strong>Status:</strong> ${getToolingStatusBadge(loc.status)}</p>
         ${loc.tool_life_percentage !== null ? `
           <p><strong>Tool Life:</strong> ${getToolLifeProgressBar(loc.tool_life_percentage)} ${loc.tool_life_percentage}%</p>
@@ -213,7 +209,7 @@ async function viewInstallations(productId) {
     <p><strong>Available in Stock:</strong> ${tool.quantity_available}</p>
     <p><strong>Total Installations:</strong> ${tool.installations_count}</p>
     <hr>
-    <h6>Installation Locations:</h6>
+    <h6>Installed On:</h6>
     ${installationsHtml}
   `;
 
@@ -221,15 +217,22 @@ async function viewInstallations(productId) {
 }
 
 // Open install tool modal
-function openInstallToolModal(machineId = null) {
+function openInstallToolModal(machineId = null, tool = null) {
   const modal = document.getElementById('installToolModal');
   const form = document.getElementById('installToolForm');
   form.reset();
 
-  // Populate machine dropdown
+  pendingInstallToolId = tool ? tool.id : null;
+  document.getElementById('installToolProduct').innerHTML = '<option value="">Select Machine First</option>';
+
+  // Populate machine dropdown (only compatible machines when installing a specific tool).
+  // Mirrors the compatible-tools endpoint: untyped machines and unrestricted tools match anything.
+  const types = tool?.compatible_machine_types;
+  const eligibleMachines = machines.filter(m =>
+    !types || !m.machine_type_id || types.map(Number).includes(Number(m.machine_type_id)));
   const machineSelect = document.getElementById('installToolMachine');
   machineSelect.innerHTML = '<option value="">Select Machine</option>' +
-    machines.map(m => `<option value="${m.id}">${escapeHtml(m.name)}</option>`).join('');
+    eligibleMachines.map(m => `<option value="${m.id}">${escapeHtml(m.name)}</option>`).join('');
 
   if (machineId) {
     machineSelect.value = machineId;
@@ -241,6 +244,11 @@ function openInstallToolModal(machineId = null) {
   document.getElementById('installToolDate').valueAsDate = new Date();
 
   showModal(modal);
+}
+
+// Installing only draws stock for consumables; asset tools stay selectable at zero.
+function isOutOfStock(tool) {
+  return tool.tool_type === 'consumable_tool' && tool.quantity_available <= 0;
 }
 
 // Load compatible tools for selected machine
@@ -266,8 +274,13 @@ async function loadCompatibleTools() {
       compatibleTools.map(t => {
         const category = t.categories && t.categories.length > 0 ? ` [${t.categories[0].name}]` : '';
         const qty = t.quantity_available > 0 ? ` (${t.quantity_available} available)` : ' (Out of Stock)';
-        return `<option value="${t.id}" ${t.quantity_available <= 0 ? 'disabled' : ''}>${escapeHtml(t.description)} - ${escapeHtml(t.sku)}${category}${qty}</option>`;
+        return `<option value="${t.id}" ${isOutOfStock(t) ? 'disabled' : ''}>${escapeHtml(t.description)} - ${escapeHtml(t.sku)}${category}${qty}</option>`;
       }).join('');
+
+    const pending = compatibleTools.find(t => t.id === pendingInstallToolId);
+    if (pending && !isOutOfStock(pending)) {
+      productSelect.value = pending.id;
+    }
   } catch (error) {
     console.error('Failed to load compatible tools:', error);
     productSelect.innerHTML = '<option value="">Error loading tools</option>';
@@ -281,7 +294,6 @@ document.getElementById('installToolForm')?.addEventListener('submit', async (e)
   const machineId = document.getElementById('installToolMachine').value;
   const data = {
     product_id: parseInt(document.getElementById('installToolProduct').value),
-    location_on_machine: document.getElementById('installToolLocation').value,
     installed_at: document.getElementById('installToolDate').value,
     installed_by: document.getElementById('installToolBy').value || null,
     notes: document.getElementById('installToolNotes').value || null,
@@ -304,11 +316,15 @@ document.getElementById('installToolForm')?.addEventListener('submit', async (e)
 
 // Open replace tool modal
 async function openReplaceToolModal(toolingId) {
-  const tooling = machineTooling.find(t => t.id === toolingId);
-  if (!tooling) {
-    showNotification('Tool not found', 'danger');
+  let tooling;
+  try {
+    tooling = await authenticatedFetch(`/machine-tooling/${toolingId}`);
+  } catch (error) {
+    console.error('Failed to load installation:', error);
+    showNotification('Failed to load installed tool', 'danger');
     return;
   }
+  hideModal(document.getElementById('toolDetailsModal'));
 
   const modal = document.getElementById('replaceToolModal');
   const form = document.getElementById('replaceToolForm');
@@ -324,7 +340,6 @@ async function openReplaceToolModal(toolingId) {
 
   currentInfo.innerHTML = `
     <p><strong>Machine:</strong> ${escapeHtml(tooling.machine?.name || 'Unknown')}</p>
-    <p><strong>Location:</strong> ${escapeHtml(tooling.location_on_machine)}</p>
     <p><strong>Tool:</strong> ${escapeHtml(tooling.product?.description || 'Unknown')} (${escapeHtml(tooling.product?.sku || '')})</p>
     <p>${lifeInfo}</p>
   `;
@@ -341,11 +356,11 @@ async function openReplaceToolModal(toolingId) {
     select.innerHTML = '<option value="">Select Replacement Tool</option>' +
       tools.map(t => {
         const qty = t.quantity_available > 0 ? ` (${t.quantity_available} available)` : ' (Out of Stock)';
-        return `<option value="${t.id}" ${t.quantity_available <= 0 ? 'disabled' : ''}>${escapeHtml(t.description)} - ${escapeHtml(t.sku)}${qty}</option>`;
+        return `<option value="${t.id}" ${isOutOfStock(t) ? 'disabled' : ''}>${escapeHtml(t.description)} - ${escapeHtml(t.sku)}${qty}</option>`;
       }).join('');
 
     // Pre-select same product if available
-    if (tooling.product_id) {
+    if (tooling.product_id && tools.some(t => t.id === tooling.product_id && !isOutOfStock(t))) {
       select.value = tooling.product_id;
     }
   } catch (error) {
@@ -424,10 +439,6 @@ async function viewToolDetails(toolingId) {
           <td>${escapeHtml(tooling.machine?.name || 'Unknown')}</td>
         </tr>
         <tr>
-          <td><strong>Location on Machine:</strong></td>
-          <td>${escapeHtml(tooling.location_on_machine)}</td>
-        </tr>
-        <tr>
           <td><strong>Tool:</strong></td>
           <td>${escapeHtml(tooling.product?.description || 'Unknown')}</td>
         </tr>
@@ -493,6 +504,8 @@ async function removeTool(toolingId) {
       method: 'POST',
       body: JSON.stringify({ reason })
     });
+
+    hideModal(document.getElementById('toolDetailsModal'));
 
     await loadMachineTooling();
     showNotification('Tool removed successfully', 'success');

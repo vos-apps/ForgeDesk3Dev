@@ -15,7 +15,6 @@ class MachineTooling extends Model
     protected $fillable = [
         'machine_id',
         'product_id',
-        'location_on_machine',
         'installed_at',
         'installed_by',
         'maintenance_record_id',
@@ -71,11 +70,22 @@ class MachineTooling extends Model
     }
 
     /**
+     * Only consumable tools with a max life above zero are life-tracked. The decimal cast returns
+     * a string, and "0.00" is truthy in PHP, so compare numerically.
+     */
+    public function tracksToolLife(): bool
+    {
+        return $this->product
+            && $this->product->isConsumableTool()
+            && (float) $this->product->tool_life_max > 0;
+    }
+
+    /**
      * Calculate remaining tool life based on max life and used life
      */
     public function calculateRemainingLife()
     {
-        if ($this->product && $this->product->isConsumableTool() && $this->product->tool_life_max) {
+        if ($this->tracksToolLife()) {
             $this->tool_life_remaining = $this->product->tool_life_max - $this->tool_life_used;
 
             // Update status based on remaining life
@@ -88,7 +98,7 @@ class MachineTooling extends Model
      */
     public function updateStatusFromLife()
     {
-        if (! $this->product || ! $this->product->isConsumableTool() || ! $this->product->tool_life_max) {
+        if (! $this->tracksToolLife()) {
             return;
         }
 
@@ -114,7 +124,7 @@ class MachineTooling extends Model
      */
     public function getToolLifePercentageAttribute()
     {
-        if ($this->product && $this->product->isConsumableTool() && $this->product->tool_life_max > 0) {
+        if ($this->tracksToolLife()) {
             return round(($this->tool_life_used / $this->product->tool_life_max) * 100, 1);
         }
 

@@ -40,7 +40,7 @@ class MachineToolingController extends Controller
             $query->needsAttention();
         }
 
-        $tooling = $query->orderBy('location_on_machine')->get();
+        $tooling = $query->orderBy('installed_at')->orderBy('id')->get();
 
         return response()->json([
             'tooling' => $tooling,
@@ -74,7 +74,7 @@ class MachineToolingController extends Controller
         }
 
         $tooling = $query->orderBy('machine_id')
-            ->orderBy('location_on_machine')
+            ->orderBy('installed_at')
             ->get();
 
         return response()->json([
@@ -127,7 +127,6 @@ class MachineToolingController extends Controller
                     'id' => $installation->id,
                     'machine_id' => $installation->machine_id,
                     'machine_name' => $installation->machine->name ?? 'Unknown',
-                    'location_on_machine' => $installation->location_on_machine,
                     'status' => $installation->status,
                     'tool_life_percentage' => $installation->tool_life_percentage,
                 ];
@@ -172,7 +171,6 @@ class MachineToolingController extends Controller
 
         $validator = Validator::make($request->all(), [
             'product_id' => 'required|exists:products,id',
-            'location_on_machine' => 'required|string|max:255',
             'installed_at' => 'required|date',
             'installed_by' => 'nullable|string|max:255',
             'maintenance_record_id' => 'nullable|exists:maintenance_records,id',
@@ -198,7 +196,6 @@ class MachineToolingController extends Controller
             $tooling = MachineTooling::create([
                 'machine_id' => $machineId,
                 'product_id' => $request->product_id,
-                'location_on_machine' => $request->location_on_machine,
                 'installed_at' => $request->installed_at,
                 'installed_by' => $request->installed_by ?? auth()->user()->name ?? 'System',
                 'maintenance_record_id' => $request->maintenance_record_id,
@@ -210,7 +207,7 @@ class MachineToolingController extends Controller
             // If this is a consumable tool, decrease inventory
             if ($product->isConsumableTool()) {
                 app(InventoryDeductor::class)->deduct($product, 1,
-                    "Installed on {$machine->name} at {$request->location_on_machine}",
+                    "Installed on {$machine->name}",
                     "Tool installation for machine tooling ID: {$tooling->id}",
                     auth()->id(), 'issue'
                 );
@@ -298,7 +295,6 @@ class MachineToolingController extends Controller
             $newTooling = MachineTooling::create([
                 'machine_id' => $oldTooling->machine_id,
                 'product_id' => $request->new_product_id,
-                'location_on_machine' => $oldTooling->location_on_machine,
                 'installed_at' => now(),
                 'installed_by' => auth()->user()->name ?? 'System',
                 'maintenance_record_id' => $request->maintenance_record_id,
@@ -310,7 +306,7 @@ class MachineToolingController extends Controller
             // If this is a consumable tool, decrease inventory
             if ($newProduct->isConsumableTool()) {
                 app(InventoryDeductor::class)->deduct($newProduct, 1,
-                    "Replaced tool on {$oldTooling->machine->name} at {$oldTooling->location_on_machine}",
+                    "Replaced tool on {$oldTooling->machine->name}",
                     "Tool replacement for machine tooling ID: {$newTooling->id}",
                     auth()->id(), 'issue'
                 );
@@ -326,7 +322,6 @@ class MachineToolingController extends Controller
                     'old_product_id' => $oldTooling->product_id,
                     'new_product_id' => $request->new_product_id,
                     'old_tool_life_used' => $request->tool_life_used,
-                    'location_on_machine' => $oldTooling->location_on_machine,
                     'reason' => $request->reason,
                     'new_tooling_id' => $newTooling->id,
                 ];

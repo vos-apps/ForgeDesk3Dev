@@ -149,12 +149,24 @@ class InventoryEndpointsTest extends TestCase
         $machine = Machine::create(['name' => 'Saw 1', 'equipment_type' => 'machine']);
 
         $this->postJson("/api/v1/machines/{$machine->id}/tooling", [
-            'product_id' => $this->product->id, 'location_on_machine' => 'Spindle', 'installed_at' => now()->toDateString(),
+            'product_id' => $this->product->id, 'installed_at' => now()->toDateString(),
         ])->assertSuccessful();
 
         $this->assertEquals(14, $this->onHand());
         $this->assertEquals(14, (float) InventoryLocation::where('product_id', $this->product->id)->sum('quantity'));
         $tx = $this->ledger()->first();
         $this->assertEquals([-1.0, 'issue'], [(float) $tx->quantity, $tx->type]);
+    }
+
+    public function test_installing_a_tool_with_zero_max_life_skips_life_tracking(): void
+    {
+        $this->product->update(['tool_type' => 'consumable_tool', 'tool_life_max' => 0]);
+        $machine = Machine::create(['name' => 'Saw 1', 'equipment_type' => 'machine']);
+
+        $this->postJson("/api/v1/machines/{$machine->id}/tooling", [
+            'product_id' => $this->product->id, 'installed_at' => now()->toDateString(),
+        ])->assertCreated()
+            ->assertJsonPath('tooling.tool_life_percentage', null)
+            ->assertJsonPath('tooling.status', 'active');
     }
 }

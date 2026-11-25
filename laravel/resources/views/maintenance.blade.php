@@ -1017,10 +1017,6 @@
               <small class="form-text">Only compatible tools for the selected machine are shown</small>
             </div>
             <div class="mb-3">
-              <label class="form-label required">Location on Machine</label>
-              <input type="text" class="form-control" id="installToolLocation" required placeholder="e.g., T12, Spindle 1">
-            </div>
-            <div class="mb-3">
               <label class="form-label">Installation Date</label>
               <input type="date" class="form-control" id="installToolDate">
             </div>
