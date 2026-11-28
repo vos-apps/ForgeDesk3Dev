@@ -62,11 +62,18 @@ return [
         'fake_limit_max' => env('TIGER_BRIDGE_FAKE_LIMIT_MAX') !== null ? (float) env('TIGER_BRIDGE_FAKE_LIMIT_MAX') : null,
     ],
 
-    // CUPS label printer (Raspberry Pi, 4x6 thermal) that door labels print to over IPP.
+    // CUPS label printer (Raspberry Pi, thermal) that door and box labels print to over IPP.
+    // The print server IP and label size are set in Admin > System Settings; the IP replaces the
+    // host in 'url' below, which still supplies the queue path (and the address when none is saved).
     // Use the IP: mDNS names like kprint.local don't resolve inside the Docker container.
     'label_printer' => [
         'url' => env('LABEL_PRINTER_URL', 'http://192.168.4.31:631/printers/label'),
-        'media' => env('LABEL_PRINTER_MEDIA', 'na_index-4x6_4x6in'),
+        'default_size' => '4x3',
+        // Label stock, width x height: PDF page size in points and the IPP media name sent to CUPS.
+        'sizes' => [
+            '4x3' => ['points' => [288, 216], 'media' => env('LABEL_PRINTER_MEDIA_4X3', 'custom_4x3_4x3in')],
+            '4x6' => ['points' => [288, 432], 'media' => env('LABEL_PRINTER_MEDIA_4X6', 'na_index-4x6_4x6in')],
+        ],
         // No printer reachable (e.g. dev away from the shop): log instead of sending.
         'fake' => env('LABEL_PRINTER_FAKE', false),
         // Rasterize PDFs to PWG raster here (Ghostscript) instead of sending the PDF. Tried 2026-11-21: NOT faster on the shop CUPS box (84s vs 59s), so off.

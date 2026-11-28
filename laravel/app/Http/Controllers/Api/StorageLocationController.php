@@ -596,7 +596,7 @@ class StorageLocationController extends Controller
     }
 
     /**
-     * 4x6 box label (name, parts + qty, QR to this location's page) as a PDF — preview/download.
+     * Box label at the configured label size (name, parts + qty, QR to this location's page) as a PDF — preview/download.
      */
     public function boxLabelPdf(StorageLocation $storageLocation)
     {
@@ -632,8 +632,10 @@ class StorageLocationController extends Controller
             ->sortBy(fn ($il) => $il->product->sku, SORT_NATURAL | SORT_FLAG_CASE)
             ->values();
 
+        $size = \App\Models\CompanySetting::current()->labelSize();
+
         // Where each part's primary stock lives (this box is overflow), so it can be returned.
-        $shown = $rows->take(7);
+        $shown = $rows->take($size === '4x6' ? 6 : 4);
         $homes = \App\Models\InventoryLocation::whereIn('product_id', $shown->pluck('product_id'))
             ->where('is_primary', true)
             ->where('storage_location_id', '!=', $location->id)
@@ -641,6 +643,11 @@ class StorageLocationController extends Controller
             ->with('storageLocation')
             ->get()
             ->keyBy('product_id');
+
+        // A "home:" line makes a row taller, and a 4x6 only clears the QR with 4 of those.
+        if ($homes->isNotEmpty()) {
+            $shown = $shown->take(4);
+        }
 
         $items = $shown->map(fn ($il) => [
             'home' => ($h = $homes->get($il->product_id)?->storageLocation) ? ($h->code ?: $h->name) : null,
@@ -655,13 +662,13 @@ class StorageLocationController extends Controller
             margin: 0,
         )->getDataUri();
 
-        return \Barryvdh\DomPDF\Facade\Pdf::loadView('pdfs.box-label', [
+        return \Barryvdh\DomPDF\Facade\Pdf::loadView('pdfs.box-label-'.$size, [
             'name' => $location->name,
             'code' => $location->code,
             'path' => $location->full_path,
             'items' => $items,
             'more' => max(0, $rows->count() - count($items)),
             'qr' => $qr,
-        ])->setPaper([0, 0, 288, 432]);
+        ])->setPaper([0, 0, ...config("services.label_printer.sizes.$size.points")]);
     }
 }

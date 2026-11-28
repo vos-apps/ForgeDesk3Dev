@@ -12,7 +12,7 @@
   .name { font-size: 40pt; font-weight: bold; line-height: 1; height: 46pt; overflow: hidden; border-bottom: 2pt solid #000; padding-bottom: 6pt; margin-top: 2pt; }
   table.parts { width: 100%; margin-top: 8pt; border-collapse: collapse; }
   table.parts th { font-size: 9pt; text-align: left; border-bottom: 1pt solid #000; padding-bottom: 2pt; }
-  table.parts td { font-size: 15pt; padding: 4pt 0; border-bottom: .5pt solid #999; }
+  table.parts td { font-size: 15pt; padding: 2pt 0; border-bottom: .5pt solid #999; }
   .home { font-size: 8.5pt; font-weight: normal; color: #333; margin-top: 1pt; }
   .qty { text-align: right; font-weight: bold; }
   .more, .empty { font-size: 11pt; margin-top: 6pt; color: #333; }

@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Models\CompanySetting;
 use App\Models\DoorFrameConfiguration;
 use App\Services\Configurator\DoorLabelService;
 use App\Services\LabelPrinterClient;
@@ -41,7 +42,7 @@ class DoorLabelController extends Controller
             ];
         })->sortBy('name', SORT_NATURAL | SORT_FLAG_CASE)->values();
 
-        return response()->json(['jobs' => $jobs]);
+        return response()->json(['jobs' => $jobs, 'label_size' => CompanySetting::current()->labelSize()]);
     }
 
     /**
@@ -61,7 +62,7 @@ class DoorLabelController extends Controller
         ]);
     }
 
-    /** 4x6 PDF, one leaf per page — what gets sent to the label printer (also handy as a preview). */
+    /** Label-size PDF, one leaf per page — what gets sent to the label printer (also handy as a preview). */
     public function pdf(Request $request, DoorLabelService $service)
     {
         $labels = $this->labelsFor($request, $service);
@@ -69,7 +70,7 @@ class DoorLabelController extends Controller
         return $this->render($labels)->stream('door-labels.pdf');
     }
 
-    /** Render the 4x6 labels and send them to the CUPS label printer. */
+    /** Render the labels and send them to the CUPS label printer. */
     public function print(Request $request, DoorLabelService $service, LabelPrinterClient $printer)
     {
         $labels = $this->labelsFor($request, $service);
@@ -100,6 +101,9 @@ class DoorLabelController extends Controller
 
     private function render(array $labels)
     {
-        return Pdf::loadView('pdfs.door-labels', ['labels' => $labels])->setPaper([0, 0, 288, 432]);
+        $size = CompanySetting::current()->labelSize();
+
+        return Pdf::loadView('pdfs.door-labels-'.$size, ['labels' => $labels])
+            ->setPaper([0, 0, ...config("services.label_printer.sizes.$size.points")]);
     }
 }

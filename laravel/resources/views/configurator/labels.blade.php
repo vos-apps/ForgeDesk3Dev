@@ -53,8 +53,8 @@
         </div>
         <div class="col-auto ms-auto">
           <div class="btn-list">
-            <button class="btn btn-primary" id="lb-print-label" onclick="lbPrintLabel()"><i class="ti ti-tag me-1"></i>Print to label printer (4x6)</button>
-            <button class="btn" onclick="lbPdf()"><i class="ti ti-file-type-pdf me-1"></i>4x6 PDF</button>
+            <button class="btn btn-primary" id="lb-print-label" onclick="lbPrintLabel()"><i class="ti ti-tag me-1"></i>Print to label printer (<span class="lb-size">4x3</span>)</button>
+            <button class="btn" onclick="lbPdf()"><i class="ti ti-file-type-pdf me-1"></i><span class="lb-size">4x3</span> PDF</button>
             <button class="btn" onclick="window.print()"><i class="ti ti-printer me-1"></i>Print sheets</button>
           </div>
         </div>
@@ -106,6 +106,7 @@ function lbEsc(s) {
 async function lbLoadSources() {
   const data = await authenticatedFetch('/config/labels/sources');
   lbSources = data.jobs || [];
+  document.querySelectorAll('.lb-size').forEach(el => el.textContent = data.label_size);
   const tree = document.getElementById('lb-tree');
   if (!lbSources.length) { tree.textContent = 'No door configurations yet.'; return; }
   tree.innerHTML = lbSources.map(j => `

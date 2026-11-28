@@ -75,6 +75,40 @@
                         <div class="col-12">
                           <div class="card">
                             <div class="card-header">
+                              <h4 class="card-title mb-0">Door &amp; Box Label Printer</h4>
+                            </div>
+                            <div class="card-body">
+                              <p class="text-muted">
+                                The print server that door labels and storage box labels are sent to.
+                                Changes apply to the next print. The cut station's printer is set up under CutFlow Bridge.
+                              </p>
+                              <div class="row">
+                                <div class="col-md-6 mb-3">
+                                  <label class="form-label">Print Server IP Address</label>
+                                  <input type="text" class="form-control" id="lpHost">
+                                  <small class="form-text">IP or hostname, optionally with :port. Blank = server default (shown in grey).</small>
+                                </div>
+                                <div class="col-md-6 mb-3">
+                                  <label class="form-label">Label Size</label>
+                                  <select class="form-select" id="lpSize">
+                                    <option value="4x3">4" x 3" (default)</option>
+                                    <option value="4x6">4" x 6"</option>
+                                  </select>
+                                  <small class="form-text">Must match the label stock loaded in the printer.</small>
+                                </div>
+                              </div>
+                              <button class="btn btn-primary" onclick="saveLabelPrinterSettings()">
+                                <i class="ti ti-device-floppy me-1"></i>Save Label Printer Settings
+                              </button>
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+
+                      <div class="row mt-3">
+                        <div class="col-12">
+                          <div class="card">
+                            <div class="card-header">
                               <h4 class="card-title mb-0">CutFlow Bridge</h4>
                             </div>
                             <div class="card-body">
@@ -326,6 +360,9 @@
         try {
           const res = await authenticatedFetch('/company-settings');
           renderCompanyLogo(res.logo_url || null);
+          document.getElementById('lpHost').value = res.label_printer_host || '';
+          document.getElementById('lpHost').placeholder = res.label_printer_default_host || '';
+          document.getElementById('lpSize').value = res.label_size || '4x3';
         } catch (e) {
           console.error(e);
         }
@@ -371,6 +408,24 @@
           showNotification('Logo removed', 'success');
         } catch (e) {
           showNotification(e.message || 'Failed to remove logo', 'danger');
+        }
+      }
+
+      // ============================================================
+      // Door & box label printer
+      // ============================================================
+      async function saveLabelPrinterSettings() {
+        try {
+          await authenticatedFetch('/company-settings/label-printer', {
+            method: 'PUT',
+            body: JSON.stringify({
+              label_printer_host: document.getElementById('lpHost').value.trim() || null,
+              label_size: document.getElementById('lpSize').value,
+            }),
+          });
+          showNotification('Label printer settings saved', 'success');
+        } catch (e) {
+          showNotification(e.message || 'Failed to save label printer settings', 'danger');
         }
       }
 

@@ -6,7 +6,7 @@ use App\Models\DoorFrameConfiguration;
 use Illuminate\Support\Collection;
 
 /**
- * Builds the 4" x 2" door-leaf checklist label *data* — renderer-agnostic on purpose. Today the
+ * Builds the door-leaf checklist label *data* — renderer-agnostic on purpose. Today the
  * payload is laid out on label sheets by the /config/labels page; later the same payload can be
  * turned into ZPL and sent to the Zebra via tiger-bridge without touching this logic.
  *

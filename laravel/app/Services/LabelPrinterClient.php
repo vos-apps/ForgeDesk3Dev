@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Models\CompanySetting;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use RuntimeException;
@@ -27,7 +28,9 @@ class LabelPrinterClient
             return ['job_id' => null, 'fake' => true];
         }
 
-        $httpUrl = $cfg['url'];
+        $settings = CompanySetting::current();
+        $media = $cfg['sizes'][$settings->labelSize()]['media'];
+        $httpUrl = $settings->labelPrinterUrl();
         $printerUri = preg_replace('#^https?://#', 'ipp://', $httpUrl);
         $parts = parse_url($httpUrl);
         if (empty($parts['port'])) {
@@ -45,7 +48,7 @@ class LabelPrinterClient
             }
         }
 
-        $body = $this->buildPrintJob($printerUri, $jobName, $cfg['media'], max(1, $copies), $format).$doc;
+        $body = $this->buildPrintJob($printerUri, $jobName, $media, max(1, $copies), $format).$doc;
 
         $res = Http::withBody($body, 'application/ipp')->timeout(30)->post($httpUrl);
         if (! $res->successful()) {

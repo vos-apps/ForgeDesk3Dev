@@ -17,7 +17,7 @@
   .badge.r { background: #fff; color: #000; }
   .inswing { display: inline-block; font-size: 14pt; font-weight: bold; margin-left: 10pt; }
   table.chk { width: 100%; margin-top: 16pt; border-collapse: collapse; }
-  table.chk td { padding: 5pt 0; font-size: 15pt; vertical-align: middle; border-bottom: .5pt solid #999; }
+  table.chk td { padding: 1pt 0; font-size: 14pt; vertical-align: middle; border-bottom: .5pt solid #999; }
   td.box { width: 26pt; }
   .sq { display: inline-block; width: 16pt; height: 16pt; border: 2pt solid #000; }
   .sign { position: absolute; left: 20pt; bottom: 14pt; font-size: 13pt; }
@@ -27,7 +27,7 @@
 <body>
 @foreach ($labels as $l)
   <div class="page {{ $loop->last ? 'last' : '' }}">
-    <div class="job">{{ $l['job'] }}</div>
+    <div class="job" style="font-size: {{ round(max(7, min(11, 248 / (max(1, mb_strlen($l['job'])) * 0.6))), 1) }}pt;">{{ $l['job'] }}</div>
     @php
       // Bold caps run ~0.7em wide: shrink to fit one line, then fall back to two small lines.
       $len = max(1, mb_strlen($l['door']));

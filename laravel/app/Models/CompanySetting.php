@@ -10,7 +10,7 @@ use Illuminate\Database\Eloquent\Model;
  */
 class CompanySetting extends Model
 {
-    protected $fillable = ['logo_path', 'dashboard_default_layout'];
+    protected $fillable = ['logo_path', 'dashboard_default_layout', 'label_printer_host', 'label_size'];
 
     protected $casts = ['dashboard_default_layout' => 'array'];
 
@@ -19,6 +19,30 @@ class CompanySetting extends Model
     public static function current(): self
     {
         return static::query()->firstOrCreate([]);
+    }
+
+    /** Saved label stock ('4x3' or '4x6'), falling back to the default. */
+    public function labelSize(): string
+    {
+        $size = (string) $this->label_size;
+
+        return array_key_exists($size, config('services.label_printer.sizes'))
+            ? $size
+            : config('services.label_printer.default_size');
+    }
+
+    /** The configured printer URL, with its host (and port, if given) swapped for the saved one. */
+    public function labelPrinterUrl(): string
+    {
+        $url = config('services.label_printer.url');
+        if (! $this->label_printer_host) {
+            return $url;
+        }
+
+        $parts = parse_url($url);
+        [$host, $port] = array_pad(explode(':', $this->label_printer_host, 2), 2, null);
+
+        return ($parts['scheme'] ?? 'http').'://'.$host.':'.($port ?: $parts['port'] ?? 631).($parts['path'] ?? '');
     }
 
     public function getLogoUrlAttribute(): ?string

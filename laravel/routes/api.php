@@ -361,6 +361,8 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::post('/company-settings/logo', [CompanySettingController::class, 'uploadLogo'])->middleware('permission:settings.edit');
         Route::delete('/company-settings/logo', [CompanySettingController::class, 'deleteLogo'])->middleware('permission:settings.edit');
 
+        Route::put('/company-settings/label-printer', [CompanySettingController::class, 'updateLabelPrinter'])->middleware('permission:settings.edit');
+
         // CutFlow bridge connection (tiger-bridge URL/token/fake mode + tablet IP allowlist)
         Route::get('/cutflow-bridge-settings', [CutFlowBridgeSettingController::class, 'show'])->middleware('permission:settings.view');
         Route::put('/cutflow-bridge-settings', [CutFlowBridgeSettingController::class, 'update'])->middleware('permission:settings.edit');
