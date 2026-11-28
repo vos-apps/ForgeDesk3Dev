@@ -41,7 +41,8 @@ class ConfiguratorRuleController extends Controller
                     'frame_series' => ConfiguratorFrameSeries::orderBy('code')->pluck('code')->unique()->values(),
                 ],
                 // Frame part labels a rule can match on.
-                'frame_roles' => ConfiguratorFrameProfile::distinct()->orderBy('role_label')->pluck('role_label'),
+                'frame_roles' => ConfiguratorFrameProfile::get(['role_label', 'jamb_side'])
+                    ->flatMap(fn ($p) => [...$p->labelsFor('single'), ...$p->labelsFor('pair')])->unique()->sort()->values(),
             ],
         ]);
     }

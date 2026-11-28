@@ -8,6 +8,7 @@ use App\Models\ConfiguratorFrameFastener;
 use App\Models\ConfiguratorFrameProfile;
 use App\Models\ConfiguratorFrameSeries;
 use App\Models\ConfiguratorFrameSystem;
+use App\Models\DoorFrameFrameConfig;
 use App\Services\Configurator\BackerSelection;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -44,6 +45,11 @@ class ConfiguratorCatalogController extends Controller
                 });
             });
         });
+
+        // How many openings use each series, for the admin's catalog list.
+        $openings = DoorFrameFrameConfig::whereHas('configuration')->selectRaw('frame_series_id, count(*) as total')
+            ->groupBy('frame_series_id')->pluck('total', 'frame_series_id');
+        $systems->each(fn ($system) => $system->series->each(fn ($series) => $series->setAttribute('openings_count', (int) ($openings[$series->id] ?? 0))));
 
         return response()->json(['frame_systems' => $systems]);
     }

@@ -55,107 +55,23 @@
                     <p class="text-muted mb-0">Frame systems, series, extrusion profiles, and components used to auto-generate a frame BOM in the <a href="/config">Configurator</a>.</p>
                   </div>
 
-                  <div class="row row-cards">
-                    <!-- Frame Systems -->
-                    <div class="col-12 col-lg-6">
-                      <div class="card">
-                        <div class="card-header">
-                          <h3 class="card-title">Frame Systems</h3>
-                          <div class="card-actions">
-                            <button class="btn btn-sm btn-primary" onclick="cfgOpenSystemModal()" data-permission="configurator.catalog.manage"><i class="ti ti-plus me-1"></i>Add System</button>
-                          </div>
-                        </div>
-                        <div class="d-flex gap-2 px-3 py-2 border-bottom">
-                          <select class="form-select form-select-sm" id="cfg-system-filter-manufacturer" aria-label="Filter by manufacturer" onchange="cfgRenderSystems()"><option value="">All manufacturers</option>@foreach (\App\Services\Configurator\BackerSelection::MANUFACTURERS as $m)<option value="{{ $m }}">{{ $m }}</option>@endforeach</select>
-                        </div>
-                        <div class="table-responsive">
-                          <table class="table table-vcenter card-table">
-                            <thead><tr><th>Name</th><th>Manufacturer</th><th>Code</th><th class="w-1"></th></tr></thead>
-                            <tbody id="cfg-systems-tbody"></tbody>
-                          </table>
-                        </div>
+                  <style>
+                    /* A theme surface, not .table-light, which stays white in dark mode. */
+                    .table .cfg-system-row > td { background-color: var(--tblr-bg-surface-secondary); }
+                  </style>
+                  <div class="card">
+                    <div class="card-header">
+                      <h3 class="card-title">Systems and series</h3>
+                      <div class="card-actions d-flex gap-2">
+                        <select class="form-select form-select-sm w-auto" id="cfg-system-filter-manufacturer" aria-label="Filter by manufacturer" onchange="cfgRenderCatalog()"><option value="">All manufacturers</option>@foreach (\App\Services\Configurator\BackerSelection::MANUFACTURERS as $m)<option value="{{ $m }}">{{ $m }}</option>@endforeach</select>
+                        <button class="btn btn-sm btn-primary text-nowrap" onclick="cfgOpenSystemModal()" data-permission="configurator.catalog.manage"><i class="ti ti-plus me-1"></i>Add System</button>
                       </div>
                     </div>
-
-                    <!-- Frame Series -->
-                    <div class="col-12 col-lg-6">
-                      <div class="card">
-                        <div class="card-header">
-                          <h3 class="card-title">Series <span id="cfg-series-scope" class="text-muted ms-1"></span></h3>
-                          <div class="card-actions">
-                            <button class="btn btn-sm btn-primary" id="cfg-add-series-btn" onclick="cfgOpenSeriesModal()" disabled data-permission="configurator.catalog.manage"><i class="ti ti-plus me-1"></i>Add Series</button>
-                          </div>
-                        </div>
-                        <div class="table-responsive">
-                          <table class="table table-vcenter card-table">
-                            <thead><tr><th>Name</th><th>Duty</th><th>Code</th><th class="w-1"></th></tr></thead>
-                            <tbody id="cfg-series-tbody"></tbody>
-                          </table>
-                          <div class="text-muted p-3" id="cfg-series-empty">Select a frame system to see its series.</div>
-                        </div>
-                      </div>
-                    </div>
-
-                    <!-- Profiles -->
-                    <div class="col-12">
-                      <div class="card">
-                        <div class="card-header">
-                          <h3 class="card-title">Extrusion Profiles <span id="cfg-profiles-scope" class="text-muted ms-1"></span></h3>
-                          <div class="card-actions">
-                            <button class="btn btn-sm btn-primary" id="cfg-add-profile-btn" onclick="cfgOpenProfileModal()" disabled data-permission="configurator.catalog.manage"><i class="ti ti-plus me-1"></i>Add Profile</button>
-                          </div>
-                        </div>
-                        <div class="d-flex align-items-center gap-2 flex-wrap px-3 py-2 border-bottom">
-                          <span class="text-muted small text-uppercase">Scenario</span>
-                          <div class="btn-group btn-group-sm" id="cfg-cond-filter-bar" role="group"></div>
-                          <button type="button" class="btn btn-sm btn-link p-0 ms-1" id="cfg-cond-filter-clear" onclick="cfgClearCondFilter()" style="display:none">Clear</button>
-                        </div>
-                        <div class="table-responsive">
-                          <table class="table table-vcenter card-table">
-                            <thead><tr><th>Role Label</th><th>Product</th><th>Formula</th><th>Conditions</th><th class="w-1"></th></tr></thead>
-                            <tbody id="cfg-profiles-tbody"></tbody>
-                          </table>
-                          <div class="text-muted p-3" id="cfg-profiles-empty">Select a series to see its profiles.</div>
-                        </div>
-                      </div>
-                    </div>
-
-                    <!-- Components -->
-                    <div class="col-12 col-lg-7">
-                      <div class="card">
-                        <div class="card-header">
-                          <h3 class="card-title">Components <span id="cfg-components-scope" class="text-muted ms-1"></span></h3>
-                          <div class="card-actions">
-                            <button class="btn btn-sm btn-primary" id="cfg-add-component-btn" onclick="cfgOpenComponentModal()" disabled data-permission="configurator.catalog.manage"><i class="ti ti-plus me-1"></i>Add Component</button>
-                          </div>
-                        </div>
-                        <div class="table-responsive">
-                          <table class="table table-vcenter card-table">
-                            <thead><tr><th>Label</th><th>Product</th><th>Qty</th><th class="w-1"></th></tr></thead>
-                            <tbody id="cfg-components-tbody"></tbody>
-                          </table>
-                          <div class="text-muted p-3" id="cfg-components-empty">Select a profile to see its components.</div>
-                        </div>
-                      </div>
-                    </div>
-
-                    <!-- Fasteners -->
-                    <div class="col-12 col-lg-5">
-                      <div class="card">
-                        <div class="card-header">
-                          <h3 class="card-title">Fasteners <span id="cfg-fasteners-scope" class="text-muted ms-1"></span></h3>
-                          <div class="card-actions">
-                            <button class="btn btn-sm btn-primary" id="cfg-add-fastener-btn" onclick="cfgOpenFastenerModal()" disabled data-permission="configurator.catalog.manage"><i class="ti ti-plus me-1"></i>Add Fastener</button>
-                          </div>
-                        </div>
-                        <div class="table-responsive">
-                          <table class="table table-vcenter card-table">
-                            <thead><tr><th>Label</th><th>Product</th><th>Qty/ea</th><th class="w-1"></th></tr></thead>
-                            <tbody id="cfg-fasteners-tbody"></tbody>
-                          </table>
-                          <div class="text-muted p-3" id="cfg-fasteners-empty">Select a component to see its fasteners.</div>
-                        </div>
-                      </div>
+                    <div class="table-responsive">
+                      <table class="table table-vcenter card-table table-sm">
+                        <thead><tr><th>System / series</th><th>Duty</th><th>Parts</th><th>Openings</th><th>Checks</th><th class="w-1"></th></tr></thead>
+                        <tbody id="cfg-catalog-tbody"></tbody>
+                      </table>
                     </div>
                   </div>
                 </div><!-- /tab-configurator-catalog -->
@@ -366,114 +282,6 @@
           <div class="mb-3"><label class="form-label">Code</label><input type="text" class="form-control" id="cfg-series-code" required></div>
           <div class="mb-3"><label class="form-label">Duty</label><select class="form-select" id="cfg-series-duty">@foreach (\App\Services\Configurator\BackerSelection::DUTIES as $v => $l)<option value="{{ $v }}">{{ $l }}</option>@endforeach</select></div>
           <div class="mb-3"><label class="form-label">Sort Order</label><input type="number" class="form-control" id="cfg-series-sort" value="0"></div>
-        </div>
-        <div class="modal-footer">
-          <button type="button" class="btn" data-bs-dismiss="modal">Cancel</button>
-          <button type="submit" class="btn btn-primary">Save</button>
-        </div>
-      </form>
-    </div>
-  </div>
-</div>
-
-<!-- Configurator: Extrusion Profile Modal -->
-<div class="modal modal-blur fade" id="cfg-profile-modal" tabindex="-1">
-  <div class="modal-dialog modal-dialog-centered modal-lg">
-    <div class="modal-content">
-      <form id="cfg-profile-form">
-        <div class="modal-header"><h5 class="modal-title">Extrusion Profile</h5><button type="button" class="btn-close" data-bs-dismiss="modal"></button></div>
-        <div class="modal-body">
-          <input type="hidden" id="cfg-profile-id">
-          <div class="row">
-            <div class="col-md-6 mb-3"><label class="form-label">Role Label</label><input type="text" class="form-control" id="cfg-profile-label" placeholder="e.g. LH Jamb" required></div>
-            <div class="col-md-6 mb-3"><label class="form-label">Product</label><select class="form-select" id="cfg-profile-product" required data-sort></select></div>
-          </div>
-          <div class="row">
-            <div class="col-md-4 mb-3">
-              <label class="form-label">Condition</label>
-              <select class="form-select" id="cfg-profile-condition">
-                <option value="">Always</option>
-                <option value="single">Single only</option>
-                <option value="pair">Pair only</option>
-                <option value="transom">Transom only</option>
-                <option value="threshold">Threshold only</option>
-                <option value="transom_pair">Transom + Pair only</option>
-              </select>
-            </div>
-            <div class="col-md-4 mb-3">
-              <label class="form-label">Transom glazing (in, comma-separated)</label>
-              <input type="text" class="form-control" id="cfg-profile-glassthicknesses" placeholder="e.g. 0.25, 0.375, 0.5">
-            </div>
-          </div>
-          <div class="row">
-            <div class="col-md-4 mb-3">
-              <label class="form-label">Section height (in)</label>
-              <input type="number" step="0.0001" class="form-control" id="cfg-profile-sectionheight" value="0">
-              <div class="form-text">Fixed cross-section dimension (e.g. jamb depth) — referenced by other profiles' "Section" / "If Threshold" formula terms and by TH when there's no transom.</div>
-            </div>
-            <div class="col-md-4 mb-3">
-              <label class="form-label">Qty per opening</label>
-              <input type="number" step="1" min="1" class="form-control" id="cfg-profile-qtyperopening" value="1">
-            </div>
-          </div>
-          <div class="mb-2 d-flex justify-content-between align-items-center">
-            <label class="form-label mb-0">Cut Length Formula</label>
-            <button type="button" class="btn btn-sm btn-outline-secondary" onclick="cfgAddFormulaTerm()"><i class="ti ti-plus"></i> Term</button>
-          </div>
-          <div id="cfg-formula-terms"></div>
-          <div class="form-text">Length = sum of signed terms. "Section" references another profile's section height by role label (e.g. Door Head). "If Threshold" adds the series' Threshold profile's section height only when the opening has a threshold.</div>
-        </div>
-        <div class="modal-footer">
-          <button type="button" class="btn" data-bs-dismiss="modal">Cancel</button>
-          <button type="submit" class="btn btn-primary">Save</button>
-        </div>
-      </form>
-    </div>
-  </div>
-</div>
-
-<!-- Configurator: Component Modal -->
-<div class="modal modal-blur fade" id="cfg-component-modal" tabindex="-1">
-  <div class="modal-dialog modal-dialog-centered">
-    <div class="modal-content">
-      <form id="cfg-component-form">
-        <div class="modal-header"><h5 class="modal-title">Component</h5><button type="button" class="btn-close" data-bs-dismiss="modal"></button></div>
-        <div class="modal-body">
-          <input type="hidden" id="cfg-component-id">
-          <div class="mb-3"><label class="form-label">Label</label><input type="text" class="form-control" id="cfg-component-label" required></div>
-          <div class="mb-3"><label class="form-label">Product</label><select class="form-select" id="cfg-component-product" required data-sort></select></div>
-          <div class="row">
-            <div class="col-md-6 mb-3">
-              <label class="form-label">Qty Type</label>
-              <select class="form-select" id="cfg-component-qtytype">
-                <option value="per_opening">Per Opening</option>
-                <option value="per_door">Per Door</option>
-                <option value="per_length">Per Length (ft of cut length)</option>
-              </select>
-            </div>
-            <div class="col-md-6 mb-3"><label class="form-label">Qty per</label><input type="number" step="0.001" class="form-control" id="cfg-component-qtyper" value="1" required></div>
-          </div>
-        </div>
-        <div class="modal-footer">
-          <button type="button" class="btn" data-bs-dismiss="modal">Cancel</button>
-          <button type="submit" class="btn btn-primary">Save</button>
-        </div>
-      </form>
-    </div>
-  </div>
-</div>
-
-<!-- Configurator: Fastener Modal -->
-<div class="modal modal-blur fade" id="cfg-fastener-modal" tabindex="-1">
-  <div class="modal-dialog modal-dialog-centered">
-    <div class="modal-content">
-      <form id="cfg-fastener-form">
-        <div class="modal-header"><h5 class="modal-title">Fastener</h5><button type="button" class="btn-close" data-bs-dismiss="modal"></button></div>
-        <div class="modal-body">
-          <input type="hidden" id="cfg-fastener-id">
-          <div class="mb-3"><label class="form-label">Label</label><input type="text" class="form-control" id="cfg-fastener-label" required></div>
-          <div class="mb-3"><label class="form-label">Product</label><select class="form-select" id="cfg-fastener-product" required data-sort></select></div>
-          <div class="mb-3"><label class="form-label">Qty per component</label><input type="number" step="0.001" class="form-control" id="cfg-fastener-qtyper" value="1" required></div>
         </div>
         <div class="modal-footer">
           <button type="button" class="btn" data-bs-dismiss="modal">Cancel</button>
@@ -737,86 +545,12 @@
 
   // ==================== Configurator: Frame Catalog ====================
   let cfgTree = [];
-  let cfgSelectedSystemId = null;
-  let cfgSelectedSeriesId = null;
-  let cfgSelectedProfileId = null;
-  let cfgSelectedComponentId = null;
-
-  // Product picker: type-ahead against /products?search= (server-side) so
-  // we never preload the whole catalog. Replaces a <select> with a hidden
-  // input carrying the same id (so `.value` reads keep working) plus a text
-  // box and result list.
-  function cfgProductLabel(p) {
-    return `${p.part_number || p.sku || ''}${p.description ? ' — ' + p.description : ''}`;
-  }
-
-  function cfgInitProductPicker(selectId) {
-    const el = document.getElementById(selectId);
-    if (!el || el.dataset.picker) return;
-    const wrap = document.createElement('div');
-    wrap.className = 'position-relative';
-    wrap.innerHTML = `
-      <input type="hidden" id="${selectId}">
-      <input type="text" class="form-control" autocomplete="off" placeholder="Search part number, SKU or description…" required>
-      <div class="list-group position-absolute w-100 shadow" style="z-index:2000;max-height:260px;overflow-y:auto;display:none"></div>`;
-    el.replaceWith(wrap);
-    const hidden = wrap.children[0], text = wrap.children[1], list = wrap.children[2];
-    hidden.dataset.picker = '1';
-
-    let timer = null, seq = 0;
-    const validity = () => text.setCustomValidity(hidden.value ? '' : 'Pick a product from the list');
-    const close = () => { list.style.display = 'none'; };
-
-    async function run() {
-      const q = text.value.trim();
-      const mine = ++seq;
-      if (q.length < 2) { list.innerHTML = '<div class="list-group-item text-muted small">Type at least 2 characters</div>'; list.style.display = ''; return; }
-      let rows = [];
-      try {
-        const data = await authenticatedFetch(`/products?search=${encodeURIComponent(q)}&per_page=20`);
-        rows = data.data || [];
-      } catch (e) { /* leave empty */ }
-      if (mine !== seq) return;
-      list.innerHTML = rows.length
-        ? rows.map(p => `<button type="button" class="list-group-item list-group-item-action" data-id="${p.id}" data-label="${esc(cfgProductLabel(p))}">${esc(cfgProductLabel(p))}</button>`).join('')
-        : '<div class="list-group-item text-muted small">No matches</div>';
-      list.style.display = '';
-    }
-
-    text.addEventListener('input', () => {
-      hidden.value = ''; validity();
-      clearTimeout(timer); timer = setTimeout(run, 250);
-    });
-    text.addEventListener('focus', () => { if (!hidden.value && text.value.trim().length >= 2) run(); });
-    list.addEventListener('mousedown', (e) => {
-      const btn = e.target.closest('button[data-id]');
-      if (!btn) return;
-      e.preventDefault();
-      hidden.value = btn.dataset.id; text.value = btn.dataset.label; validity(); close();
-    });
-    text.addEventListener('blur', close);
-    validity();
-  }
-
-  // Set the picker to an existing product (edit) or clear it (new). The
-  // row's eager-loaded `product` supplies the label; no extra fetch.
-  function cfgSetProductPicker(selectId, productId, product) {
-    cfgInitProductPicker(selectId);
-    const hidden = document.getElementById(selectId);
-    const text = hidden.nextElementSibling;
-    hidden.value = productId || '';
-    text.value = productId && product ? cfgProductLabel(product) : '';
-    text.setCustomValidity(hidden.value ? '' : 'Pick a product from the list');
-  }
+  let cfgSelectedSystemId = null; // the system a series is being added to
 
   async function cfgLoadTree() {
     const data = await authenticatedFetch('/config/catalog/tree');
     cfgTree = data.frame_systems || [];
-    cfgRenderSystems();
-    cfgRenderSeries();
-    cfgRenderProfiles();
-    cfgRenderComponents();
-    cfgRenderFasteners();
+    cfgRenderCatalog();
   }
 
   function cfgFindSystem(id) { return cfgTree.find(s => s.id == id); }
@@ -824,211 +558,71 @@
     for (const sys of cfgTree) { const s = (sys.series || []).find(x => x.id == id); if (s) return s; }
     return null;
   }
-  function cfgFindProfile(id) {
-    for (const sys of cfgTree) for (const ser of (sys.series || [])) {
-      const p = (ser.profiles || []).find(x => x.id == id); if (p) return p;
-    }
-    return null;
-  }
-  function cfgFindComponent(id) {
-    for (const sys of cfgTree) for (const ser of (sys.series || [])) for (const p of (ser.profiles || [])) {
-      const c = (p.components || []).find(x => x.id == id); if (c) return c;
-    }
-    return null;
-  }
 
-  function cfgRenderSystems() {
-    const tbody = document.getElementById('cfg-systems-tbody');
-    const maker = document.getElementById('cfg-system-filter-manufacturer').value;
-    const systems = cfgTree.filter(s => !maker || s.manufacturer === maker);
-    tbody.innerHTML = systems.map(s => `
-      <tr class="${s.id == cfgSelectedSystemId ? 'table-active' : ''}" style="cursor:pointer" onclick="cfgSelectSystem(${s.id})">
-        <td>${esc(s.name)}</td><td>${esc(s.manufacturer)}</td>
-        <td><span class="badge bg-blue-lt">${esc(s.code)}</span></td>
-        <td class="text-end">
-          <button type="button" class="btn btn-sm btn-icon" onclick="event.stopPropagation(); cfgOpenSystemModal(${s.id})" data-permission="configurator.catalog.manage"><i class="ti ti-pencil"></i></button>
-          <button type="button" class="btn btn-sm btn-icon text-danger" onclick="event.stopPropagation(); cfgDeleteSystem(${s.id})" data-permission="configurator.catalog.manage"><i class="ti ti-trash"></i></button>
-        </td>
-      </tr>`).join('') || `<tr><td colspan="4" class="text-muted">${cfgTree.length ? 'No frame systems match.' : 'No frame systems yet.'}</td></tr>`;
-    applyActionPermissions();
-  }
-
-  function cfgSelectSystem(id) {
-    cfgSelectedSystemId = id; cfgSelectedSeriesId = null; cfgSelectedProfileId = null; cfgSelectedComponentId = null;
-    cfgRenderSystems(); cfgRenderSeries(); cfgRenderProfiles(); cfgRenderComponents(); cfgRenderFasteners();
-    document.getElementById('cfg-add-series-btn').disabled = false;
-  }
-
-  function cfgRenderSeries() {
-    const tbody = document.getElementById('cfg-series-tbody');
-    const empty = document.getElementById('cfg-series-empty');
-    const scope = document.getElementById('cfg-series-scope');
-    const sys = cfgFindSystem(cfgSelectedSystemId);
-    scope.textContent = sys ? `— ${sys.name}` : '';
-    const series = sys ? (sys.series || []) : [];
-    empty.style.display = series.length ? 'none' : (sys ? 'block' : 'block');
-    empty.textContent = sys ? 'No series yet for this system.' : 'Select a frame system to see its series.';
-    tbody.innerHTML = series.map(s => `
-      <tr class="${s.id == cfgSelectedSeriesId ? 'table-active' : ''}" style="cursor:pointer" onclick="cfgSelectSeries(${s.id})">
-        <td>${esc(s.name)}</td>
-        <td><span class="badge ${{ Standard: 'bg-secondary-lt', Monumental: 'bg-orange-lt', Thermal: 'bg-cyan-lt' }[s.duty] || 'bg-secondary-lt'}">${esc(HW_DUTY_LABELS[s.duty] || s.duty)}</span></td>
-        <td><span class="badge bg-azure-lt">${esc(s.code)}</span></td>
-        <td class="text-end">
-          <a class="btn btn-sm btn-outline-primary" href="/config/admin/series/${s.id}" onclick="event.stopPropagation()"><i class="ti ti-table-options me-1"></i>Editor</a>
-          <button type="button" class="btn btn-sm btn-icon" title="Duplicate this series (with its profiles, components and fasteners)" onclick="event.stopPropagation(); cfgOpenDuplicateSeriesModal(${s.id})" data-permission="configurator.catalog.manage"><i class="ti ti-copy"></i></button>
-          <button type="button" class="btn btn-sm btn-icon" title="Edit" onclick="event.stopPropagation(); cfgOpenSeriesModal(${s.id})" data-permission="configurator.catalog.manage"><i class="ti ti-pencil"></i></button>
-          <button type="button" class="btn btn-sm btn-icon text-danger" onclick="event.stopPropagation(); cfgDeleteSeries(${s.id})" data-permission="configurator.catalog.manage"><i class="ti ti-trash"></i></button>
-        </td>
-      </tr>`).join('');
-    applyActionPermissions();
-  }
-
-  function cfgSelectSeries(id) {
-    cfgSelectedSeriesId = id; cfgSelectedProfileId = null; cfgSelectedComponentId = null;
-    cfgRenderSeries(); cfgRenderProfiles(); cfgRenderComponents(); cfgRenderFasteners();
-    document.getElementById('cfg-add-profile-btn').disabled = false;
-  }
-
-  function cfgFormulaSummary(formula) {
-    if (!Array.isArray(formula) || !formula.length) return '<span class="text-muted">—</span>';
-    return formula.map(t => {
-      const sign = t.sign < 0 ? '−' : '+';
-      const label = (t.var || '').startsWith('section:') ? `[${esc(t.var.slice(8))}]` : t.var === 'fixed' ? (t.value ?? 0) : esc(t.var || '');
-      return `${sign}${label}`;
-    }).join(' ');
-  }
-
-  function cfgConditionBadges(p) {
-    const colors = { single: 'bg-green-lt', pair: 'bg-green-lt', transom: 'bg-purple-lt', threshold: 'bg-orange-lt', transom_pair: 'bg-purple-lt' };
-    if (!p.condition) return '<span class="badge bg-secondary-lt">Always</span>';
-    return `<span class="badge ${colors[p.condition] || 'bg-secondary-lt'}">${esc(p.condition.replace('_', ' + '))}</span>`;
-  }
-
-  // ---- Scenario (condition) filter — like fab_utils' condition-filter-bar.
-  // Profiles with no condition ("Always") show regardless of the filter;
-  // profiles with a condition show only when that condition is toggled on.
-  // Empty filter set = show everything.
-  const CFG_CONDITIONS = [
-    ['single', 'Single'], ['pair', 'Pair'], ['transom', 'Transom'],
-    ['threshold', 'Threshold'], ['transom_pair', 'Transom + Pair'],
+  // Role names the code looks up by exact spelling.
+  const CFG_REQUIRED_ROLES = [
+    ['Door Head', 'gives the total frame height when there is no transom'],
+    ['Lock Jamb Stop', 'gives hardware prep its lock stop measurement'],
   ];
-  let cfgCondFilter = new Set();
 
-  function cfgRenderCondFilterBar() {
-    const bar = document.getElementById('cfg-cond-filter-bar');
-    if (!bar || bar.dataset.rendered) return;
-    bar.dataset.rendered = '1';
-    bar.innerHTML = CFG_CONDITIONS.map(([value, label]) =>
-      `<button type="button" class="btn btn-outline-secondary" data-cond="${value}" onclick="cfgToggleCondFilter('${value}')">${esc(label)}</button>`
-    ).join('');
+  // Problems worth fixing in one series, each a sentence.
+  function cfgSeriesChecks(series) {
+    const profiles = series.profiles || [];
+    if (!profiles.length) return ['No parts yet.'];
+    const roles = new Set(profiles.map(p => p.role_label));
+    const checks = CFG_REQUIRED_ROLES.filter(([name]) => !roles.has(name)).map(([name, why]) => `No part named “${name}”, which ${why}.`);
+    // A hinge-side jamb also answers to the LH / RH names it takes on a pair.
+    const known = new Set(roles);
+    profiles.filter(p => p.jamb_side === 'hinge').forEach(p => ['LH', 'RH'].forEach(hand =>
+      known.add(/\bhinge\b/i.test(p.role_label) ? p.role_label.replace(/\bhinge\b/i, hand) : `${hand} ${p.role_label}`)));
+    const missing = new Set();
+    profiles.forEach(p => [p.formula, ...Object.values(p.formula_variants || {})].forEach(formula => (formula || []).forEach(t => {
+      if (t.var.startsWith('section:') && !known.has(t.var.slice(8))) missing.add(t.var.slice(8));
+      if (t.var === 'if_threshold' && !roles.has('Threshold')) missing.add('Threshold');
+    })));
+    missing.forEach(name => checks.push(`A cut length uses “${name}”, which isn't in this series, so it counts as 0.`));
+    return checks;
   }
 
-  function cfgToggleCondFilter(cond) {
-    if (cfgCondFilter.has(cond)) cfgCondFilter.delete(cond);
-    else cfgCondFilter.add(cond);
-    document.querySelectorAll('#cfg-cond-filter-bar [data-cond]').forEach(btn => {
-      btn.classList.toggle('btn-primary', cfgCondFilter.has(btn.dataset.cond));
-      btn.classList.toggle('btn-outline-secondary', !cfgCondFilter.has(btn.dataset.cond));
-    });
-    document.getElementById('cfg-cond-filter-clear').style.display = cfgCondFilter.size ? '' : 'none';
-    cfgRenderProfiles();
+  function cfgActionButton(icon, title, onclick, extra = '') {
+    return `<button type="button" class="btn btn-sm btn-icon ${extra}" title="${esc(title)}" aria-label="${esc(title)}" onclick="${onclick}" data-permission="configurator.catalog.manage"><i class="ti ti-${icon}"></i></button>`;
   }
 
-  function cfgClearCondFilter() {
-    cfgCondFilter.clear();
-    document.querySelectorAll('#cfg-cond-filter-bar [data-cond]').forEach(btn => {
-      btn.classList.add('btn-outline-secondary');
-      btn.classList.remove('btn-primary');
-    });
-    document.getElementById('cfg-cond-filter-clear').style.display = 'none';
-    cfgRenderProfiles();
-  }
-
-  function cfgProfileMatchesFilter(p) {
-    if (! cfgCondFilter.size) return true;
-    return !p.condition || cfgCondFilter.has(p.condition);
-  }
-
-  function cfgRenderProfiles() {
-    cfgRenderCondFilterBar();
-    const tbody = document.getElementById('cfg-profiles-tbody');
-    const empty = document.getElementById('cfg-profiles-empty');
-    const scope = document.getElementById('cfg-profiles-scope');
-    const series = cfgFindSeries(cfgSelectedSeriesId);
-    scope.textContent = series ? `— ${series.name}` : '';
-    const allProfiles = series ? (series.profiles || []) : [];
-    const profiles = allProfiles.filter(cfgProfileMatchesFilter);
-    empty.style.display = profiles.length ? 'none' : 'block';
-    empty.textContent = !series ? 'Select a series to see its profiles.'
-      : !allProfiles.length ? 'No profiles yet for this series.'
-      : 'No profiles match the selected scenario filter.';
-    tbody.innerHTML = profiles.map(p => `
-      <tr class="${p.id == cfgSelectedProfileId ? 'table-active' : ''}" style="cursor:pointer" onclick="cfgSelectProfile(${p.id})">
-        <td>${esc(p.role_label)}</td>
-        <td>${esc(p.product?.part_number || '')}</td>
-        <td class="text-muted small">${cfgFormulaSummary(p.formula)}</td>
-        <td>${cfgConditionBadges(p)}</td>
-        <td class="text-end">
-          <button type="button" class="btn btn-sm btn-icon" onclick="event.stopPropagation(); cfgOpenProfileModal(${p.id})" data-permission="configurator.catalog.manage"><i class="ti ti-pencil"></i></button>
-          <button type="button" class="btn btn-sm btn-icon text-danger" onclick="event.stopPropagation(); cfgDeleteProfile(${p.id})" data-permission="configurator.catalog.manage"><i class="ti ti-trash"></i></button>
-        </td>
-      </tr>`).join('');
-    applyActionPermissions();
-  }
-
-  function cfgSelectProfile(id) {
-    cfgSelectedProfileId = id; cfgSelectedComponentId = null;
-    cfgRenderProfiles(); cfgRenderComponents(); cfgRenderFasteners();
-    document.getElementById('cfg-add-component-btn').disabled = false;
-  }
-
-  function cfgRenderComponents() {
-    const tbody = document.getElementById('cfg-components-tbody');
-    const empty = document.getElementById('cfg-components-empty');
-    const scope = document.getElementById('cfg-components-scope');
-    const profile = cfgFindProfile(cfgSelectedProfileId);
-    scope.textContent = profile ? `— ${profile.role_label}` : '';
-    const components = profile ? (profile.components || []) : [];
-    empty.style.display = components.length ? 'none' : 'block';
-    empty.textContent = profile ? 'No components yet for this profile.' : 'Select a profile to see its components.';
-    tbody.innerHTML = components.map(c => `
-      <tr class="${c.id == cfgSelectedComponentId ? 'table-active' : ''}" style="cursor:pointer" onclick="cfgSelectComponent(${c.id})">
-        <td>${esc(c.label)}</td>
-        <td>${esc(c.product?.part_number || '')}</td>
-        <td>${c.qty_per} <span class="text-muted small">${esc((c.qty_type || '').replace('_',' '))}</span></td>
-        <td class="text-end">
-          <button type="button" class="btn btn-sm btn-icon" onclick="event.stopPropagation(); cfgOpenComponentModal(${c.id})" data-permission="configurator.catalog.manage"><i class="ti ti-pencil"></i></button>
-          <button type="button" class="btn btn-sm btn-icon text-danger" onclick="event.stopPropagation(); cfgDeleteComponent(${c.id})" data-permission="configurator.catalog.manage"><i class="ti ti-trash"></i></button>
-        </td>
-      </tr>`).join('');
-    applyActionPermissions();
-  }
-
-  function cfgSelectComponent(id) {
-    cfgSelectedComponentId = id;
-    cfgRenderComponents(); cfgRenderFasteners();
-    document.getElementById('cfg-add-fastener-btn').disabled = false;
-  }
-
-  function cfgRenderFasteners() {
-    const tbody = document.getElementById('cfg-fasteners-tbody');
-    const empty = document.getElementById('cfg-fasteners-empty');
-    const scope = document.getElementById('cfg-fasteners-scope');
-    const component = cfgFindComponent(cfgSelectedComponentId);
-    scope.textContent = component ? `— ${component.label}` : '';
-    const fasteners = component ? (component.fasteners || []) : [];
-    empty.style.display = fasteners.length ? 'none' : 'block';
-    empty.textContent = component ? 'No fasteners yet for this component.' : 'Select a component to see its fasteners.';
-    tbody.innerHTML = fasteners.map(f => `
+  function cfgSeriesRowHtml(s) {
+    const checks = cfgSeriesChecks(s);
+    return `
       <tr>
-        <td>${esc(f.label)}</td>
-        <td>${esc(f.product?.part_number || '')}</td>
-        <td>${f.qty_per}</td>
-        <td class="text-end">
-          <button type="button" class="btn btn-sm btn-icon" onclick="cfgOpenFastenerModal(${f.id})" data-permission="configurator.catalog.manage"><i class="ti ti-pencil"></i></button>
-          <button type="button" class="btn btn-sm btn-icon text-danger" onclick="cfgDeleteFastener(${f.id})" data-permission="configurator.catalog.manage"><i class="ti ti-trash"></i></button>
+        <td class="ps-4"><a href="/config/admin/series/${s.id}">${esc(s.name)}</a> <span class="badge bg-azure-lt ms-1">${esc(s.code)}</span></td>
+        <td><span class="badge ${{ Standard: 'bg-secondary-lt', Monumental: 'bg-orange-lt', Thermal: 'bg-cyan-lt' }[s.duty] || 'bg-secondary-lt'}">${esc(HW_DUTY_LABELS[s.duty] || s.duty)}</span></td>
+        <td>${(s.profiles || []).length}</td>
+        <td>${s.openings_count || 0}</td>
+        <td>${checks.length
+          ? `<details><summary class="text-warning"><i class="ti ti-alert-triangle me-1"></i>${checks.length} to check</summary>${checks.map(c => `<div class="small text-muted">${esc(c)}</div>`).join('')}</details>`
+          : '<i class="ti ti-check text-success" title="No problems found" role="img" aria-label="No problems found"></i>'}</td>
+        <td class="text-end text-nowrap">
+          <a class="btn btn-sm btn-outline-primary" href="/config/admin/series/${s.id}">Open</a>
+          ${cfgActionButton('pencil', 'Edit name, code and duty', `cfgOpenSeriesModal(${s.id})`)}
+          ${cfgActionButton('copy', 'Duplicate this series (with its parts, components and fasteners)', `cfgOpenDuplicateSeriesModal(${s.id})`)}
+          ${cfgActionButton('trash', 'Delete series', `cfgDeleteSeries(${s.id})`, 'text-danger')}
         </td>
-      </tr>`).join('');
+      </tr>`;
+  }
+
+  function cfgRenderCatalog() {
+    const maker = document.getElementById('cfg-system-filter-manufacturer').value;
+    const systems = cfgTree.filter(s => !maker || s.manufacturer === maker)
+      .slice().sort((a, b) => a.manufacturer.localeCompare(b.manufacturer) || a.sort_order - b.sort_order || a.name.localeCompare(b.name, undefined, { numeric: true }));
+    document.getElementById('cfg-catalog-tbody').innerHTML = systems.map(sys => `
+      <tr class="cfg-system-row">
+        <td colspan="5"><strong>${esc(sys.name)}</strong> <span class="badge bg-blue-lt ms-1">${esc(sys.code)}</span> <span class="text-muted small ms-2">${esc(sys.manufacturer)}</span></td>
+        <td class="text-end text-nowrap">
+          <button type="button" class="btn btn-sm btn-ghost-primary" onclick="cfgOpenSeriesModal(null, ${sys.id})" data-permission="configurator.catalog.manage"><i class="ti ti-plus me-1"></i>Series</button>
+          ${cfgActionButton('pencil', 'Edit system', `cfgOpenSystemModal(${sys.id})`)}
+          ${cfgActionButton('trash', 'Delete system', `cfgDeleteSystem(${sys.id})`, 'text-danger')}
+        </td>
+      </tr>
+      ${(sys.series || []).map(cfgSeriesRowHtml).join('') || '<tr><td colspan="6" class="ps-4 text-muted small">No series yet.</td></tr>'}`).join('')
+      || `<tr><td colspan="6" class="text-muted">${cfgTree.length ? 'No frame systems match.' : 'No frame systems yet.'}</td></tr>`;
     applyActionPermissions();
   }
 
@@ -1086,7 +680,8 @@
     hint.classList.remove('d-none');
   }
 
-  function cfgOpenSeriesModal(id) {
+  function cfgOpenSeriesModal(id, systemId = null) {
+    cfgSelectedSystemId = systemId;
     const s = id ? cfgFindSeries(id) : null;
     document.getElementById('cfg-series-dup-from').value = '';
     document.getElementById('cfg-series-dup-hint').classList.add('d-none');
@@ -1112,11 +707,10 @@
     try {
       if (dupFrom) {
         const res = await authenticatedFetch(`/config/frame-series/${dupFrom}/duplicate`, {
-          method: 'POST', body: JSON.stringify({ name: payload.name, code: payload.code, sort_order: payload.sort_order }),
+          method: 'POST', body: JSON.stringify({ name: payload.name, code: payload.code, duty: payload.duty, sort_order: payload.sort_order }),
         });
         hideModal(document.getElementById('cfg-series-modal'));
         await cfgLoadTree();
-        cfgSelectSeries(res.frame_series.id);
         showNotification(res.message, 'success');
         return;
       }
@@ -1130,168 +724,6 @@
   async function cfgDeleteSeries(id) {
     if (!confirm('Delete this frame series and everything under it?')) return;
     try { await authenticatedFetch(`/config/frame-series/${id}`, { method: 'DELETE' }); await cfgLoadTree(); }
-    catch (err) { showNotification(err.message, 'danger'); }
-  }
-
-  // ---- Frame Profile CRUD ----
-  function cfgAddFormulaTerm(term) {
-    const wrap = document.getElementById('cfg-formula-terms');
-    const row = document.createElement('div');
-    row.className = 'row g-2 align-items-center mb-2 cfg-formula-row';
-    const isSection = (term?.var || '').startsWith('section:');
-    const sectionRef = isSection ? term.var.slice(8) : '';
-    const otherProfiles = (cfgFindSeries(cfgSelectedSeriesId)?.profiles || [])
-      .filter(p => p.id != cfgSelectedProfileId)
-      .map(p => `<option value="${esc(p.role_label)}" ${sectionRef === p.role_label ? 'selected' : ''}>${esc(p.role_label)}</option>`).join('');
-    const currentVar = term && !isSection ? term.var : (term ? 'section' : 'fixed');
-    row.innerHTML = `
-      <div class="col-2">
-        <select class="form-select form-select-sm cfg-term-sign">
-          <option value="1" ${!term || term.sign >= 0 ? 'selected' : ''}>+</option>
-          <option value="-1" ${term && term.sign < 0 ? 'selected' : ''}>−</option>
-        </select>
-      </div>
-      <div class="col-3">
-        <select class="form-select form-select-sm cfg-term-var" onchange="cfgToggleTermInputs(this)">
-          <option value="W" ${currentVar === 'W' ? 'selected' : ''}>Width</option>
-          <option value="H" ${currentVar === 'H' ? 'selected' : ''}>Height</option>
-          <option value="TH" ${currentVar === 'TH' ? 'selected' : ''}>Total Frame Height</option>
-          <option value="fixed" ${currentVar === 'fixed' ? 'selected' : ''}>Fixed</option>
-          <option value="if_threshold" ${currentVar === 'if_threshold' ? 'selected' : ''}>If Threshold</option>
-          <option value="section" ${currentVar === 'section' ? 'selected' : ''}>Section</option>
-        </select>
-      </div>
-      <div class="col-4">
-        <input type="number" step="0.0001" class="form-control form-control-sm cfg-term-value" placeholder="value" value="${term?.value ?? ''}" style="${currentVar === 'fixed' ? '' : 'display:none'}">
-        <select class="form-select form-select-sm cfg-term-ref" style="${currentVar === 'section' ? '' : 'display:none'}"><option value="">— role —</option>${otherProfiles}</select>
-      </div>
-      <div class="col-2">
-        <button type="button" class="btn btn-sm btn-icon text-danger" onclick="this.closest('.cfg-formula-row').remove()"><i class="ti ti-x"></i></button>
-      </div>`;
-    wrap.appendChild(row);
-  }
-  function cfgToggleTermInputs(sel) {
-    const row = sel.closest('.cfg-formula-row');
-    row.querySelector('.cfg-term-value').style.display = sel.value === 'fixed' ? '' : 'none';
-    row.querySelector('.cfg-term-ref').style.display = sel.value === 'section' ? '' : 'none';
-  }
-  function cfgCollectFormula() {
-    return Array.from(document.querySelectorAll('.cfg-formula-row')).map(row => {
-      const varType = row.querySelector('.cfg-term-var').value;
-      const term = { sign: parseInt(row.querySelector('.cfg-term-sign').value, 10) };
-      if (varType === 'section') term.var = 'section:' + row.querySelector('.cfg-term-ref').value;
-      else term.var = varType;
-      if (varType === 'fixed') term.value = parseFloat(row.querySelector('.cfg-term-value').value || 0);
-      return term;
-    });
-  }
-
-  async function cfgOpenProfileModal(id) {
-    const p = id ? cfgFindProfile(id) : null;
-    document.getElementById('cfg-profile-id').value = id || '';
-    document.getElementById('cfg-profile-label').value = p?.role_label || '';
-    cfgSetProductPicker('cfg-profile-product', p?.product_id, p?.product);
-    document.getElementById('cfg-profile-condition').value = p?.condition || '';
-    document.getElementById('cfg-profile-glassthicknesses').value = (p?.glass_thicknesses || []).join(', ');
-    document.getElementById('cfg-profile-sectionheight').value = p?.section_height ?? 0;
-    document.getElementById('cfg-profile-qtyperopening').value = p?.qty_per_opening ?? 1;
-    document.getElementById('cfg-formula-terms').innerHTML = '';
-    (p?.formula || []).forEach(t => cfgAddFormulaTerm(t));
-    showModal(document.getElementById('cfg-profile-modal'));
-  }
-  document.getElementById('cfg-profile-form').addEventListener('submit', async (e) => {
-    e.preventDefault();
-    const id = document.getElementById('cfg-profile-id').value;
-    const glassRaw = document.getElementById('cfg-profile-glassthicknesses').value.trim();
-    const payload = {
-      frame_series_id: cfgSelectedSeriesId,
-      role_label: document.getElementById('cfg-profile-label').value,
-      product_id: document.getElementById('cfg-profile-product').value,
-      formula: cfgCollectFormula(),
-      condition: document.getElementById('cfg-profile-condition').value || null,
-      glass_thicknesses: glassRaw ? glassRaw.split(',').map(s => parseFloat(s.trim())).filter(n => !isNaN(n)) : null,
-      section_height: parseFloat(document.getElementById('cfg-profile-sectionheight').value || 0),
-      qty_per_opening: parseInt(document.getElementById('cfg-profile-qtyperopening').value || 1, 10),
-    };
-    try {
-      await authenticatedFetch(id ? `/config/frame-profiles/${id}` : '/config/frame-profiles', {
-        method: id ? 'PUT' : 'POST', body: JSON.stringify(payload),
-      });
-      hideModal(document.getElementById('cfg-profile-modal'));
-      await cfgLoadTree();
-    } catch (err) { showNotification(err.message, 'danger'); }
-  });
-  async function cfgDeleteProfile(id) {
-    if (!confirm('Delete this profile and its components/fasteners?')) return;
-    try { await authenticatedFetch(`/config/frame-profiles/${id}`, { method: 'DELETE' }); await cfgLoadTree(); }
-    catch (err) { showNotification(err.message, 'danger'); }
-  }
-
-  // ---- Component CRUD ----
-  async function cfgOpenComponentModal(id) {
-    const c = id ? cfgFindComponent(id) : null;
-    document.getElementById('cfg-component-id').value = id || '';
-    document.getElementById('cfg-component-label').value = c?.label || '';
-    cfgSetProductPicker('cfg-component-product', c?.product_id, c?.product);
-    document.getElementById('cfg-component-qtytype').value = c?.qty_type || 'per_opening';
-    document.getElementById('cfg-component-qtyper').value = c?.qty_per ?? 1;
-    showModal(document.getElementById('cfg-component-modal'));
-  }
-  document.getElementById('cfg-component-form').addEventListener('submit', async (e) => {
-    e.preventDefault();
-    const id = document.getElementById('cfg-component-id').value;
-    const payload = {
-      frame_profile_id: cfgSelectedProfileId,
-      label: document.getElementById('cfg-component-label').value,
-      product_id: document.getElementById('cfg-component-product').value,
-      qty_type: document.getElementById('cfg-component-qtytype').value,
-      qty_per: parseFloat(document.getElementById('cfg-component-qtyper').value || 1),
-    };
-    try {
-      await authenticatedFetch(id ? `/config/frame-components/${id}` : '/config/frame-components', {
-        method: id ? 'PUT' : 'POST', body: JSON.stringify(payload),
-      });
-      hideModal(document.getElementById('cfg-component-modal'));
-      await cfgLoadTree();
-    } catch (err) { showNotification(err.message, 'danger'); }
-  });
-  async function cfgDeleteComponent(id) {
-    if (!confirm('Delete this component and its fasteners?')) return;
-    try { await authenticatedFetch(`/config/frame-components/${id}`, { method: 'DELETE' }); await cfgLoadTree(); }
-    catch (err) { showNotification(err.message, 'danger'); }
-  }
-
-  // ---- Fastener CRUD ----
-  async function cfgOpenFastenerModal(id) {
-    let f = null;
-    const component = cfgFindComponent(cfgSelectedComponentId);
-    if (id) f = (component?.fasteners || []).find(x => x.id == id);
-    document.getElementById('cfg-fastener-id').value = id || '';
-    document.getElementById('cfg-fastener-label').value = f?.label || '';
-    cfgSetProductPicker('cfg-fastener-product', f?.product_id, f?.product);
-    document.getElementById('cfg-fastener-qtyper').value = f?.qty_per ?? 1;
-    showModal(document.getElementById('cfg-fastener-modal'));
-  }
-  document.getElementById('cfg-fastener-form').addEventListener('submit', async (e) => {
-    e.preventDefault();
-    const id = document.getElementById('cfg-fastener-id').value;
-    const payload = {
-      frame_component_id: cfgSelectedComponentId,
-      label: document.getElementById('cfg-fastener-label').value,
-      product_id: document.getElementById('cfg-fastener-product').value,
-      qty_per: parseFloat(document.getElementById('cfg-fastener-qtyper').value || 1),
-    };
-    try {
-      await authenticatedFetch(id ? `/config/frame-fasteners/${id}` : '/config/frame-fasteners', {
-        method: id ? 'PUT' : 'POST', body: JSON.stringify(payload),
-      });
-      hideModal(document.getElementById('cfg-fastener-modal'));
-      await cfgLoadTree();
-    } catch (err) { showNotification(err.message, 'danger'); }
-  });
-  async function cfgDeleteFastener(id) {
-    if (!confirm('Delete this fastener?')) return;
-    try { await authenticatedFetch(`/config/frame-fasteners/${id}`, { method: 'DELETE' }); await cfgLoadTree(); }
     catch (err) { showNotification(err.message, 'danger'); }
   }
 

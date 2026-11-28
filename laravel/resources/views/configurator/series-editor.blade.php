@@ -5,13 +5,13 @@
 @section('content')
 <style>
   .fse-list { max-height: 72vh; overflow-y: auto; }
-  .fse-list .list-group-item.active { background: var(--tblr-primary-lt, #e9f0f9); color: inherit; border-color: var(--tblr-primary, #206bc4); }
+  .fse-list .list-group-item.active { background: var(--tblr-primary-lt); color: inherit; border-color: var(--tblr-primary); }
   .fse-list .fse-unused { opacity: .55; }
   .fse-list .list-group-item { padding: .25rem .75rem; line-height: 1.25; }
   .fse-list .fse-line { display: flex; align-items: center; gap: .5rem; white-space: nowrap; }
   .fse-list .fse-line > .fse-clip { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
   .fse-list .fse-tags { font-size: .7rem; }
-  .fse-list .fse-section { padding: .2rem .75rem; font-size: .7rem; font-weight: 600; text-transform: uppercase; letter-spacing: .03em; background: var(--tblr-bg-surface-secondary, #f6f8fb); }
+  .fse-list .fse-section { padding: .2rem .75rem; font-size: .7rem; font-weight: 600; text-transform: uppercase; letter-spacing: .03em; background: var(--tblr-bg-surface-secondary); }
   .fse-list .fse-group { font-weight: 600; padding-left: 1rem; }
   .fse-list .fse-part { padding-left: 1.75rem; }
   .fse-sticky { position: sticky; top: .75rem; }
@@ -63,7 +63,7 @@
           <div class="card fse-sticky">
             <div class="card-header">
               <h3 class="card-title">Parts <span class="text-muted ms-1" id="fse-count"></span></h3>
-              <div class="card-actions"><button type="button" class="btn btn-sm btn-primary" onclick="fseAddRow()" data-permission="configurator.catalog.manage"><i class="ti ti-plus me-1"></i>Add part</button></div>
+              <div class="card-actions d-flex gap-2"><button type="button" class="btn btn-sm btn-outline-primary" id="fse-combine" style="display:none" onclick="fseCombineJambs()" data-permission="configurator.catalog.manage">Combine jambs</button><button type="button" class="btn btn-sm btn-primary" onclick="fseAddRow()" data-permission="configurator.catalog.manage"><i class="ti ti-plus me-1"></i>Add part</button></div>
             </div>
             <div class="list-group list-group-flush fse-list" id="fse-list"></div>
           </div>
@@ -109,6 +109,9 @@ const FSE_DUTIES = @json(\App\Services\Configurator\BackerSelection::DUTIES);
 const FSE_CONDITIONS = [['', 'Always'], ['single', 'Single only'], ['pair', 'Pair only'], ['transom', 'Transom only'], ['threshold', 'Threshold only'], ['transom_pair', 'Transom + pair']];
 const FSE_QTY_TYPES = [['per_opening', 'Per opening'], ['per_door', 'Per profile'], ['per_length', 'Per foot of cut']];
 const FSE_TERMS = [['W', 'Opening width'], ['H', 'Opening height'], ['TH', 'Total frame height'], ['section', 'Section height of…'], ['if_threshold', 'Threshold height, if used'], ['fixed', 'Fixed amount']];
+const FSE_SIDES = [['', 'Not a jamb side'], ['hinge', 'Hinge side (LH + RH on a pair)'], ['lock', 'Lock side (singles only)']];
+// Cut lengths a part can use instead of its standard one.
+const FSE_VARIANTS = [['threshold', 'With a threshold'], ['transom', 'With a transom'], ['transom_threshold', 'With a transom and a threshold']];
 const FSE_SHORT = { W: 'W', H: 'H', TH: 'TH', if_threshold: 'IfThreshold' };
 
 const fse = { data: null, rows: [], selected: null, original: '', uid: 0, results: new Map(), saving: false };
@@ -177,14 +180,24 @@ function fseDraftComponent(c) {
 function fseDraftRow(p) {
   return { uid: ++fse.uid, id: p?.id || null, role_label: p?.role_label || '', section_height: String(p?.section_height ?? 0),
     qty_per_opening: String(p?.qty_per_opening ?? 1), condition: p?.condition || '', glass: fseGlass(p?.glass_thicknesses),
-    formula: (p?.formula || []).map(fseDraftTerm), components: (p?.components || []).map(fseDraftComponent), ...fseDraftPart(p) };
+    side: p?.jamb_side || '', formula: (p?.formula || []).map(fseDraftTerm),
+    variants: Object.fromEntries(FSE_VARIANTS.map(([k]) => [k, p?.formula_variants?.[k] ? p.formula_variants[k].map(fseDraftTerm) : null])), components: (p?.components || []).map(fseDraftComponent), ...fseDraftPart(p) };
 }
+
+// The standard cut length (key 'base') and each other one the part has, as [key, terms].
+const fseFormulas = r => [['base', r.formula], ...FSE_VARIANTS.map(([k]) => [k, r.variants[k]]).filter(([, terms]) => terms)];
+const fseVariantLabel = key => FSE_VARIANTS.find(v => v[0] === key)?.[1] || 'Standard';
+const fseStoredVariants = r => {
+  const entries = fseFormulas(r).slice(1).map(([k, terms]) => [k, terms.map(fseStoredTerm)]);
+  return entries.length ? Object.fromEntries(entries) : null;
+};
 
 // What gets saved; also how unsaved changes are detected, so display-only state is left out.
 function fsePayload() {
   const part = x => ({ product_id: x.product_id });
   return fse.rows.map(r => ({
     id: r.id, role_label: r.role_label.trim(), ...part(r), formula: r.formula.map(fseStoredTerm),
+    jamb_side: r.side || null, formula_variants: fseStoredVariants(r),
     condition: r.condition || null, glass_thicknesses: fseGlassOut(r.glass),
     section_height: r.section_height === '' ? null : Number(r.section_height), qty_per_opening: Number(r.qty_per_opening),
     components: r.components.map(c => ({
@@ -268,6 +281,7 @@ function fseScenarioOpening(scenario, type) {
 // Mirrors ConfiguratorFrameProfile::appliesTo, leaving glazing out: a part limited to another glazing stays
 // listed (shown as not used) so it can still be edited.
 function fseInOpening(r, o) {
+  if (r.side === 'lock' && o.opening_type === 'pair') return false;
   return { single: o.opening_type === 'single', pair: o.opening_type === 'pair', transom: o.has_transom, threshold: o.has_threshold,
     transom_pair: o.has_transom && o.opening_type === 'pair' }[r.condition] ?? true;
 }
@@ -297,7 +311,7 @@ function fseOpeningChanged() {
 // Opens a group that lists this part, if the open one doesn't.
 function fseReveal(r) {
   if (!r || fseInOpening(r, fseOpening())) return;
-  const type = r.condition === 'transom_pair' || r.condition === 'pair' ? 'pair' : r.condition === 'single' ? 'single' : fseOpening().opening_type;
+  const type = r.condition === 'transom_pair' || r.condition === 'pair' ? 'pair' : r.condition === 'single' || r.side === 'lock' ? 'single' : fseOpening().opening_type;
   fseSetOpening(r.condition === 'threshold' ? 'threshold' : r.condition.startsWith('transom') ? 'transom' : fseOpenGroup().scenario, type);
 }
 
@@ -318,19 +332,25 @@ function fseListHtml() {
   }).join('')).join('');
 }
 
+// "Hinge Jamb Stop" -> "LH Jamb Stop"; mirrors ConfiguratorFrameProfile::handedLabel.
+const fseHanded = (label, hand) => /\bhinge\b/i.test(label) ? label.replace(/\bhinge\b/gi, hand) : `${hand} ${label}`;
+// The names a part is cut under for the open group: both hands for a hinge-side part on a pair.
+const fseCutNames = (r, type) => r.side === 'hinge' && type === 'pair' && r.role_label ? `${fseHanded(r.role_label, 'LH')} + ${fseHanded(r.role_label, 'RH')}` : r.role_label;
+
 function fsePartRowHtml(r) {
     const result = fse.results.get(r.uid);
     const length = !result ? '' : !result.applies ? '<span class="badge bg-secondary-lt">not used</span>'
       : fseFormulaProblem(r) || result.length === null ? '<span class="badge bg-red-lt">?</span>'
       : `<span class="badge ${result.length <= 0 ? 'bg-red-lt' : 'bg-green-lt'}">${result.length.toFixed(3)}"</span>`;
-    const tags = [r.condition ? FSE_CONDITIONS.find(c => c[0] === r.condition)?.[1] : '', r.glass.length ? fseGlazingLabels(r.glass) + ' glass' : ''].filter(Boolean);
+    const name = fseCutNames(r, fseOpening().opening_type);
+    const tags = [r.side ? (r.side === 'hinge' ? 'Hinge side' : 'Lock side') : '', ...fseFormulas(r).slice(1).map(([k]) => fseVariantLabel(k) + ': own length'), r.condition ? FSE_CONDITIONS.find(c => c[0] === r.condition)?.[1] : '', r.glass.length ? fseGlazingLabels(r.glass) + ' glass' : ''].filter(Boolean);
     const problem = fseRowProblem(r)?.text;
     // The role gives way last; long text is clipped and available on hover.
     return `
       <button type="button" class="list-group-item list-group-item-action fse-part ${r.uid === fse.selected ? 'active' : ''} ${result && !result.applies ? 'fse-unused' : ''}" aria-current="${r.uid === fse.selected}" data-uid="${r.uid}" onclick="fseSelectRow(${r.uid})">
         <div class="fse-line">
           ${problem ? `<i class="ti ti-alert-triangle text-warning" title="${esc(problem)}" role="img" aria-label="${esc(problem)}"></i>` : ''}
-          <strong class="fse-clip" title="${esc(r.role_label)}">${esc(r.role_label || 'New part')}</strong>
+          <strong class="fse-clip" title="${esc(name)}">${esc(name || 'New part')}</strong>
           <span class="small text-muted fse-clip">${esc(r.partText || 'no part picked')}</span>
           <span class="ms-auto">${length}</span>
         </div>
@@ -379,6 +399,71 @@ function fseComponentHtml(r, c) {
   </div>`;
 }
 
+// A jamb side already settles single or pair.
+const fseConditionsFor = side => FSE_CONDITIONS.filter(([c]) => !side || !(c === 'single' || c === 'pair' || (side === 'lock' && c === 'transom_pair')));
+
+function fseFormulaBlockHtml(r, key, terms) {
+  // The combined length is required while the part has both of the others.
+  const required = key === 'transom_threshold' && r.variants.threshold && r.variants.transom;
+  return `<div class="border rounded p-2 mb-2" data-block="${key}">
+    <div class="d-flex align-items-center mb-1"><strong class="small me-auto">${esc(fseVariantLabel(key))}</strong>
+      <span class="badge bg-primary-lt me-2" data-in-use="${key}" style="display:none">used by this test</span>
+      ${key !== 'base' && !required ? fseButton('trash', 'Remove this cut length', `fseRemoveVariant(${r.uid}, '${key}')`, 'text-danger') : ''}</div>
+    ${terms.map((t, i) => fseTermHtml(r, t, i)).join('')}
+    ${fseCanManage() ? `<button type="button" class="btn btn-sm btn-outline-secondary" onclick="fseAddTerm(${r.uid}, '${key}')"><i class="ti ti-plus me-1"></i>Add term</button>` : ''}
+    <div class="mt-1"><code data-formula-text="${key}"></code></div>
+  </div>`;
+}
+
+// Part names are picked, not typed. Names this series already uses outside the standard list stay on offer,
+// and "Custom name" opens a text box.
+const FSE_CUSTOM = '__custom__';
+function fseRoleCell(path, r) {
+  const standard = fse.data.standard_roles, name = r.role_label.trim();
+  const own = fseRoles().filter(x => !standard.includes(x));
+  const typing = r.custom;
+  const option = (value, label = value) => `<option value="${esc(value)}" ${(typing ? value === FSE_CUSTOM : value === name) ? 'selected' : ''}>${esc(label)}</option>`;
+  return `<select class="form-select form-select-sm" data-path="${path}" data-k="rolePick" aria-label="Part name" ${fseDisabled()}>
+      ${option('', '— choose a name —')}
+      <optgroup label="Standard names">${standard.map(x => option(x)).join('')}</optgroup>
+      ${own.length ? `<optgroup label="Also in this series">${own.map(x => option(x)).join('')}</optgroup>` : ''}
+      ${option(FSE_CUSTOM, 'Custom name…')}
+    </select>
+    ${typing ? `<div class="mt-1">${fseInput(path, 'role_label', r.role_label, 'Type the custom name', 'maxlength="100"')}</div>` : ''}`;
+}
+
+// Keeps every "section height of" list current with the names in the series, without redrawing (which would
+// move focus out of the box being typed in).
+function fseSyncRefOptions() {
+  const row = fseSelected();
+  if (!row) return;
+  const roles = fseRoles();
+  fseFormulas(row).flatMap(([, terms]) => terms).filter(t => t.type === 'section').forEach(t => {
+    const select = document.querySelector(`[data-path="${row.uid}.${t.uid}"][data-k="ref"]`);
+    if (!select) return;
+    const pairs = [['', '— choose a part —'], ...roles.map(x => [x, x])];
+    if (t.ref && !roles.includes(t.ref)) pairs.push([t.ref, `${t.ref} (not in this series)`]);
+    select.innerHTML = fseOptions(pairs, t.ref);
+  });
+}
+
+function fsePickRole(row, value) {
+  const before = row.role_label.trim();
+  if (value === FSE_CUSTOM) {
+    // Start from the current name, so editing it counts as a rename.
+    row.custom = true;
+    fseRender();
+    const input = document.querySelector(`[data-path="${row.uid}"][data-k="role_label"]`);
+    input?.focus();
+    input?.select();
+    return;
+  }
+  row.custom = false;
+  row.role_label = value;
+  fseRenameRole(row, before, value);
+  fseAfterStructureChange(row.uid, 'rolePick');
+}
+
 function fseEditorHtml(r) {
   if (!r) return '<div class="card"><div class="card-body text-muted">Select a part on the left, or add one.</div></div>';
   const path = String(r.uid), visible = fseVisibleRows(), index = visible.indexOf(r), partner = fsePartnerLabel(r.role_label);
@@ -401,11 +486,13 @@ function fseEditorHtml(r) {
       </div>
       <div class="card-body">
         <div class="row g-2 mb-3">
-          ${field('Role', fseInput(path, 'role_label', r.role_label, 'e.g. LH Jamb'), 'col-md-5')}
-          ${field('Part number', fsePartCell(path, r), 'col-md-7')}
+          ${field('Part name', fseRoleCell(path, r), 'col-md-4')}
+          ${field('Part number', fsePartCell(path, r), 'col-md-4')}
+          ${field('Jamb side', fseSelect(path, 'side', FSE_SIDES, r.side, 'Jamb side'), 'col-md-4')}
+          ${r.side ? `<div class="col-12 form-text mt-0">${r.side === 'hinge' ? 'Singles get this under its own name. Pairs get it twice, as the LH and RH pieces, each with this quantity and these components.' : 'Used on singles only. On pairs the hinge-side part covers both jambs.'}</div>` : ''}
           ${field('Section height (in)', fseInput(path, 'section_height', r.section_height, 'Section height', 'type="number" step="any" min="0"'), 'col-md-4')}
           ${field('Qty per opening', fseInput(path, 'qty_per_opening', r.qty_per_opening, 'Qty', 'type="number" step="1" min="1"'), 'col-md-3')}
-          ${field('Used when', fseSelect(path, 'condition', FSE_CONDITIONS, r.condition, 'Used when'), 'col-md-5')}
+          ${field('Used when', fseSelect(path, 'condition', fseConditionsFor(r.side), r.condition, 'Used when'), 'col-md-5')}
           ${field('Transom glazing', fseGlazingHtml(path, r.glass), 'col-12')}
         </div>
 
@@ -415,10 +502,11 @@ function fseEditorHtml(r) {
           ${fseCanManage() && fse.suggestions.length ? `<select class="form-select form-select-sm w-auto" aria-label="Start from a common formula" onchange="fseUseFormula(this.value)">
             <option value="">Start from a common formula…</option>${fse.suggestions.map((f, i) => `<option value="${i}">${esc(fseFormulaText(f))}</option>`).join('')}</select>` : ''}
         </div>
-        ${r.formula.map((t, i) => fseTermHtml(r, t, i)).join('')}
-        ${fseCanManage() ? `<button type="button" class="btn btn-sm btn-outline-secondary" onclick="fseAddTerm(${r.uid})"><i class="ti ti-plus me-1"></i>Add term</button>` : ''}
+        ${fseFormulas(r).map(([key, terms]) => fseFormulaBlockHtml(r, key, terms)).join('')}
+        ${fseCanManage() ? `<div class="d-flex flex-wrap gap-2">${FSE_VARIANTS.filter(([k]) => !r.variants[k]).map(([k, label]) =>
+          `<button type="button" class="btn btn-sm btn-link px-0 me-2" onclick="fseAddVariant(${r.uid}, '${k}')">+ Different length ${esc(label.toLowerCase())}</button>`).join('')}</div>` : ''}
         <div class="alert alert-secondary py-2 mt-2 mb-0 d-flex flex-wrap gap-2 align-items-center">
-          <code id="fse-formula-text"></code><span class="ms-auto fs-4 badge" id="fse-formula-result"></span>
+          <span class="small">Test cut length</span><span class="ms-auto fs-4 badge" id="fse-formula-result"></span>
         </div>
         <div class="small text-warning mt-1" id="fse-formula-msg"></div>
       </div>
@@ -459,32 +547,45 @@ function fsePaint() {
   list.scrollTop = top;
   if (focused) list.querySelector(focused)?.focus({ preventScroll: true });
   document.getElementById('fse-count').textContent = fse.rows.length;
+  document.getElementById('fse-combine').style.display = fseCanManage() && fseJambSets().length ? '' : 'none';
 
   const r = fseSelected();
-  if (!r || !document.getElementById('fse-formula-text')) return;
+  if (!r || !document.getElementById('fse-formula-result')) return;
   document.getElementById('fse-editor-title').textContent = r.role_label || 'New part';
   const partner = fsePartnerLabel(r.role_label);
   document.getElementById('fse-partner').innerHTML = partner ? fseButton('flip-vertical', `Make ${partner}`, `fseCopy(${r.uid}, true)`) : '';
-  document.getElementById('fse-formula-text').textContent = fseFormulaText(r.formula.map(fseStoredTerm));
+  fseFormulas(r).forEach(([key, terms]) => {
+    const text = document.querySelector(`[data-formula-text="${key}"]`);
+    if (text) text.textContent = fseFormulaText(terms.map(fseStoredTerm));
+  });
   document.querySelectorAll('[data-glazing-note]').forEach(el => { const { obj } = fseFind(el.dataset.glazingNote); if (obj) el.textContent = fseGlazingNote(obj.glass); });
   document.getElementById('fse-formula-msg').textContent = fseFormulaProblem(r) || fseFormulaWarning(r);
   const badge = document.getElementById('fse-formula-result'), result = fse.results.get(r.uid);
+  document.querySelectorAll('[data-in-use]').forEach(el => {
+    el.style.display = result?.applies && el.dataset.inUse === (result.variant || 'base') && fseFormulas(r).length > 1 ? '' : 'none';
+  });
   badge.textContent = !result ? '' : !result.applies ? 'not used in this test' : fseFormulaProblem(r) || result.length === null ? '?' : `${result.length.toFixed(3)}"`;
   badge.className = 'ms-auto fs-4 badge ' + (!result || !result.applies ? 'bg-secondary-lt' : fseFormulaProblem(r) || result.length === null || result.length <= 0 ? 'bg-red-lt' : 'bg-green-lt');
 }
 
-// A formula that can't be saved.
+const fseBadTerm = t => (t.type === 'section' && !t.ref) || (t.type === 'fixed' && (t.value === '' || !(Number(t.value) >= 0)));
+// A cut length that can't be saved.
 function fseFormulaProblem(r) {
-  if (!r.formula.length) return 'Add at least one term to the cut length.';
-  if (r.formula.some(t => t.type === 'section' && !t.ref)) return 'Choose which part’s section height to use.';
-  if (r.formula.some(t => t.type === 'fixed' && (t.value === '' || !(Number(t.value) >= 0)))) return 'Enter the fixed amount in inches.';
+  for (const [key, terms] of fseFormulas(r)) {
+    const where = key === 'base' ? '' : `${fseVariantLabel(key)}: `;
+    if (!terms.length) return `${where}Add at least one term to the cut length.`;
+    if (terms.some(t => t.type === 'section' && !t.ref)) return `${where}Choose which part’s section height to use.`;
+    if (terms.some(fseBadTerm)) return `${where}Enter the fixed amount in inches.`;
+  }
   return '';
 }
 // One that can, but where something counts as zero.
 function fseFormulaWarning(r) {
   const roles = new Set(fseRoles());
-  const missing = r.formula.filter(t => t.type === 'section' && t.ref && !roles.has(t.ref)).map(t => t.ref);
-  if (r.formula.some(t => t.type === 'if_threshold') && !roles.has('Threshold')) missing.push('Threshold');
+  fse.rows.filter(x => x.side === 'hinge' && x.role_label).forEach(x => ['LH', 'RH'].forEach(hand => roles.add(fseHanded(x.role_label.trim(), hand))));
+  const terms = fseFormulas(r).flatMap(([, list]) => list);
+  const missing = terms.filter(t => t.type === 'section' && t.ref && !roles.has(t.ref)).map(t => t.ref);
+  if (terms.some(t => t.type === 'if_threshold') && !roles.has('Threshold')) missing.push('Threshold');
   return missing.length ? `No part named ${[...new Set(missing)].map(u => `“${u}”`).join(', ')} — it counts as 0.` : '';
 }
 
@@ -503,8 +604,10 @@ function fseFind(path) {
   let list = fse.rows, obj = null;
   for (let depth = 0; depth < ids.length; depth++) {
     if (depth === 1) {
-      const term = obj.formula.find(t => t.uid === ids[1]);
-      if (term) return { obj: term, list: obj.formula };
+      for (const [, terms] of fseFormulas(obj)) {
+        const term = terms.find(t => t.uid === ids[1]);
+        if (term) return { obj: term, list: terms };
+      }
       list = obj.components;
     }
     if (depth === 2) list = obj.fasteners;
@@ -514,7 +617,7 @@ function fseFind(path) {
   return { obj, list };
 }
 
-function fseAfterStructureChange(focusPath, key = 'role_label') {
+function fseAfterStructureChange(focusPath, key = 'rolePick') {
   fseReveal(fseSelected());
   fseRender();
   if (focusPath) document.querySelector(`[data-path="${focusPath}"][data-k="${key}"]`)?.focus();
@@ -531,11 +634,11 @@ function fseCopy(uid, partner) {
   const copy = JSON.parse(JSON.stringify(source));
   const fresh = x => { x.uid = ++fse.uid; x.id = null; };
   fresh(copy);
-  copy.formula.forEach(t => { t.uid = ++fse.uid; });
+  fseFormulas(copy).forEach(([, terms]) => terms.forEach(t => { t.uid = ++fse.uid; }));
   copy.components.forEach(c => { fresh(c); c.fasteners.forEach(fresh); });
   if (partner) {
     copy.role_label = fsePartnerLabel(source.role_label);
-    copy.formula.forEach(t => { if (t.type === 'section') t.ref = fsePartnerLabel(t.ref) || t.ref; });
+    fseFormulas(copy).forEach(([, terms]) => terms.forEach(t => { if (t.type === 'section') t.ref = fsePartnerLabel(t.ref) || t.ref; }));
   }
   fse.rows.splice(index + 1, 0, copy);
   fse.selected = copy.uid;
@@ -571,21 +674,82 @@ function fseAddFastener(path) {
 }
 
 // ---- Formula ----
-function fseAddTerm(uid) {
+const fseTermsOf = (r, key) => key === 'base' ? r.formula : r.variants[key];
+function fseAddTerm(uid, key = 'base') {
   const { obj } = fseFind(uid), term = fseDraftTerm(null);
-  obj.formula.push(term);
+  fseTermsOf(obj, key).push(term);
   fseAfterStructureChange(`${uid}.${term.uid}`, 'type');
 }
 function fseRemoveTerm(uid, termUid) {
+  const { list } = fseFind(`${uid}.${termUid}`);
+  if (list) list.splice(list.findIndex(t => t.uid === termUid), 1);
+  fseRender();
+}
+// A new cut length starts as a copy of the standard one, to be adjusted.
+const fseCopyTerms = terms => terms.map(t => ({ ...t, uid: ++fse.uid }));
+function fseAddVariant(uid, key) {
   const { obj } = fseFind(uid);
-  obj.formula = obj.formula.filter(t => t.uid !== termUid);
+  obj.variants[key] = fseCopyTerms(obj.formula);
+  // With both there must be a third saying which applies together; it is never guessed.
+  if (obj.variants.threshold && obj.variants.transom && !obj.variants.transom_threshold) {
+    obj.variants.transom_threshold = fseCopyTerms(obj.variants.transom);
+    showNotification('Check the cut length for a transom with a threshold — it starts as a copy of the transom one.', 'info');
+  }
+  fseRender();
+}
+function fseRemoveVariant(uid, key) {
+  const { obj } = fseFind(uid);
+  if (!confirm(`Remove the “${fseVariantLabel(key)}” cut length?`)) return;
+  obj.variants[key] = null;
   fseRender();
 }
 function fseUseFormula(index) {
   const row = fseSelected(), formula = fse.suggestions[index];
   if (!formula) return;
-  if (row.formula.length && !confirm('Replace the current cut length formula?')) { fseRender(); return; }
+  if (row.formula.length && !confirm('Replace the standard cut length?')) { fseRender(); return; }
   row.formula = formula.map(fseDraftTerm);
+  fseRender();
+}
+
+// ---- Combining jambs ----
+// Series entered the long way have Hinge + Lock rows for singles and matching LH + RH rows for pairs.
+// Where LH and RH are the Hinge part in every respect, one hinge-side part can stand for all three.
+function fseJambSets() {
+  const refName = name => name.replace(/\b(LH|RH)\b/g, 'Hinge');
+  const signature = r => JSON.stringify([
+    r.product?.part_number, Number(r.section_height), Number(r.qty_per_opening), [...r.glass].sort(),
+    fseFormulas(r).map(([k, terms]) => [k, terms.map(fseStoredTerm).map(t => [refName(t.var), t.sign, t.value ?? null])]),
+    r.components.map(c => [c.label.trim(), c.product?.part_number, c.qty_type, Number(c.qty_per), [...c.glass].sort(),
+      c.fasteners.map(f => [f.label.trim(), f.product?.part_number, Number(f.qty_per)])]),
+  ]);
+  const only = (label, condition) => {
+    const found = fse.rows.filter(r => r.role_label.trim() === label);
+    return found.length === 1 && !found[0].side && found[0].condition === condition ? found[0] : null;
+  };
+  return fse.rows.map(hinge => {
+    if (!/\bHinge\b/.test(hinge.role_label)) return null;
+    const name = hinge.role_label.trim();
+    const set = { hinge: only(name, 'single'), lock: only(name.replace(/\bHinge\b/, 'Lock'), 'single'),
+      lh: only(name.replace(/\bHinge\b/, 'LH'), 'pair'), rh: only(name.replace(/\bHinge\b/, 'RH'), 'pair') };
+    return Object.values(set).every(Boolean) && signature(set.lh) === signature(set.hinge) && signature(set.rh) === signature(set.hinge) ? set : null;
+  }).filter(Boolean);
+}
+function fseCombineJambs() {
+  const sets = fseJambSets();
+  if (!sets.length) return;
+  const lines = sets.map(s => `• ${s.hinge.role_label} (also LH and RH on pairs) + ${s.lock.role_label} (singles)`);
+  if (!confirm(`Combine into hinge-side and lock-side parts?\n\n${lines.join('\n')}\n\nThe separate LH and RH rows are removed. Cut names stay the same. Nothing changes until you save.`)) return;
+  const renamed = new Map(), removed = new Set();
+  sets.forEach(({ hinge, lock, lh, rh }) => {
+    Object.assign(hinge, { side: 'hinge', condition: '' });
+    Object.assign(lock, { side: 'lock', condition: '' });
+    [lh, rh].forEach(r => { removed.add(r.uid); renamed.set(r.role_label.trim(), hinge.role_label.trim()); });
+  });
+  fse.rows = fse.rows.filter(r => !removed.has(r.uid));
+  // Formulas that named an LH / RH part now name the part that produces it.
+  fse.rows.forEach(r => fseFormulas(r).forEach(([, terms]) => terms.forEach(t => { if (t.type === 'section' && renamed.has(t.ref)) t.ref = renamed.get(t.ref); })));
+  if (removed.has(fse.selected)) fse.selected = sets[0].hinge.uid;
+  fseReveal(fseSelected());
   fseRender();
 }
 
@@ -594,19 +758,16 @@ function fseRenameRole(row, from, to) {
   if (!from || !to || from === to || fse.rows.some(r => r !== row && r.role_label.trim() === from)) return;
   let changed = 0;
   fse.rows.forEach(r => {
-    const refs = r.formula.filter(t => t.type === 'section' && t.ref === from);
-    refs.forEach(t => { t.ref = to; });
+    // A hinge-side part's LH / RH names are renamed along with it.
+    const renames = new Map([[from, to]]);
+    if (row.side === 'hinge') ['LH', 'RH'].forEach(hand => renames.set(fseHanded(from, hand), fseHanded(to, hand)));
+    const refs = fseFormulas(r).flatMap(([, terms]) => terms).filter(t => t.type === 'section' && renames.has(t.ref));
+    refs.forEach(t => { t.ref = renames.get(t.ref); });
     if (refs.length) changed++;
   });
   if (changed) {
     showNotification(`Updated ${changed} formula${changed === 1 ? '' : 's'} to use “${to}”.`, 'info');
-    // A formula on screen may name the part. Redrawing now would move focus, so patch its dropdowns.
-    fseSelected()?.formula.filter(t => t.type === 'section').forEach(t => {
-      const select = document.querySelector(`[data-path="${fse.selected}.${t.uid}"][data-k="ref"]`);
-      if (!select) return;
-      if (![...select.options].some(o => o.value === t.ref)) select.add(new Option(t.ref, t.ref));
-      select.value = t.ref;
-    });
+    fseSyncRefOptions();
   }
 }
 
@@ -614,13 +775,16 @@ const fseEditorEl = () => document.getElementById('fse-editor');
 function fseOnInput(e) {
   const el = e.target, { obj } = el.dataset.path ? fseFind(el.dataset.path) : {};
   if (!obj) return;
+  if (el.dataset.k === 'rolePick') { fsePickRole(obj, el.value); return; }
   if (el.dataset.glazing) {
     const value = Number(el.dataset.glazing);
     obj.glass = obj.glass.filter(v => v !== value).concat(el.checked ? [value] : []);
   } else {
     obj[el.dataset.k] = el.value;
   }
+  if (el.dataset.k === 'side' && !fseConditionsFor(obj.side).some(([c]) => c === obj.condition)) obj.condition = '';
   // The part may have left the open group: follow it.
+  if (el.dataset.k === 'side') { fseAfterStructureChange(el.dataset.path, 'side'); return; }
   if (el.dataset.k === 'condition') { fseAfterStructureChange(el.dataset.path, 'condition'); return; }
   // Switching what a term measures changes which controls it needs.
   if (el.dataset.k === 'type') { fseAfterStructureChange(el.dataset.path, 'type'); return; }
@@ -736,7 +900,7 @@ function fseOpening() {
 function fsePreviewBody() {
   return { opening: fseOpening(), profiles: fse.rows.map(r => ({
     role_label: r.role_label.trim(), formula: fseFormulaProblem(r) ? [] : r.formula.map(fseStoredTerm), condition: r.condition || null,
-    glass_thicknesses: fseGlassOut(r.glass),
+    glass_thicknesses: fseGlassOut(r.glass), jamb_side: r.side || null, formula_variants: fseFormulaProblem(r) ? null : fseStoredVariants(r),
     section_height: Number(r.section_height) || 0, qty_per_opening: parseInt(r.qty_per_opening, 10) || 1,
   })) };
 }
@@ -788,13 +952,13 @@ function fsePaintSummary() {
 function fseRowProblem(r) {
   const badNumber = (v, min) => v === '' || !Number.isFinite(Number(v)) || Number(v) < min;
   const at = (k, text, path = r.uid) => ({ row: r, path: String(path), k, text });
-  if (!r.role_label.trim()) return at('role_label', 'Needs a role.');
+  if (!r.role_label.trim()) return at('rolePick', 'Needs a part name.');
   if (!r.product_id) return at('partText', 'Pick a part from the list, or create it.');
   if (badNumber(r.section_height, 0)) return at('section_height', 'Enter a section height (0 or more).');
   if (badNumber(r.qty_per_opening, 1) || !Number.isInteger(Number(r.qty_per_opening))) return at('qty_per_opening', 'Quantity must be a whole number of 1 or more.');
   const formula = fseFormulaProblem(r);
   if (formula) {
-    const term = r.formula.find(t => (t.type === 'section' && !t.ref) || (t.type === 'fixed' && (t.value === '' || !(Number(t.value) >= 0))));
+    const term = fseFormulas(r).flatMap(([, terms]) => terms).find(fseBadTerm);
     return at(term?.type === 'section' ? 'ref' : 'value', formula, term ? `${r.uid}.${term.uid}` : r.uid);
   }
   for (const c of r.components) {
@@ -852,6 +1016,7 @@ document.addEventListener('DOMContentLoaded', () => {
     const { obj } = fseFind(e.target.dataset.path);
     fseRenameRole(obj, roleBefore, obj.role_label.trim());
     roleBefore = obj.role_label.trim();
+    fseSyncRefOptions();
     fseRefresh();
   });
   rows.addEventListener('focusout', e => { if (e.target === fseMenuTarget && !menu.contains(e.relatedTarget)) fseCloseMenu(); });

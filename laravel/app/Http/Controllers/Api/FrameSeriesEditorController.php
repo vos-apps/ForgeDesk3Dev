@@ -49,6 +49,12 @@ class FrameSeriesEditorController extends Controller
             'profiles.*.glass_thicknesses.*' => 'numeric',
             'profiles.*.section_height' => 'required|numeric|min:0|max:999',
             'profiles.*.qty_per_opening' => 'required|integer|min:1',
+            'profiles.*.jamb_side' => ['nullable', Rule::in(ConfiguratorFrameProfile::JAMB_SIDES)],
+            'profiles.*.formula_variants' => ['nullable', 'array:'.implode(',', ConfiguratorFrameProfile::FORMULA_VARIANTS)],
+            'profiles.*.formula_variants.*' => 'required|array|min:1',
+            'profiles.*.formula_variants.*.*.sign' => 'required|in:1,-1',
+            'profiles.*.formula_variants.*.*.var' => 'required|string|max:150',
+            'profiles.*.formula_variants.*.*.value' => 'nullable|numeric',
             'profiles.*.components' => 'present|array',
             'profiles.*.components.*.id' => 'nullable|integer',
             'profiles.*.components.*.label' => 'required|string|max:100',
@@ -64,6 +70,8 @@ class FrameSeriesEditorController extends Controller
             'profiles.*.components.*.fasteners.*.qty_per' => 'required|numeric|min:0',
         ]);
 
+        $this->assertConsistent($data['profiles']);
+
         return DB::transaction(function () use ($data, $id) {
             $series = ConfiguratorFrameSeries::lockForUpdate()->findOrFail($id);
             if ($data['version'] !== $this->version($this->profiles($series))) {
@@ -71,13 +79,30 @@ class FrameSeriesEditorController extends Controller
             }
 
             $this->sync($series->profiles(), $data['profiles'],
-                ['role_label', 'product_id', 'formula', 'condition', 'glass_thicknesses', 'section_height', 'qty_per_opening'],
+                ['role_label', 'product_id', 'formula', 'formula_variants', 'jamb_side', 'condition', 'glass_thicknesses', 'section_height', 'qty_per_opening'],
                 fn ($profile, array $row) => $this->sync($profile->components(), $row['components'],
                     ['label', 'product_id', 'qty_type', 'qty_per', 'glass_thicknesses'],
                     fn ($component, array $c) => $this->sync($component->fasteners(), $c['fasteners'], ['label', 'product_id', 'qty_per'])));
 
             return response()->json($this->payload($series->fresh()));
         });
+    }
+
+    /** Rules that span fields, which the field rules above can't express. */
+    private function assertConsistent(array $profiles): void
+    {
+        foreach ($profiles as $row) {
+            $side = $row['jamb_side'] ?? null;
+            $condition = $row['condition'] ?? null;
+            // The jamb side already says which openings use the part.
+            if ($side && (in_array($condition, ['single', 'pair'], true) || ($side === 'lock' && $condition === 'transom_pair'))) {
+                throw ValidationException::withMessages(['profiles' => "{$row['role_label']}: a {$side}-side part can't also be limited to single or pair openings that way."]);
+            }
+            $variants = $row['formula_variants'] ?? [];
+            if (isset($variants['threshold'], $variants['transom']) && ! isset($variants['transom_threshold'])) {
+                throw ValidationException::withMessages(['profiles' => "{$row['role_label']}: also give the cut length for a transom with a threshold."]);
+            }
+        }
     }
 
     /** Makes a has-many relation match $rows, in their order. */
@@ -126,6 +151,8 @@ class FrameSeriesEditorController extends Controller
             'profiles.*.glass_thicknesses' => 'nullable|array',
             'profiles.*.section_height' => 'nullable|numeric',
             'profiles.*.qty_per_opening' => 'nullable|integer',
+            'profiles.*.jamb_side' => 'nullable|string',
+            'profiles.*.formula_variants' => 'nullable|array',
         ]);
 
         $opening = $data['opening'];
@@ -140,6 +167,8 @@ class FrameSeriesEditorController extends Controller
             'glass_thicknesses' => $row['glass_thicknesses'] ?? null,
             'section_height' => $row['section_height'] ?? 0,
             'qty_per_opening' => $row['qty_per_opening'] ?? 1,
+            'jamb_side' => $row['jamb_side'] ?? null,
+            'formula_variants' => $row['formula_variants'] ?? null,
         ]));
 
         $sectionHeights = $generator->sectionHeights($profiles, $opening['opening_type'], $hasTransom, $hasThreshold, $glazing);
@@ -153,9 +182,13 @@ class FrameSeriesEditorController extends Controller
             'rows' => $profiles->map(function ($profile) use ($opening, $hasTransom, $hasThreshold, $glazing, $evaluator, $context, $sectionHeights) {
                 $applies = $profile->appliesTo($opening['opening_type'], $hasTransom, $hasThreshold, $glazing);
 
+                $formula = $profile->formulaFor($hasTransom, $hasThreshold);
+
                 return [
                     'applies' => $applies,
-                    'length' => $applies && $profile->formula ? $evaluator->evaluate($profile->formula, $context, $sectionHeights) : null,
+                    'length' => $applies && $formula ? $evaluator->evaluate($formula, $context, $sectionHeights) : null,
+                    'variant' => $profile->variantFor($hasTransom, $hasThreshold),
+                    'labels' => $profile->labelsFor($opening['opening_type']),
                 ];
             })->values(),
         ]);
@@ -216,6 +249,7 @@ class FrameSeriesEditorController extends Controller
             'system' => $series->frameSystem->only(['id', 'name', 'manufacturer']),
             'profiles' => $profiles,
             'version' => $this->version($profiles),
+            'standard_roles' => ConfiguratorFrameProfile::STANDARD_ROLES,
             'glazing_options' => $this->glazingOptions($profiles),
             // The catalog's most used formulas, offered as suggestions.
             'common_formulas' => ConfiguratorFrameProfile::pluck('formula')->filter()
@@ -253,6 +287,7 @@ class FrameSeriesEditorController extends Controller
         return $series->profiles()->with('product', 'components.product', 'components.fasteners.product')->get()
             ->map(fn ($p) => $part($p) + [
                 'id' => $p->id, 'role_label' => $p->role_label, 'formula' => $p->formula ?? [], 'condition' => $p->condition,
+                'jamb_side' => $p->jamb_side, 'formula_variants' => $p->formula_variants ?: null,
                 'glass_thicknesses' => $glass($p), 'section_height' => (float) $p->section_height, 'qty_per_opening' => (int) $p->qty_per_opening,
                 'components' => $p->components->map(fn ($c) => $part($c) + [
                     'id' => $c->id, 'label' => $c->label, 'qty_type' => $c->qty_type, 'qty_per' => (float) $c->qty_per, 'glass_thicknesses' => $glass($c),

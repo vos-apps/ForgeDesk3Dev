@@ -45,12 +45,15 @@ class FrameBomGenerator
         $rows = [];
         $sortOrder = 0;
 
-        foreach ($applicable as $profile) {
-            $length = $this->evaluator->evaluate($profile->formula ?? [], $context, $sectionHeights);
+        // One entry per piece name: a hinge-side profile on a pair is cut as both the LH and RH piece.
+        $pieces = $applicable->flatMap(fn ($profile) => array_map(fn ($label) => [$profile, $label], $profile->labelsFor($openingType)));
+
+        foreach ($pieces as [$profile, $label]) {
+            $length = $this->evaluator->evaluate($profile->formulaFor($hasTransom, $hasThreshold), $context, $sectionHeights);
             $profileQty = max(1, (int) $profile->qty_per_opening) * $openingQty;
 
             $rows[] = [
-                'part_label' => $profile->role_label,
+                'part_label' => $label,
                 'product_id' => $this->resolveProductId($profile->product, $profile->product_id, $finish),
                 'calculated_length' => $length,
                 'quantity' => $profileQty,
@@ -170,7 +173,7 @@ class FrameBomGenerator
         $sectionHeights = $this->sectionHeights($series->profiles, $openingType, $hasTransom, $hasThreshold, $transomGlazing);
 
         if ($honorSwaps) {
-            $sectionHeights = $this->swappedSectionHeights($frameConfig, $series, $sectionHeights);
+            $sectionHeights = $this->swappedSectionHeights($frameConfig, $series, $sectionHeights, $openingType);
         }
 
         $totalHeight = $this->evaluator->resolveTotalHeight(
@@ -225,6 +228,15 @@ class FrameBomGenerator
             }
         }
 
+        // Formulas may name a pair's LH / RH pieces even though one hinge-side profile produces them.
+        foreach ($profiles as $profile) {
+            if ($profile->appliesTo($openingType, $hasTransom, $hasThreshold, $transomGlazing)) {
+                foreach ($profile->labelsFor($openingType) as $label) {
+                    $sectionHeights[$label] ??= (float) $profile->section_height;
+                }
+            }
+        }
+
         return $sectionHeights;
     }
 
@@ -236,11 +248,12 @@ class FrameBomGenerator
      * @param  array<string, float>  $sectionHeights
      * @return array<string, float>
      */
-    private function swappedSectionHeights($frameConfig, ConfiguratorFrameSeries $series, array $sectionHeights): array
+    private function swappedSectionHeights($frameConfig, ConfiguratorFrameSeries $series, array $sectionHeights, string $openingType): array
     {
         $parts = $frameConfig->parts()->with('product')->where('source_type', 'profile')->get();
         foreach ($series->profiles as $profile) {
-            $part = $parts->firstWhere('part_label', $profile->role_label);
+            $part = $parts->whereIn('part_label', $profile->labelsFor($openingType))
+                ->first(fn ($p) => $p->product?->part_number !== $profile->product?->part_number);
             $pn = $part?->product?->part_number;
             if (! $pn || $pn === $profile->product?->part_number) {
                 continue;
@@ -248,7 +261,9 @@ class FrameBomGenerator
             $height = ConfiguratorFrameProfile::whereHas('product', fn ($q) => $q->where('part_number', $pn))
                 ->whereNotNull('section_height')->value('section_height');
             if ($height !== null) {
-                $sectionHeights[$profile->role_label] = (float) $height;
+                foreach ([$profile->role_label, ...$profile->labelsFor($openingType)] as $label) {
+                    $sectionHeights[$label] = (float) $height;
+                }
             }
         }
 
