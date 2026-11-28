@@ -766,6 +766,12 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::post('/config/frame-series/{id}/duplicate', [ConfiguratorCatalogController::class, 'duplicateSeries'])->middleware('permission:configurator.catalog.manage');
         Route::delete('/config/frame-series/{id}', [ConfiguratorCatalogController::class, 'destroySeries'])->middleware('permission:configurator.catalog.manage');
 
+        // Frame series editor
+        Route::get('/config/frame-series/{id}/editor', [\App\Http\Controllers\Api\FrameSeriesEditorController::class, 'show'])->middleware('permission:configurator.view');
+        Route::put('/config/frame-series/{id}/profiles', [\App\Http\Controllers\Api\FrameSeriesEditorController::class, 'saveProfiles'])->middleware('permission:configurator.catalog.manage');
+        Route::post('/config/frame-series-preview', [\App\Http\Controllers\Api\FrameSeriesEditorController::class, 'preview'])->middleware('permission:configurator.view');
+        Route::post('/config/frame-parts', [\App\Http\Controllers\Api\FrameSeriesEditorController::class, 'storePart'])->middleware('permission:configurator.catalog.manage');
+
         Route::post('/config/frame-profiles', [ConfiguratorCatalogController::class, 'storeProfile'])->middleware('permission:configurator.catalog.manage');
         Route::put('/config/frame-profiles/{id}', [ConfiguratorCatalogController::class, 'updateProfile'])->middleware('permission:configurator.catalog.manage');
         Route::delete('/config/frame-profiles/{id}', [ConfiguratorCatalogController::class, 'destroyProfile'])->middleware('permission:configurator.catalog.manage');

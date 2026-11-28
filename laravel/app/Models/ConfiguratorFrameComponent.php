@@ -43,6 +43,6 @@ class ConfiguratorFrameComponent extends Model
 
     public function fasteners()
     {
-        return $this->hasMany(ConfiguratorFrameFastener::class, 'frame_component_id')->orderBy('sort_order');
+        return $this->hasMany(ConfiguratorFrameFastener::class, 'frame_component_id')->orderBy('sort_order')->orderBy('id');
     }
 }

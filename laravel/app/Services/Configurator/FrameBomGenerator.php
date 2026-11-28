@@ -167,27 +167,7 @@ class FrameBomGenerator
             $openingQty = max(1, (int) ceil($openingQty / 2));
         }
 
-        // section_height is a fixed catalog dimension, known for every profile in
-        // the series regardless of which ones end up in this config's BOM — so
-        // TH/section/if_threshold terms can all resolve in a single pass.
-        //
-        // A series can hold several profiles sharing one role label that differ by glazing
-        // (e.g. two "Head Transom Gutter"s, 1.25" for 1" glass vs 1.0" for thin glass). A
-        // formula's `section:<role>` term must then use the one that applies to this
-        // configuration's glazing; profiles that don't apply only fill roles nothing else covers.
-        $sectionHeights = [];
-        $applicableRoles = [];
-        foreach ($series->profiles as $profile) {
-            $applies = $profile->appliesTo($openingType, $hasTransom, $hasThreshold, $transomGlazing);
-            $role = $profile->role_label;
-            if ($applies || ! isset($applicableRoles[$role])) {
-                $sectionHeights[$role] = (float) $profile->section_height;
-                $applicableRoles[$role] = $applicableRoles[$role] ?? $applies;
-                if ($applies) {
-                    $applicableRoles[$role] = true;
-                }
-            }
-        }
+        $sectionHeights = $this->sectionHeights($series->profiles, $openingType, $hasTransom, $hasThreshold, $transomGlazing);
 
         if ($honorSwaps) {
             $sectionHeights = $this->swappedSectionHeights($frameConfig, $series, $sectionHeights);
@@ -214,6 +194,38 @@ class FrameBomGenerator
             'has_threshold' => $hasThreshold,
             'transom_glazing' => $transomGlazing,
         ];
+    }
+
+    /**
+     * Each role's section height for one opening. section_height is a fixed catalog dimension, known for
+     * every profile in the series regardless of which ones end up in the BOM — so TH/section/if_threshold
+     * terms can all resolve in a single pass.
+     *
+     * A series can hold several profiles sharing one role label that differ by glazing (e.g. two "Head
+     * Transom Gutter"s, 1.25" for 1" glass vs 1.0" for thin glass). A formula's `section:<role>` term must
+     * then use the one that applies to this opening's glazing; profiles that don't apply only fill roles
+     * nothing else covers.
+     *
+     * @param  iterable<ConfiguratorFrameProfile>  $profiles
+     * @return array<string, float>  role_label => section_height
+     */
+    public function sectionHeights(iterable $profiles, string $openingType, bool $hasTransom, bool $hasThreshold, ?float $transomGlazing): array
+    {
+        $sectionHeights = [];
+        $applicableRoles = [];
+        foreach ($profiles as $profile) {
+            $applies = $profile->appliesTo($openingType, $hasTransom, $hasThreshold, $transomGlazing);
+            $role = $profile->role_label;
+            if ($applies || ! isset($applicableRoles[$role])) {
+                $sectionHeights[$role] = (float) $profile->section_height;
+                $applicableRoles[$role] = $applicableRoles[$role] ?? $applies;
+                if ($applies) {
+                    $applicableRoles[$role] = true;
+                }
+            }
+        }
+
+        return $sectionHeights;
     }
 
     /**

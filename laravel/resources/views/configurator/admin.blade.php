@@ -874,6 +874,7 @@
         <td><span class="badge ${{ Standard: 'bg-secondary-lt', Monumental: 'bg-orange-lt', Thermal: 'bg-cyan-lt' }[s.duty] || 'bg-secondary-lt'}">${esc(HW_DUTY_LABELS[s.duty] || s.duty)}</span></td>
         <td><span class="badge bg-azure-lt">${esc(s.code)}</span></td>
         <td class="text-end">
+          <a class="btn btn-sm btn-outline-primary" href="/config/admin/series/${s.id}" onclick="event.stopPropagation()"><i class="ti ti-table-options me-1"></i>Editor</a>
           <button type="button" class="btn btn-sm btn-icon" title="Duplicate this series (with its profiles, components and fasteners)" onclick="event.stopPropagation(); cfgOpenDuplicateSeriesModal(${s.id})" data-permission="configurator.catalog.manage"><i class="ti ti-copy"></i></button>
           <button type="button" class="btn btn-sm btn-icon" title="Edit" onclick="event.stopPropagation(); cfgOpenSeriesModal(${s.id})" data-permission="configurator.catalog.manage"><i class="ti ti-pencil"></i></button>
           <button type="button" class="btn btn-sm btn-icon text-danger" onclick="event.stopPropagation(); cfgDeleteSeries(${s.id})" data-permission="configurator.catalog.manage"><i class="ti ti-trash"></i></button>

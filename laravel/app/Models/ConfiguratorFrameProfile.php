@@ -50,7 +50,7 @@ class ConfiguratorFrameProfile extends Model
 
     public function components()
     {
-        return $this->hasMany(ConfiguratorFrameComponent::class, 'frame_profile_id')->orderBy('sort_order');
+        return $this->hasMany(ConfiguratorFrameComponent::class, 'frame_profile_id')->orderBy('sort_order')->orderBy('id');
     }
 
     /**

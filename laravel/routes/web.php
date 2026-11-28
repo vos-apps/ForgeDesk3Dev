@@ -149,6 +149,10 @@ Route::get('/config/labels', function () {
     return view('configurator.labels');
 });
 
+Route::get('/config/admin/series/{id}', function (int $id) {
+    return view('configurator.series-editor', ['seriesId' => $id]);
+});
+
 Route::get('/config/admin', function () {
     return view('configurator.admin');
 });

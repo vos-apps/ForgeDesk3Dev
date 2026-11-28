@@ -24,6 +24,6 @@ class ConfiguratorFrameSeries extends Model
 
     public function profiles()
     {
-        return $this->hasMany(ConfiguratorFrameProfile::class, 'frame_series_id')->orderBy('sort_order');
+        return $this->hasMany(ConfiguratorFrameProfile::class, 'frame_series_id')->orderBy('sort_order')->orderBy('id');
     }
 }
