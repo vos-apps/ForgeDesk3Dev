@@ -37,6 +37,12 @@ class DoorBomGenerator
      */
     public function generate(DoorFrameConfiguration $config): array
     {
+        // The door catalog only holds Tubelite data; building another manufacturer's door from it would be wrong.
+        $manufacturer = (new BackerSelection)->manufacturer($config);
+        if ($manufacturer !== BackerSelection::DEFAULT_MANUFACTURER) {
+            throw new RuntimeException("{$manufacturer} door parts can't be generated yet — the door catalog only holds ".BackerSelection::DEFAULT_MANUFACTURER.' data.');
+        }
+
         $this->warnings = [];
 
         $doorConfig = $config->doorConfigs->first();

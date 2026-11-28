@@ -23,6 +23,8 @@ class DoorFrameOpeningSpec extends Model
         'hinge_spacing_standard_id',
         'finish',
         'glazing',
+        'manufacturer',
+        'backer_manufacturer',
     ];
 
     protected $casts = [

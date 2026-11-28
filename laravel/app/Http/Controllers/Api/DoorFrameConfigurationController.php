@@ -510,6 +510,7 @@ class DoorFrameConfigurationController extends Controller
                         'notes' => $link->notes,
                         'series' => $link->series,
                         'leaf' => $link->leaf,
+                        'backer_manufacturer' => $link->backer_manufacturer,
                     ]);
                     foreach ($link->values as $v) {
                         ConfiguratorHwlibLinkValue::create([
@@ -799,6 +800,8 @@ class DoorFrameConfigurationController extends Controller
                 'hinge_spacing_standard_id' => 'nullable|required_if:hinging,butt|exists:configurator_hinge_spacing_standards,id',
                 'finish' => 'required|in:c2,db,bl',
                 'glazing' => 'nullable|string|exists:configurator_glass_specs,thickness',
+                'manufacturer' => 'nullable|in:'.implode(',', \App\Services\Configurator\BackerSelection::MANUFACTURERS),
+                'backer_manufacturer' => 'nullable|in:'.implode(',', \App\Services\Configurator\BackerSelection::MANUFACTURERS),
             ]);
 
             if ($validator->fails()) {
@@ -831,7 +834,8 @@ class DoorFrameConfigurationController extends Controller
                     'hinge_spacing_standard_id' => $request->hinging === 'butt' ? $request->hinge_spacing_standard_id : null,
                     'finish' => $request->finish,
                     'glazing' => $request->glazing,
-                ]
+                    // Left alone unless sent, so other callers of this endpoint don't reset them.
+                ] + $request->only(['manufacturer', 'backer_manufacturer'])
             );
 
             // Opening degree drives the overhead stop matrix for both the door and the frame; keep the door
@@ -1827,6 +1831,25 @@ class DoorFrameConfigurationController extends Controller
         if ($config->includesDoor() && $config->doorConfigs->flatMap(fn ($dc) => $dc->parts)->isEmpty()) {
             $blockers[] = 'Door parts have not been generated.';
         }
+        $selection = new \App\Services\Configurator\BackerSelection;
+        // Generated door parts left over from before the opening switched manufacturer are Tubelite parts.
+        if ($config->includesDoor() && $selection->manufacturer($config) !== $selection::DEFAULT_MANUFACTURER
+            && $config->doorConfigs->flatMap(fn ($dc) => $dc->parts)->where('is_auto_generated', true)->isNotEmpty()) {
+            $blockers[] = 'The generated door parts come from the '.$selection::DEFAULT_MANUFACTURER.' door catalog, but this is a '.$selection->manufacturer($config).' opening — remove them.';
+        }
+        if (! $cutOnly) {
+            if ($mismatch = $selection->dutyMismatchWarning($config)) {
+                $warnings[] = $mismatch;
+            }
+            $sides = array_filter($selection::SIDES, fn ($s) => $s === 'door' ? $config->includesDoor() : $config->includesFrame());
+            foreach ($config->hardwareLinks as $link) {
+                foreach ($sides as $side) {
+                    if ($missing = $selection->missingWarning($config, $link, $side)) {
+                        $warnings[] = $missing;
+                    }
+                }
+            }
+        }
         if (! $cutOnly && $config->hardwareLinks->isNotEmpty() && $config->hardwareParts->isEmpty()) {
             $blockers[] = 'Hardware is linked but its parts have not been generated.';
         }
@@ -2352,6 +2375,7 @@ class DoorFrameConfigurationController extends Controller
                 : [],
             'door_tags' => $config->doors->map(fn ($d) => $d->door_tag),
             'opening_specs' => $config->openingSpecs ? $this->formatOpeningSpecs($config->openingSpecs) : null,
+            'manufacturing' => $this->formatManufacturing($config),
             'frame_config' => $config->frameConfig ? $this->formatFrameConfig($config->frameConfig) : null,
             'door_config' => $config->doorConfigs->first() ? $this->formatDoorConfig($config->doorConfigs->first()) : null,
             // Merged pair: one entry per leaf (active first); door_config above is the active leaf.
@@ -2372,6 +2396,20 @@ class DoorFrameConfigurationController extends Controller
             'validation_errors' => $config->getValidationErrors(),
             'created_at' => $config->created_at->format('Y-m-d H:i:s'),
             'updated_at' => $config->updated_at->format('Y-m-d H:i:s'),
+        ];
+    }
+
+    /** The opening's resolved manufacturer, backer choice and duty per side. */
+    private function formatManufacturing($config): array
+    {
+        $selection = new \App\Services\Configurator\BackerSelection;
+
+        return [
+            'manufacturer' => $selection->manufacturer($config),
+            'from_frame_system' => (bool) ($config->includesFrame() && $config->frameConfig?->frameSeries),
+            'backer_manufacturer' => $selection->backerManufacturer($config),
+            'door_duty' => $selection->doorDuty($config),
+            'frame_duty' => $selection->frameDuty($config),
         ];
     }
 
@@ -2397,6 +2435,8 @@ class DoorFrameConfigurationController extends Controller
             'hinge_spacing_standard' => $specs->hingeSpacingStandard,
             'hinge_locations' => $specs->hingeLocations(),
             'finish' => $specs->finish,
+            'manufacturer' => $specs->manufacturer,
+            'backer_manufacturer' => $specs->backer_manufacturer,
             'finish_label' => $specs->finish_label,
             'glazing' => $specs->glazing,
             'warnings' => $specs->hasWarnings(),
@@ -2413,9 +2453,11 @@ class DoorFrameConfigurationController extends Controller
                 'id' => $frameConfig->frameSeries->id,
                 'name' => $frameConfig->frameSeries->name,
                 'code' => $frameConfig->frameSeries->code,
+                'duty' => $frameConfig->frameSeries->duty,
                 'frame_system' => [
                     'id' => $frameConfig->frameSeries->frameSystem->id,
                     'name' => $frameConfig->frameSeries->frameSystem->name,
+                    'manufacturer' => $frameConfig->frameSeries->frameSystem->manufacturer,
                 ],
             ] : null,
             'glazing' => $frameConfig->glazing,
@@ -2580,6 +2622,7 @@ class DoorFrameConfigurationController extends Controller
             'quantity' => $link->quantity,
             'series' => $link->series,
             'leaf' => $link->leaf,
+            'backer_manufacturer' => $link->backer_manufacturer,
             'notes' => $link->notes,
             'source_set_id' => $link->source_set_id,
             'functions' => $link->functions->map(fn ($f) => [
@@ -2742,11 +2785,15 @@ class DoorFrameConfigurationController extends Controller
 
         $link = ConfiguratorHwlibLink::with('sourceSet')->where('configuration_id', $config->id)->findOrFail($linkId);
 
-        if ($blocked = $this->confirmSetDecouple($request, $config, $link)) {
+        // Choosing whose backers to use is an opening-level decision that a set re-sync keeps, so it
+        // doesn't detach the opening from its set.
+        $onlyBackerChoice = array_keys($request->all()) === ['backer_manufacturer'];
+        if (! $onlyBackerChoice && ($blocked = $this->confirmSetDecouple($request, $config, $link))) {
             return $blocked;
         }
 
         $validator = Validator::make($request->all(), [
+            'backer_manufacturer' => 'nullable|in:'.implode(',', \App\Services\Configurator\BackerSelection::MANUFACTURERS),
             'quantity' => 'nullable|integer|min:1',
             'series' => 'nullable|in:Standard,Thermal,Monumental',
             'leaf' => 'nullable|in:both,active,inactive',
@@ -2765,7 +2812,7 @@ class DoorFrameConfigurationController extends Controller
             ], 422);
         }
 
-        $link->update($request->only(['quantity', 'series', 'leaf', 'notes']));
+        $link->update($request->only(['quantity', 'series', 'leaf', 'notes', 'backer_manufacturer']));
 
         if ($request->has('values')) {
             ConfiguratorHwlibLinkValue::where('link_id', $link->id)->delete();

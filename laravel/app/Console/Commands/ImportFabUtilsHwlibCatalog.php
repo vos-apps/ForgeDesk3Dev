@@ -409,7 +409,10 @@ class ImportFabUtilsHwlibCatalog extends Command
                 continue;
             }
 
-            $existing = ConfiguratorHwlibItemBacker::where('item_id', $itemId)->get()->map(fn ($r) => [
+            // fab_utils only knows Tubelite; other manufacturers' rows are ForgeDesk's and are left alone.
+            $ours = ConfiguratorHwlibItemBacker::where('item_id', $itemId)->where('manufacturer', 'Tubelite');
+
+            $existing = (clone $ours)->get()->map(fn ($r) => [
                 'side' => $r->side, 'series' => $r->series, 'pn' => $r->pn, 'description' => $r->description,
                 'qty' => $r->qty, 'notes' => $r->notes, 'sort_order' => $r->sort_order, 'backer_id' => $r->backer_id,
             ])->all();
@@ -420,7 +423,7 @@ class ImportFabUtilsHwlibCatalog extends Command
                 continue;
             }
 
-            ConfiguratorHwlibItemBacker::where('item_id', $itemId)->delete();
+            $ours->delete();
             foreach ($source as $row) {
                 ConfiguratorHwlibItemBacker::create($row + ['item_id' => $itemId]);
             }

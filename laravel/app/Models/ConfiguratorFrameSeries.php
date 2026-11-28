@@ -9,7 +9,9 @@ class ConfiguratorFrameSeries extends Model
 {
     use HasFactory;
 
-    protected $fillable = ['frame_system_id', 'name', 'code', 'sort_order'];
+    protected $fillable = ['frame_system_id', 'name', 'code', 'sort_order', 'duty'];
+
+    protected $attributes = ['duty' => 'Standard'];
 
     protected $casts = [
         'sort_order' => 'integer',

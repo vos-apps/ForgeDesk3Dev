@@ -196,6 +196,16 @@
                       <label class="form-label">Glazing</label>
                       <select class="form-select" id="fb-op-glazing"></select>
                     </div>
+                    <div class="col-md-4">
+                      <label class="form-label">Manufacturer</label>
+                      <select class="form-select" id="fb-op-manufacturer">@foreach (\App\Services\Configurator\BackerSelection::MANUFACTURERS as $m)<option value="{{ $m }}">{{ $m }}</option>@endforeach</select>
+                      <div class="form-text" id="fb-op-manufacturer-hint" style="display:none">Set by the frame system.</div>
+                    </div>
+                    <div class="col-md-4">
+                      <label class="form-label">Backers</label>
+                      <select class="form-select" id="fb-op-backers"><option value="">Same as manufacturer</option>@foreach (\App\Services\Configurator\BackerSelection::MANUFACTURERS as $m)<option value="{{ $m }}">{{ $m }}</option>@endforeach</select>
+                      <div class="form-text">Applies to door and frame backers. Individual hardware items can override it.</div>
+                    </div>
 
                     <div class="col-12"><hr class="my-2"></div>
 
@@ -344,13 +354,14 @@
 
                 <div class="tab-pane" id="fb-tab-door" role="tabpanel">
                   <div class="alert alert-info py-2" id="fb-door-leaf-note" style="display:none"></div>
+                  <div class="alert alert-warning py-2" id="fb-door-maker-note" style="display:none"></div>
                   <form id="fb-door-form" class="row g-3 mb-4">
                     <div class="col-md-4">
                       <label class="form-label">Door Series</label>
                       <select class="form-select" id="fb-door-series" onchange="fbFilterDoorStiles(true)" required>
                         <option value="STANDARD">Standard</option>
                         <option value="THERMAL">Thermal</option>
-                        <option value="MONUMENTAL">Monumental</option>
+                        <option value="MONUMENTAL">Heavy Duty</option>
                       </select>
                     </div>
                     <div class="col-md-4">
@@ -448,12 +459,12 @@
                       <div class="tab-pane active show" id="fb-hws-selection" role="tabpanel">
                     <div class="text-muted small mb-3">Tick the VOS Standard hardware this opening gets. Apply adds, updates and removes links to match; use Custom Hardware for anything not listed here.</div>
                     <div class="row g-2 align-items-end mb-3">
-                      <div class="col-md-3">
+                      <div class="d-none">
                         <label class="form-label">Series</label>
                         <select class="form-select" id="fb-hws-series">
                           <option value="Standard">Standard</option>
                           <option value="Thermal">Thermal</option>
-                          <option value="Monumental">Monumental</option>
+                          <option value="Monumental">Heavy Duty</option>
                         </select>
                       </div>
                       <div class="col-auto">
@@ -464,7 +475,7 @@
                       </div>
                       <div class="tab-pane" id="fb-hws-linked" role="tabpanel">
                         <table class="table table-vcenter card-table">
-                          <thead><tr><th>Item</th><th>Category</th><th>Series</th><th>Leaf</th><th>Qty</th><th class="w-1"></th></tr></thead>
+                          <thead><tr><th>Item</th><th>Category</th><th>Backers</th><th>Leaf</th><th>Qty</th><th class="w-1"></th></tr></thead>
                           <tbody id="fb-hws-links-tbody"></tbody>
                         </table>
                         <div class="text-muted p-3" id="fb-hws-links-empty">No standard hardware linked yet.</div>
@@ -525,12 +536,12 @@
                       <label class="form-label">Item</label>
                       <select class="form-select" id="fb-hw-item" required onchange="fbRenderHwFunctionPicker()" data-sort></select>
                     </div>
-                    <div class="col-md-2">
+                    <div class="d-none">
                       <label class="form-label">Series</label>
                       <select class="form-select" id="fb-hw-series">
                         <option value="Standard">Standard</option>
                         <option value="Thermal">Thermal</option>
-                        <option value="Monumental">Monumental</option>
+                        <option value="Monumental">Heavy Duty</option>
                       </select>
                     </div>
                     <div class="col-md-2" id="fb-hw-leaf-wrap" style="display:none">
@@ -566,7 +577,7 @@
                       <div class="tab-pane" id="fb-hwc-linked" role="tabpanel">
                         <div class="text-muted small mb-2 fb-hwc-includes-standard">Everything linked to this opening, including the standard hardware chosen in the Standard Hardware tab (marked <span class="badge bg-blue-lt">Standard</span>).</div>
                         <table class="table table-vcenter card-table">
-                          <thead><tr><th>Item</th><th>Category</th><th>Series</th><th>Leaf</th><th>Qty</th><th class="w-1"></th></tr></thead>
+                          <thead><tr><th>Item</th><th>Category</th><th>Backers</th><th>Leaf</th><th>Qty</th><th class="w-1"></th></tr></thead>
                           <tbody id="fb-hwc-links-tbody"></tbody>
                         </table>
                         <div class="text-muted p-3" id="fb-hwc-links-empty">No hardware linked yet.</div>
@@ -976,7 +987,7 @@ async function fbLoadCatalogTree() {
   const data = await authenticatedFetch('/config/catalog/tree');
   fbCatalogTree = data.frame_systems || [];
   const systemSelect = document.getElementById('fb-frame-system');
-  systemSelect.innerHTML = '<option value="">All Systems</option>' + fbCatalogTree.map(s => `<option value="${s.id}">${esc(s.name)}</option>`).join('');
+  systemSelect.innerHTML = '<option value="">All Systems</option>' + fbCatalogTree.map(s => `<option value="${s.id}">${esc(s.name)} (${esc(s.manufacturer)})</option>`).join('');
   return fbCatalogTree;
 }
 
@@ -1519,13 +1530,40 @@ function fbHwLinkRowHtml(l, showStd = false) {
     <tr>
       <td>${esc(l.item.name)}${showStd && fbIsStdLink(l) ? ' <span class="badge bg-blue-lt">Standard</span>' : ''}${l.source_set_id ? ` <span class="badge bg-purple-lt" title="Follows this hardware set; changing a prep value can update the set, other edits detach it from this opening">Set: ${esc(fbSetName(l.source_set_id))}</span>` : ''}${l.item.pn ? '<div class="text-muted small">' + esc(l.item.pn) + '</div>' : ''}${(l.functions || []).length ? '<div>' + l.functions.map(f => `<span class="badge bg-blue-lt me-1">${esc(f.code)}</span>`).join('') + '</div>' : ''}</td>
       <td>${esc(l.item.category.name)}${l.item.subcategory ? ' - ' + esc(l.item.subcategory.name) : ''}</td>
-      <td>${esc(l.series)}</td>
+      <td>${fbLinkBackerSelectHtml(l)}</td>
       <td>${esc(l.leaf)}</td>
       <td>${l.quantity}</td>
       <td class="text-end">
         <button type="button" class="btn btn-sm btn-icon text-danger" onclick="fbDeleteHwLink(${l.id})" data-permission="configurator.edit"><i class="ti ti-trash"></i></button>
       </td>
     </tr>`;
+}
+
+const FB_MAKERS = @json(\App\Services\Configurator\BackerSelection::MANUFACTURERS);
+
+// Per-item choice of whose backers to use; blank follows the Opening tab.
+function fbLinkBackerSelectHtml(l) {
+  const openingChoice = fbSelectedDetail?.manufacturing?.backer_manufacturer || FB_MAKERS[0];
+  return `<select class="form-select form-select-sm w-auto" aria-label="Backers for ${esc(l.item.name)}" onchange="fbSetLinkBackers(${l.id}, this.value)" ${fbSelectedDetail?.can_edit_hardware ? '' : 'disabled'}>
+    <option value="">Opening (${esc(openingChoice)})</option>
+    ${FB_MAKERS.map(m => `<option value="${esc(m)}" ${l.backer_manufacturer === m ? 'selected' : ''}>${esc(m)}</option>`).join('')}
+  </select>`;
+}
+
+async function fbSetLinkBackers(linkId, maker) {
+  try {
+    await authenticatedFetch(`/door-frame-configurations/${fbSelectedId}/hardware-links/${linkId}`, { method: 'PUT', body: JSON.stringify({ backer_manufacturer: maker || null }) });
+    await fbLoadDetail();
+    await fbRefreshHardwareBom();
+  } catch (err) { showNotification(err.message, 'danger'); await fbLoadDetail(); }
+}
+
+// After a change that can pick different backers, offer to update an already generated hardware BOM.
+async function fbRefreshHardwareBom() {
+  if (!fbSelectedDetail?.can_edit_hardware || !(fbSelectedDetail.hardware_parts || []).some(p => p.is_auto_generated)) return;
+  try {
+    if (await fbGenerateWithDiffPrompt('hardware')) await fbLoadDetail();
+  } catch (err) { showNotification(`Saved, but the hardware BOM was not updated: ${err.message}`, 'warning'); }
 }
 
 function fbRenderHwLinks(links) {
@@ -1600,7 +1638,7 @@ function fbPrepStatusHtml(linkId, v, canEdit) {
 function fbPrepLinkHtml(l, canEdit, showStd = false) {
   return `<div class="card card-sm mb-3"><div class="card-header">
       <h4 class="card-title mb-0">${esc(l.item_name)}${showStd && l.section === 'standard' ? ' <span class="badge bg-blue-lt ms-1">Standard</span>' : ''}</h4>
-      <div class="card-actions text-muted small">${esc(l.category || '')}${l.series ? ' · ' + esc(l.series) : ''}${l.leaf && l.leaf !== 'both' ? ' · ' + esc(l.leaf) : ''}</div>
+      <div class="card-actions text-muted small">${esc(l.category || '')}${l.leaf && l.leaf !== 'both' ? ' · ' + esc(l.leaf) : ''}</div>
     </div>
     <div class="table-responsive"><table class="table table-vcenter card-table table-sm mb-0"><tbody>
       ${l.values.map(v => `<tr>
@@ -1737,13 +1775,15 @@ async function fbDeleteHwPart(partId) {
   } catch (err) { showNotification(err.message, 'danger'); }
 }
 
+const FB_DUTY_LABELS = @json(\App\Services\Configurator\BackerSelection::DUTIES);
+
 function fbFilterSeries() {
   const systemId = document.getElementById('fb-frame-system').value;
   const seriesSelect = document.getElementById('fb-frame-series');
   const all = [];
   fbCatalogTree.forEach(sys => {
     if (systemId && sys.id != systemId) return;
-    (sys.series || []).forEach(ser => all.push({ id: ser.id, label: `${sys.name} — ${ser.name}` }));
+    (sys.series || []).forEach(ser => all.push({ id: ser.id, label: `${sys.name} — ${ser.name} (${sys.manufacturer} · ${FB_DUTY_LABELS[ser.duty] || ser.duty})` }));
   });
   const current = fbSelectedDetail?.frame_config?.frame_series?.id;
   seriesSelect.innerHTML = all.map(s => `<option value="${s.id}" ${s.id == current ? 'selected' : ''}>${esc(s.label)}</option>`).join('');
@@ -2023,6 +2063,16 @@ function fbRenderDetail() {
   fdRefresh('fb-op-height');
   document.getElementById('fb-op-finish').value = os?.finish || 'c2';
   fbPopulateGlazingSelect();
+  const mfg = c.manufacturing || {};
+  const makerSelect = document.getElementById('fb-op-manufacturer');
+  makerSelect.value = (mfg.from_frame_system ? mfg.manufacturer : os?.manufacturer) || FB_MAKERS[0];
+  makerSelect.disabled = !c.can_edit || !!mfg.from_frame_system;
+  document.getElementById('fb-op-manufacturer-hint').style.display = mfg.from_frame_system ? '' : 'none';
+  document.getElementById('fb-op-backers').value = os?.backer_manufacturer || '';
+  const makerNote = document.getElementById('fb-door-maker-note');
+  const otherMaker = mfg.manufacturer && mfg.manufacturer !== FB_MAKERS[0];
+  makerNote.style.display = otherMaker ? '' : 'none';
+  makerNote.textContent = otherMaker ? `${mfg.manufacturer} door parts can't be generated yet — the door catalog only holds ${FB_MAKERS[0]} data.` : '';
 
   // Frame config
   fbFilterSeries();
@@ -2182,7 +2232,11 @@ function fbExistingAutoParts(kind) {
 // another tab shouldn't silently rewrite parts someone hand-tweaked.
 async function fbGenerateWithDiffPrompt(kind) {
   const res = await fbGenerateWithDiffPromptInner(kind);
-  if (res && !res.preview) fbShowRuleWarnings(res);
+  if (res && !res.preview) {
+    const others = fbShowRuleWarnings(res);
+    // Missing backers and door/frame duty mismatches must not pass silently.
+    if (kind === 'hardware') others.filter(w => /backer/i.test(w)).forEach(w => showNotification(w, 'warning'));
+  }
   return res;
 }
 
@@ -2521,7 +2575,10 @@ document.getElementById('fb-opening-form').addEventListener('submit', async (e) 
     hinge_spacing_standard_id: isButt ? (document.getElementById('fb-op-hinge-standard').value || null) : null,
     finish: document.getElementById('fb-op-finish').value,
     glazing: document.getElementById('fb-op-glazing').value || null,
+    backer_manufacturer: document.getElementById('fb-op-backers').value || null,
   };
+  // With a frame system chosen the dropdown only mirrors it, so there is nothing to save.
+  if (!fbSelectedDetail?.manufacturing?.from_frame_system) payload.manufacturer = document.getElementById('fb-op-manufacturer').value;
   if (isButt && !payload.hinge_spacing_standard_id) { showNotification('Select a hinge spacing standard', 'warning'); return; }
   if (payload.door_opening_width < 30 && !confirm(`${payload.door_opening_width}" is narrower than the usual 30" minimum. Please verify this is correct before continuing.`)) return;
   if (payload.door_opening_height < 70 && !confirm(`${payload.door_opening_height}" is shorter than the usual 70" minimum. Please verify this is correct before continuing.`)) return;
@@ -2532,6 +2589,7 @@ document.getElementById('fb-opening-form').addEventListener('submit', async (e) 
       res.warnings.forEach(w => showNotification(w, 'warning'));
     }
     await fbLoadDetail();
+    await fbRefreshHardwareBom();
 
     fbAdvanceTab('opening');
   } catch (err) { showNotification(err.message, 'danger'); }
@@ -2554,6 +2612,7 @@ document.getElementById('fb-frame-form').addEventListener('submit', async (e) =>
     const genRes = await fbGenerateWithDiffPrompt('frame');
     if (genRes) showNotification('Frame parts generated', 'success');
     await fbLoadDetail();
+    await fbRefreshHardwareBom();
     fbAdvanceTab('frame');
   } catch (err) { showNotification(err.message, 'danger'); }
 });
@@ -2586,7 +2645,9 @@ document.getElementById('fb-door-form').addEventListener('submit', async (e) => 
   try {
     await authenticatedFetch(`/door-frame-configurations/${fbSelectedId}/door-config`, { method: 'PUT', body: JSON.stringify(payload) });
     showNotification('Door configuration saved', 'success');
-    const genRes = await fbGenerateWithDiffPrompt('door');
+    // Other manufacturers have no door catalog yet; the Door tab says so.
+    const canBuildDoor = (fbSelectedDetail.manufacturing?.manufacturer || FB_MAKERS[0]) === FB_MAKERS[0];
+    const genRes = canBuildDoor ? await fbGenerateWithDiffPrompt('door') : null;
     if (genRes) {
       showNotification('Door parts generated', 'success');
       if (genRes.warnings && genRes.warnings.length) {
@@ -2595,6 +2656,7 @@ document.getElementById('fb-door-form').addEventListener('submit', async (e) => 
       }
     }
     await fbLoadDetail();
+    await fbRefreshHardwareBom();
     fbAdvanceTab('door');
   } catch (err) { showNotification(err.message, 'danger'); }
 });

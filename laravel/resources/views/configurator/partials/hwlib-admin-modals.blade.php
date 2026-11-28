@@ -247,8 +247,9 @@
         <div class="modal-body">
           <input type="hidden" id="hwlib-backer-id">
           <div class="row">
-            <div class="col-md-4 mb-3"><label class="form-label">PN</label><input type="text" class="form-control" id="hwlib-backer-pn" required></div>
-            <div class="col-md-5 mb-3"><label class="form-label">Description</label><input type="text" class="form-control" id="hwlib-backer-description"></div>
+            <div class="col-md-3 mb-3"><label class="form-label">PN</label><input type="text" class="form-control" id="hwlib-backer-pn" required></div>
+            <div class="col-md-2 mb-3"><label class="form-label">Manufacturer</label><select class="form-select" id="hwlib-backer-manufacturer">@foreach (\App\Services\Configurator\BackerSelection::MANUFACTURERS as $m)<option value="{{ $m }}">{{ $m }}</option>@endforeach</select></div>
+            <div class="col-md-4 mb-3"><label class="form-label">Description</label><input type="text" class="form-control" id="hwlib-backer-description"></div>
             <div class="col-md-3 mb-3"><label class="form-label">Length / height (in)</label><input type="number" step="any" min="0" class="form-control" id="hwlib-backer-length" title="Used by configurator rules, e.g. P2451.length"></div>
           </div>
           <div class="mb-3"><label class="form-label">Notes</label><textarea class="form-control" id="hwlib-backer-notes" rows="2"></textarea></div>

@@ -65,9 +65,12 @@
                             <button class="btn btn-sm btn-primary" onclick="cfgOpenSystemModal()" data-permission="configurator.catalog.manage"><i class="ti ti-plus me-1"></i>Add System</button>
                           </div>
                         </div>
+                        <div class="d-flex gap-2 px-3 py-2 border-bottom">
+                          <select class="form-select form-select-sm" id="cfg-system-filter-manufacturer" aria-label="Filter by manufacturer" onchange="cfgRenderSystems()"><option value="">All manufacturers</option>@foreach (\App\Services\Configurator\BackerSelection::MANUFACTURERS as $m)<option value="{{ $m }}">{{ $m }}</option>@endforeach</select>
+                        </div>
                         <div class="table-responsive">
                           <table class="table table-vcenter card-table">
-                            <thead><tr><th>Name</th><th>Code</th><th class="w-1"></th></tr></thead>
+                            <thead><tr><th>Name</th><th>Manufacturer</th><th>Code</th><th class="w-1"></th></tr></thead>
                             <tbody id="cfg-systems-tbody"></tbody>
                           </table>
                         </div>
@@ -85,7 +88,7 @@
                         </div>
                         <div class="table-responsive">
                           <table class="table table-vcenter card-table">
-                            <thead><tr><th>Name</th><th>Code</th><th class="w-1"></th></tr></thead>
+                            <thead><tr><th>Name</th><th>Duty</th><th>Code</th><th class="w-1"></th></tr></thead>
                             <tbody id="cfg-series-tbody"></tbody>
                           </table>
                           <div class="text-muted p-3" id="cfg-series-empty">Select a frame system to see its series.</div>
@@ -193,7 +196,7 @@
                         </div>
                         <div class="table-responsive">
                           <table class="table table-vcenter card-table">
-                            <thead><tr><th>Type</th><th>Label</th><th>Value</th><th>Std PN</th><th>Thermal PN</th><th>Mon PN</th><th>Stacked PNs</th><th class="w-1"></th></tr></thead>
+                            <thead><tr><th>Type</th><th>Label</th><th>Value</th><th>Std PN</th><th>Thermal PN</th><th>Heavy Duty PN</th><th>Stacked PNs</th><th class="w-1"></th></tr></thead>
                             <tbody id="dc-rail-tbody"></tbody>
                           </table>
                         </div>
@@ -337,6 +340,7 @@
           <input type="hidden" id="cfg-system-id">
           <div class="mb-3"><label class="form-label">Name</label><input type="text" class="form-control" id="cfg-system-name" required></div>
           <div class="mb-3"><label class="form-label">Code</label><input type="text" class="form-control" id="cfg-system-code" required></div>
+          <div class="mb-3"><label class="form-label">Manufacturer</label><select class="form-select" id="cfg-system-manufacturer">@foreach (\App\Services\Configurator\BackerSelection::MANUFACTURERS as $m)<option value="{{ $m }}">{{ $m }}</option>@endforeach</select></div>
           <div class="mb-3"><label class="form-label">Sort Order</label><input type="number" class="form-control" id="cfg-system-sort" value="0"></div>
         </div>
         <div class="modal-footer">
@@ -360,6 +364,7 @@
           <div class="alert alert-info py-2 d-none" id="cfg-series-dup-hint"></div>
           <div class="mb-3"><label class="form-label">Name</label><input type="text" class="form-control" id="cfg-series-name" required></div>
           <div class="mb-3"><label class="form-label">Code</label><input type="text" class="form-control" id="cfg-series-code" required></div>
+          <div class="mb-3"><label class="form-label">Duty</label><select class="form-select" id="cfg-series-duty">@foreach (\App\Services\Configurator\BackerSelection::DUTIES as $v => $l)<option value="{{ $v }}">{{ $l }}</option>@endforeach</select></div>
           <div class="mb-3"><label class="form-label">Sort Order</label><input type="number" class="form-control" id="cfg-series-sort" value="0"></div>
         </div>
         <div class="modal-footer">
@@ -490,7 +495,7 @@
           <div class="row">
             <div class="col-md-4 mb-3"><label class="form-label">Series</label>
               <select class="form-select" id="dc-doorType-series" required>
-                <option value="STANDARD">Standard</option><option value="THERMAL">Thermal</option><option value="MONUMENTAL">Monumental</option>
+                <option value="STANDARD">Standard</option><option value="THERMAL">Thermal</option><option value="MONUMENTAL">Heavy Duty</option>
               </select>
             </div>
             <div class="col-md-4 mb-3"><label class="form-label">Stile Name</label><input type="text" class="form-control" id="dc-doorType-stileName" placeholder="e.g. NARROW STILE" required></div>
@@ -537,13 +542,13 @@
           <div class="row">
             <div class="col-md-4 mb-3"><label class="form-label">Standard PN</label><input type="text" class="form-control" id="dc-rail-stdPn"></div>
             <div class="col-md-4 mb-3"><label class="form-label">Thermal PN</label><input type="text" class="form-control" id="dc-rail-thermalPn"></div>
-            <div class="col-md-4 mb-3"><label class="form-label">Monumental PN</label><input type="text" class="form-control" id="dc-rail-monPn"></div>
+            <div class="col-md-4 mb-3"><label class="form-label">Heavy Duty PN</label><input type="text" class="form-control" id="dc-rail-monPn"></div>
           </div>
           <div class="form-text mb-2">Stacked variants (bottom rails only — label should include "stacked", e.g. 12" (stacked))</div>
           <div class="row">
             <div class="col-md-4 mb-3"><label class="form-label">Stacked Standard PN</label><input type="text" class="form-control" id="dc-rail-stackedStdPn"></div>
             <div class="col-md-4 mb-3"><label class="form-label">Stacked Thermal PN</label><input type="text" class="form-control" id="dc-rail-stackedThermalPn"></div>
-            <div class="col-md-4 mb-3"><label class="form-label">Stacked Monumental PN</label><input type="text" class="form-control" id="dc-rail-stackedMonPn"></div>
+            <div class="col-md-4 mb-3"><label class="form-label">Stacked Heavy Duty PN</label><input type="text" class="form-control" id="dc-rail-stackedMonPn"></div>
           </div>
         </div>
         <div class="modal-footer">
@@ -642,7 +647,7 @@
           <div class="row">
             <div class="col-md-6 mb-3"><label class="form-label">Series</label>
               <select class="form-select" id="dc-sbk-series" required>
-                <option value="STANDARD">Standard</option><option value="THERMAL">Thermal</option><option value="MONUMENTAL">Monumental</option>
+                <option value="STANDARD">Standard</option><option value="THERMAL">Thermal</option><option value="MONUMENTAL">Heavy Duty</option>
               </select>
             </div>
             <div class="col-md-6 mb-3"><label class="form-label">Glass Thickness</label><input type="text" class="form-control" id="dc-sbk-glassThickness" placeholder='e.g. 1/4"' required></div>
@@ -834,14 +839,17 @@
 
   function cfgRenderSystems() {
     const tbody = document.getElementById('cfg-systems-tbody');
-    tbody.innerHTML = cfgTree.map(s => `
+    const maker = document.getElementById('cfg-system-filter-manufacturer').value;
+    const systems = cfgTree.filter(s => !maker || s.manufacturer === maker);
+    tbody.innerHTML = systems.map(s => `
       <tr class="${s.id == cfgSelectedSystemId ? 'table-active' : ''}" style="cursor:pointer" onclick="cfgSelectSystem(${s.id})">
-        <td>${esc(s.name)}</td><td><span class="badge bg-blue-lt">${esc(s.code)}</span></td>
+        <td>${esc(s.name)}</td><td>${esc(s.manufacturer)}</td>
+        <td><span class="badge bg-blue-lt">${esc(s.code)}</span></td>
         <td class="text-end">
           <button type="button" class="btn btn-sm btn-icon" onclick="event.stopPropagation(); cfgOpenSystemModal(${s.id})" data-permission="configurator.catalog.manage"><i class="ti ti-pencil"></i></button>
           <button type="button" class="btn btn-sm btn-icon text-danger" onclick="event.stopPropagation(); cfgDeleteSystem(${s.id})" data-permission="configurator.catalog.manage"><i class="ti ti-trash"></i></button>
         </td>
-      </tr>`).join('') || '<tr><td colspan="3" class="text-muted">No frame systems yet.</td></tr>';
+      </tr>`).join('') || `<tr><td colspan="4" class="text-muted">${cfgTree.length ? 'No frame systems match.' : 'No frame systems yet.'}</td></tr>`;
     applyActionPermissions();
   }
 
@@ -862,7 +870,9 @@
     empty.textContent = sys ? 'No series yet for this system.' : 'Select a frame system to see its series.';
     tbody.innerHTML = series.map(s => `
       <tr class="${s.id == cfgSelectedSeriesId ? 'table-active' : ''}" style="cursor:pointer" onclick="cfgSelectSeries(${s.id})">
-        <td>${esc(s.name)}</td><td><span class="badge bg-azure-lt">${esc(s.code)}</span></td>
+        <td>${esc(s.name)}</td>
+        <td><span class="badge ${{ Standard: 'bg-secondary-lt', Monumental: 'bg-orange-lt', Thermal: 'bg-cyan-lt' }[s.duty] || 'bg-secondary-lt'}">${esc(HW_DUTY_LABELS[s.duty] || s.duty)}</span></td>
+        <td><span class="badge bg-azure-lt">${esc(s.code)}</span></td>
         <td class="text-end">
           <button type="button" class="btn btn-sm btn-icon" title="Duplicate this series (with its profiles, components and fasteners)" onclick="event.stopPropagation(); cfgOpenDuplicateSeriesModal(${s.id})" data-permission="configurator.catalog.manage"><i class="ti ti-copy"></i></button>
           <button type="button" class="btn btn-sm btn-icon" title="Edit" onclick="event.stopPropagation(); cfgOpenSeriesModal(${s.id})" data-permission="configurator.catalog.manage"><i class="ti ti-pencil"></i></button>
@@ -1027,6 +1037,8 @@
     document.getElementById('cfg-system-id').value = id || '';
     document.getElementById('cfg-system-name').value = s?.name || '';
     document.getElementById('cfg-system-code').value = s?.code || '';
+    // A new system starts from whatever the list is filtered to.
+    document.getElementById('cfg-system-manufacturer').value = s?.manufacturer || document.getElementById('cfg-system-filter-manufacturer').value || 'Tubelite';
     document.getElementById('cfg-system-sort').value = s?.sort_order ?? 0;
     showModal(document.getElementById('cfg-system-modal'));
   }
@@ -1036,6 +1048,7 @@
     const payload = {
       name: document.getElementById('cfg-system-name').value,
       code: document.getElementById('cfg-system-code').value,
+      manufacturer: document.getElementById('cfg-system-manufacturer').value,
       sort_order: parseInt(document.getElementById('cfg-system-sort').value || 0, 10),
     };
     try {
@@ -1063,6 +1076,7 @@
     document.getElementById('cfg-series-modal-title').textContent = 'Duplicate Frame Series';
     document.getElementById('cfg-series-name').value = `${s.name} (copy)`.slice(0, 100);
     document.getElementById('cfg-series-code').value = `${s.code}-COPY`.slice(0, 30);
+    document.getElementById('cfg-series-duty').value = s.duty;
     document.getElementById('cfg-series-sort').value = (s.sort_order ?? 0) + 1;
     const hint = document.getElementById('cfg-series-dup-hint');
     const profiles = s.profiles || [];
@@ -1079,6 +1093,7 @@
     document.getElementById('cfg-series-id').value = id || '';
     document.getElementById('cfg-series-name').value = s?.name || '';
     document.getElementById('cfg-series-code').value = s?.code || '';
+    document.getElementById('cfg-series-duty').value = s?.duty || 'Standard';
     document.getElementById('cfg-series-sort').value = s?.sort_order ?? 0;
     showModal(document.getElementById('cfg-series-modal'));
   }
@@ -1089,6 +1104,7 @@
       frame_system_id: cfgSelectedSystemId,
       name: document.getElementById('cfg-series-name').value,
       code: document.getElementById('cfg-series-code').value,
+      duty: document.getElementById('cfg-series-duty').value,
       sort_order: parseInt(document.getElementById('cfg-series-sort').value || 0, 10),
     };
     const dupFrom = document.getElementById('cfg-series-dup-from').value;
@@ -1537,13 +1553,14 @@
       text: i => [i.name, i.pn, i.manufacturer, catName(i), ...hwWsBackerPns(i.backers)].join(' '),
       cols: [{ sort: i => i.name }, { sort: catName }, { sort: i => hwWsBackerPns(i.backers).join(', ') }],
       filters: [
-        { id: 'backers', label: 'Any backers', test: (i, x) => x === 'none' ? !(i.backers || []).length : x === 'has' ? !!(i.backers || []).length : hwWsMissingSeries(i.backers).length > 0,
-          options: () => [['has', 'Has backers'], ['none', 'No backers'], ['gaps', 'Missing a series']] },
+        { id: 'backers', label: 'Any backers', test: (i, x) => x === 'none' ? !(i.backers || []).length : x === 'has' ? !!(i.backers || []).length
+            : x === 'gaps' ? hwWsGaps(i.backers).length > 0 : (i.backers || []).some(r => hwWsMakerOf(r) === x),
+          options: () => [['has', 'Has backers'], ['none', 'No backers'], ...HW_MAKERS.map(m => [m, `Has ${m} backers`]), ['gaps', 'Missing a duty']] },
         { id: 'mfr', label: 'Any manufacturer', options: hwtDistinct(i => i.manufacturer), test: (i, x) => i.manufacturer === x }, hwtActiveFilter] });
     hwtDefine('backer', { tbody: 'hwlib-backer-tbody', placeholder: 'Search PN, description or fastener…', render: hwBackerRender,
-      text: b => [b.pn, b.description, ...(b.fasteners || []).map(f => hwFindFastener(f.fastener_id)?.pn)].join(' '),
-      cols: [{ sort: b => b.pn }, { sort: b => b.description || '' }, { sort: b => (b.fasteners || []).length }, { sort: b => hwWsItemsUsing(b.id).length }, { sort: b => (b.active ? 0 : 1) }],
-      filters: [hwtActiveFilter] });
+      text: b => [b.pn, b.manufacturer, b.description, ...(b.fasteners || []).map(f => hwFindFastener(f.fastener_id)?.pn)].join(' '),
+      cols: [{ sort: b => b.pn }, { sort: b => b.manufacturer }, { sort: b => b.description || '' }, { sort: b => (b.fasteners || []).length }, { sort: b => hwWsItemsUsing(b.id).length }, { sort: b => (b.active ? 0 : 1) }],
+      filters: [{ id: 'maker', label: 'Any manufacturer', options: hwtDistinct(b => b.manufacturer), test: (b, x) => b.manufacturer === x }, hwtActiveFilter] });
     hwtDefine('fastener', { tbody: 'hwlib-fastener-tbody', placeholder: 'Search PN or description…', render: hwFastenerRender,
       text: f => [f.pn, f.description].join(' '),
       cols: [{ sort: f => f.pn }, { sort: f => f.description || '' }, { sort: f => (f.active ? 0 : 1) }],
@@ -2026,7 +2043,7 @@
     if (reviewOnly) list = list.filter(i => i.needs_review);
     tbody.innerHTML = list.map(i => {
       const pns = hwWsBackerPns(i.backers);
-      const missing = hwWsMissingSeries(i.backers);
+      const gaps = hwWsGaps(i.backers);
       const sub = [i.pn, i.manufacturer].filter(Boolean).map(esc).join(' · ');
       return `
       <tr class="hwws-row ${hwWs.itemId == i.id ? 'table-active' : ''}" data-item-id="${i.id}" onclick="hwWsSelect(${i.id})">
@@ -2039,7 +2056,7 @@
         <td class="small">${esc(hwFindCategory(i.category_id)?.name || '')}${i.subcategory_id ? ' - ' + esc(hwFindSubcategory(i.subcategory_id)?.name || '') : ''}</td>
         <td>
           ${pns.length ? `<span title="${esc(pns.join(', '))}">${esc(pns.slice(0, 2).join(', '))}${pns.length > 2 ? ` +${pns.length - 2}` : ''}</span>` : '<span class="text-muted small">none</span>'}
-          ${missing.length ? `<div><span class="badge bg-orange-lt" title="At least one side has no backer for this series">no ${missing.join(', ')}</span></div>` : ''}
+          ${gaps.map(g => `<div><span class="badge bg-orange-lt" title="At least one side has no backer for this duty">${esc(g.maker)}: no ${g.missing.map(hwDuty).join(', ')}</span></div>`).join('')}
         </td>
       </tr>`;
     }).join('') || '<tr><td colspan="3" class="text-muted">No items match.</td></tr>';
@@ -2154,37 +2171,48 @@
   // The stored data is one row per (item, side, series, backer). The grid shows one group per backer,
   // with a line per side and a quantity cell per series; a blank cell means no row.
   const HW_SIDES = [['door', 'Door'], ['frame', 'Frame']];
-  const HW_SERIES = ['Standard', 'Thermal', 'Monumental'];
-  const hwWs = { itemId: null, groups: [], extra: [], original: '', saving: false, addAfterCreate: null };
+  const HW_SERIES = @json(array_keys(\App\Services\Configurator\BackerSelection::DUTIES));
+  const HW_DUTY_LABELS = @json(\App\Services\Configurator\BackerSelection::DUTIES);
+  const HW_MAKERS = @json(\App\Services\Configurator\BackerSelection::MANUFACTURERS);
+  const hwDuty = series => HW_DUTY_LABELS[series] || series;
+  const hwWs = { itemId: null, maker: HW_MAKERS[0], groups: [], extra: [], original: '', saving: false, addAfterCreate: null };
 
   function hwWsCanManage() { return currentUser?.role === 'admin' || hasPermission('configurator.catalog.manage'); }
   function hwWsRowPn(row) { return row.pn || hwFindBacker(row.backer_id)?.pn || row.backer?.pn || ''; }
   function hwWsBackerPns(rows) { return [...new Set((rows || []).map(hwWsRowPn).filter(Boolean))]; }
   function hwWsItemsUsing(backerId) { return hwItems.filter(i => (i.backers || []).some(r => r.backer_id == backerId)); }
 
-  // Series that have no backer on a side the item does use. The BOM only picks up rows matching the series.
+  function hwWsMakerOf(row) { return row.manufacturer || HW_MAKERS[0]; }
+
+  // Duties that one manufacturer's backers don't cover on a side they do use. Nothing is substituted for them.
   function hwWsMissingSeries(rows) {
     const sides = [...new Set((rows || []).map(r => r.side))];
     return HW_SERIES.filter(series => sides.some(side => !rows.some(r => r.side === side && r.series === series)));
   }
 
-  function hwWsNewGroup(backerId, pn, description) {
+  // The same, for every manufacturer the item has backers for: [{ maker, missing }].
+  function hwWsGaps(rows) {
+    return HW_MAKERS.map(maker => ({ maker, missing: hwWsMissingSeries((rows || []).filter(r => hwWsMakerOf(r) === maker)) }))
+      .filter(g => g.missing.length);
+  }
+
+  function hwWsNewGroup(maker, backerId, pn, description) {
     const lines = {};
     HW_SIDES.forEach(([side]) => { lines[side] = {}; });
-    return { backer_id: backerId || null, pn: pn || null, description: description || null, lines };
+    return { manufacturer: maker, backer_id: backerId || null, pn: pn || null, description: description || null, lines };
   }
 
   function hwWsBuild(rows) {
     const groups = [], extra = [];
     (rows || []).slice().sort((a, b) => (a.sort_order - b.sort_order) || (a.id - b.id)).forEach(row => {
-      const data = { backer_id: row.backer_id || null, pn: row.pn || null, description: row.description || null, qty: String(parseFloat(row.qty)), notes: row.notes || null };
+      const data = { manufacturer: hwWsMakerOf(row), backer_id: row.backer_id || null, pn: row.pn || null, description: row.description || null, qty: String(parseFloat(row.qty)), notes: row.notes || null };
       if (!HW_SIDES.some(([side]) => side === row.side) || !HW_SERIES.includes(row.series)) {
         extra.push({ ...data, side: row.side, series: row.series, qty: parseFloat(row.qty) });
         return;
       }
       // A repeated (backer, side, series) row gets its own group so nothing is merged away.
-      let group = groups.find(g => g.backer_id == data.backer_id && g.pn === data.pn && g.description === data.description && !g.lines[row.side][row.series]);
-      if (!group) { group = hwWsNewGroup(data.backer_id, data.pn, data.description); groups.push(group); }
+      let group = groups.find(g => g.manufacturer === data.manufacturer && g.backer_id == data.backer_id && g.pn === data.pn && g.description === data.description && !g.lines[row.side][row.series]);
+      if (!group) { group = hwWsNewGroup(data.manufacturer, data.backer_id, data.pn, data.description); groups.push(group); }
       group.lines[row.side][row.series] = { qty: data.qty, notes: data.notes };
     });
     return { groups, extra };
@@ -2195,7 +2223,7 @@
     hwWs.groups.forEach(g => HW_SIDES.forEach(([side]) => HW_SERIES.forEach(series => {
       const cell = g.lines[side][series];
       if (!cell || cell.qty === '') return;
-      rows.push({ side, series, backer_id: g.backer_id, pn: g.pn, description: g.description, qty: parseFloat(cell.qty), notes: cell.notes });
+      rows.push({ side, series, manufacturer: g.manufacturer, backer_id: g.backer_id, pn: g.pn, description: g.description, qty: parseFloat(cell.qty), notes: cell.notes });
     })));
     return rows.concat(hwWs.extra);
   }
@@ -2207,6 +2235,7 @@
     const item = itemId ? hwFindItem(itemId) : null;
     hwWs.itemId = item ? item.id : null;
     Object.assign(hwWs, hwWsBuild(item?.backers));
+    // Stay on the chosen manufacturer while working through items.
     hwWs.original = hwWsSnapshot();
     hwWsRender();
   }
@@ -2239,7 +2268,7 @@
   function hwWsGroupHtml(g, gi, manage) {
     const disabled = manage ? '' : 'disabled';
     const backer = g.backer_id ? hwFindBacker(g.backer_id) : null;
-    const options = hwBackers.map(b => `<option value="${b.id}" ${g.backer_id == b.id ? 'selected' : ''}>${esc(b.pn)} — ${esc(b.description || '')}</option>`).join('');
+    const options = hwWsSortedBackers(g.manufacturer).map(b => `<option value="${b.id}" ${g.backer_id == b.id ? 'selected' : ''}>${esc(b.pn)} — ${esc(b.description || '')}${b.manufacturer !== g.manufacturer ? ` (${esc(b.manufacturer)})` : ''}</option>`).join('');
     const usedBy = backer ? hwWsItemsUsing(backer.id).length : 0;
     const fasteners = backer ? hwWsFastenerSummary(backer.id) : '';
     const lines = HW_SIDES.map(([side, label]) => {
@@ -2250,12 +2279,12 @@
       return `
         <tr>
           <th class="text-muted fw-normal">${label}</th>
-          ${HW_SERIES.map(series => `<td><input type="number" step="0.001" min="0" class="form-control form-control-sm" aria-label="${label} ${series} quantity" placeholder="–"
+          ${HW_SERIES.map(series => `<td><input type="number" step="0.001" min="0" class="form-control form-control-sm" aria-label="${label} ${hwDuty(series)} quantity" placeholder="–"
               value="${esc(cells[series]?.qty ?? '')}" oninput="hwWsSetQty(this, ${gi}, '${side}', '${series}')" onchange="hwWsRender()" ${disabled}></td>`).join('')}
           <td><input type="text" class="form-control form-control-sm" aria-label="${label} notes" value="${esc(mixed ? '' : (notes[0] || ''))}"
-              placeholder="${mixed ? 'differs by series' : 'notes'}" title="${mixed ? esc(HW_SERIES.filter(x => cells[x]?.notes).map(x => `${x}: ${cells[x].notes}`).join('\n')) : ''}"
+              placeholder="${mixed ? 'differs by series' : 'notes'}" title="${mixed ? esc(HW_SERIES.filter(x => cells[x]?.notes).map(x => `${hwDuty(x)}: ${cells[x].notes}`).join('\n')) : ''}"
               onchange="hwWsSetNotes(${gi}, '${side}', this.value)" ${disabled || (filled.length ? '' : 'disabled')}></td>
-          <td class="w-1">${manage ? `<button type="button" class="btn btn-sm btn-icon" title="Copy the Standard quantity to Thermal and Monumental" aria-label="Copy ${label} Standard quantity to the other series"
+          <td class="w-1">${manage ? `<button type="button" class="btn btn-sm btn-icon" title="Copy the Standard quantity to Heavy Duty and Thermal" aria-label="Copy ${label} Standard quantity to the other duties"
               onclick="hwWsCopyStandard(${gi}, '${side}')" ${cells.Standard && cells.Standard.qty !== '' ? '' : 'disabled'}><i class="ti ti-arrow-bar-to-right"></i></button>` : ''}</td>
         </tr>`;
     }).join('');
@@ -2272,7 +2301,7 @@
         ${g.pn || g.description ? `<div class="px-2 pt-2 small"><span class="badge bg-azure-lt">override</span> ${esc([g.pn, g.description].filter(Boolean).join(' — '))}</div>` : ''}
         <div class="table-responsive">
           <table class="table table-borderless table-vcenter hwws-grid mb-0">
-            <thead><tr><th></th>${HW_SERIES.map(x => `<th>${x}</th>`).join('')}<th>Notes</th><th></th></tr></thead>
+            <thead><tr><th></th>${HW_SERIES.map(x => `<th>${hwDuty(x)}</th>`).join('')}<th>Notes</th><th></th></tr></thead>
             <tbody>${lines}</tbody>
           </table>
         </div>
@@ -2292,7 +2321,13 @@
     // Re-rendering replaces the inputs, so put focus back where it was.
     const focusables = () => Array.from(panel.querySelectorAll('.hwws-body input, .hwws-body select'));
     const focusIndex = focusables().indexOf(document.activeElement);
-    const missing = hwWsMissingSeries(hwWsCollect());
+    const rows = hwWsCollect();
+    const gaps = hwWsGaps(rows).filter(g => g.maker === hwWs.maker);
+    const tabs = HW_MAKERS.map(m => {
+      const count = hwWs.groups.filter(g => g.manufacturer === m).length;
+      return `<button type="button" class="btn btn-sm ${m === hwWs.maker ? 'btn-primary' : 'btn-outline-secondary'}" aria-pressed="${m === hwWs.maker}" onclick="hwWsSetMaker('${m}')">${esc(m)}<span class="badge bg-secondary-lt ms-2">${count}</span></button>`;
+    }).join('');
+    const shown = hwWs.groups.map((g, gi) => g.manufacturer === hwWs.maker ? hwWsGroupHtml(g, gi, manage) : '').join('');
     const subtitle = [hwFindCategory(item.category_id)?.name, item.pn, item.manufacturer].filter(Boolean).map(esc).join(' · ');
 
     panel.innerHTML = `
@@ -2307,10 +2342,11 @@
         </div>
       </div>
       <div class="card-body hwws-body">
-        ${missing.length ? `<div class="alert alert-warning py-2">No backer on at least one side for <strong>${missing.join(', ')}</strong>. A link in that series won't get one on its parts list.</div>` : ''}
-        ${hwWs.groups.map((g, gi) => hwWsGroupHtml(g, gi, manage)).join('') || '<p class="text-muted">This item has no backers.</p>'}
+        <div class="btn-group mb-3" role="group" aria-label="Backer manufacturer">${tabs}</div>
+        ${gaps.length ? `<div class="alert alert-warning py-2">${esc(hwWs.maker)}: no backer on at least one side for <strong>${gaps[0].missing.map(hwDuty).join(', ')}</strong>. Openings needing one get none, with a parts-list warning.</div>` : ''}
+        ${shown || `<p class="text-muted">This item has no ${esc(hwWs.maker)} backers.</p>`}
         ${manage ? `
-          <input type="search" class="form-control form-control-sm" id="hwws-add" placeholder="Add backer: search PN or description…" autocomplete="off"
+          <input type="search" class="form-control form-control-sm" id="hwws-add" placeholder="Add ${esc(hwWs.maker)} backer: search PN or description…" autocomplete="off"
             oninput="hwWsSearchBackers(this.value)" onfocus="hwWsSearchBackers(this.value)">
           <div class="list-group hwws-results mt-1" id="hwws-results"></div>` : ''}
       </div>
@@ -2373,24 +2409,34 @@
     hwWsRender();
   }
 
+  function hwWsSetMaker(maker) {
+    hwWs.maker = maker;
+    hwWsRender();
+  }
+
+  // This manufacturer's backers first; others stay available (e.g. a stocked Tubelite part).
+  function hwWsSortedBackers(maker) {
+    return hwBackers.slice().sort((a, b) => (b.manufacturer === maker) - (a.manufacturer === maker));
+  }
+
   function hwWsSearchBackers(query) {
     const box = document.getElementById('hwws-results');
     if (!box) return;
     const q = query.trim();
-    const used = new Set(hwWs.groups.map(g => Number(g.backer_id)));
-    const matches = hwBackers.filter(b => b.active && !used.has(b.id) && fdSearch.match(q, [b.pn, b.description].join(' ')));
+    const used = new Set(hwWs.groups.filter(g => g.manufacturer === hwWs.maker).map(g => Number(g.backer_id)));
+    const matches = hwWsSortedBackers(hwWs.maker).filter(b => b.active && !used.has(b.id) && fdSearch.match(q, [b.pn, b.description].join(' ')));
     box.innerHTML = matches.map(b => `
-        <button type="button" class="list-group-item list-group-item-action py-1" onclick="hwWsAddBacker(${b.id})"><strong>${esc(b.pn)}</strong> <span class="text-muted">${esc(b.description || '')}</span></button>`).join('')
+        <button type="button" class="list-group-item list-group-item-action py-1" onclick="hwWsAddBacker(${b.id})"><strong>${esc(b.pn)}</strong> <span class="text-muted">${esc(b.description || '')}</span>${b.manufacturer !== hwWs.maker ? ` <span class="badge bg-secondary-lt">${esc(b.manufacturer)}</span>` : ''}</button>`).join('')
       + `<button type="button" class="list-group-item list-group-item-action py-1 text-primary" onclick="hwWsCreateBacker()"><i class="ti ti-plus me-1"></i>Create new backer${q ? ` “${esc(q)}”` : ''}</button>`;
   }
 
   function hwWsAddBacker(backerId) {
-    hwWs.groups.push(hwWsNewGroup(backerId));
+    hwWs.groups.push(hwWsNewGroup(hwWs.maker, backerId));
     document.getElementById('hwws-add').value = '';
     document.getElementById('hwws-results').innerHTML = '';
     hwWsRender();
     const body = document.querySelector('#hwws-panel .hwws-body');
-    const added = body.querySelectorAll('.hwws-grid')[hwWs.groups.length - 1];
+    const added = Array.from(body.querySelectorAll('.hwws-grid')).pop();
     added?.querySelector('input')?.focus();
   }
 
@@ -2399,6 +2445,7 @@
     hwBackerOpenModal();
     hwWs.addAfterCreate = hwWs.itemId;
     document.getElementById('hwlib-backer-pn').value = q;
+    document.getElementById('hwlib-backer-manufacturer').value = hwWs.maker;
   }
 
   function hwWsEditBacker(backerId) { hwBackerOpenModal(backerId); }
@@ -2410,8 +2457,9 @@
     for (const g of hwWs.groups) {
       const filled = HW_SIDES.some(([side]) => HW_SERIES.some(series => (g.lines[side][series]?.qty ?? '') !== ''));
       const name = hwWsRowPn(g);
-      if (!filled) { showNotification(`Enter a quantity for ${name || 'the new backer'}, or remove it.`, 'warning'); return; }
-      if (!g.backer_id && !g.pn) { showNotification('Select a backer, or remove the empty one.', 'warning'); return; }
+      const problem = !filled ? `Enter a quantity for ${name || 'the new backer'}, or remove it.`
+        : (!g.backer_id && !g.pn ? 'Select a backer, or remove the empty one.' : '');
+      if (problem) { hwWsSetMaker(g.manufacturer); showNotification(problem, 'warning'); return; }
     }
     const itemId = hwWs.itemId;
     hwWs.saving = true;
@@ -2590,6 +2638,7 @@
     tbody.innerHTML = hwtApply('backer', hwBackers).map(b => `
       <tr>
         <td>${esc(b.pn)}</td>
+        <td>${esc(b.manufacturer)}</td>
         <td class="text-muted small">${esc(b.description || '')}</td>
         <td>${(b.fasteners || []).length}</td>
         <td>${hwWsUsedByHtml(b.id)}</td>
@@ -2598,7 +2647,7 @@
           <button type="button" class="btn btn-sm btn-icon" onclick="hwBackerOpenModal(${b.id})" data-permission="configurator.catalog.manage"><i class="ti ti-pencil"></i></button>
           <button type="button" class="btn btn-sm btn-icon text-danger" onclick="hwBackerDelete(${b.id})" data-permission="configurator.catalog.manage"><i class="ti ti-trash"></i></button>
         </td>
-      </tr>`).join('') || '<tr><td colspan="6" class="text-muted">No backers match.</td></tr>';
+      </tr>`).join('') || '<tr><td colspan="7" class="text-muted">No backers match.</td></tr>';
     applyActionPermissions();
   }
 
@@ -2632,6 +2681,7 @@
     const b = id ? hwFindBacker(id) : null;
     document.getElementById('hwlib-backer-id').value = id || '';
     document.getElementById('hwlib-backer-pn').value = b?.pn || '';
+    document.getElementById('hwlib-backer-manufacturer').value = b?.manufacturer || HW_MAKERS[0];
     document.getElementById('hwlib-backer-description').value = b?.description || '';
     document.getElementById('hwlib-backer-length').value = b?.length != null ? parseFloat(b.length) : '';
     document.getElementById('hwlib-backer-notes').value = b?.notes || '';
@@ -2648,6 +2698,7 @@
     const id = document.getElementById('hwlib-backer-id').value;
     const payload = {
       pn: document.getElementById('hwlib-backer-pn').value,
+      manufacturer: document.getElementById('hwlib-backer-manufacturer').value,
       description: document.getElementById('hwlib-backer-description').value || null,
       length: document.getElementById('hwlib-backer-length').value || null,
       notes: document.getElementById('hwlib-backer-notes').value || null,
@@ -2934,7 +2985,7 @@
           <div class="col-md-1 text-end"><button type="button" class="btn btn-sm btn-icon text-danger" onclick="this.closest('.hwlib-set-item-row').remove()"><i class="ti ti-x"></i></button></div>
         </div>
         <div class="row g-2 align-items-center mb-2">
-          <div class="col-md-3"><select class="form-select form-select-sm hwlib-si-series"><option value="Standard" ${!row || row?.series === 'Standard' ? 'selected' : ''}>Standard</option><option value="Thermal" ${row?.series === 'Thermal' ? 'selected' : ''}>Thermal</option><option value="Monumental" ${row?.series === 'Monumental' ? 'selected' : ''}>Monumental</option></select></div>
+          <div class="col-md-3 d-none"><select class="form-select form-select-sm hwlib-si-series"><option value="Standard" ${!row || row?.series === 'Standard' ? 'selected' : ''}>Standard</option><option value="Thermal" ${row?.series === 'Thermal' ? 'selected' : ''}>Thermal</option><option value="Monumental" ${row?.series === 'Monumental' ? 'selected' : ''}>Monumental</option></select></div>
           <div class="col-md-3"><select class="form-select form-select-sm hwlib-si-leaf"><option value="both" ${!row || row?.leaf === 'both' ? 'selected' : ''}>Both</option><option value="active" ${row?.leaf === 'active' ? 'selected' : ''}>Active</option><option value="inactive" ${row?.leaf === 'inactive' ? 'selected' : ''}>Inactive</option></select></div>
           <div class="col-md-6"><input type="text" class="form-control form-control-sm hwlib-si-notes" placeholder="notes" value="${esc(row?.notes || '')}"></div>
         </div>

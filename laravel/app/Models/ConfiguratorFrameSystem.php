@@ -9,7 +9,9 @@ class ConfiguratorFrameSystem extends Model
 {
     use HasFactory;
 
-    protected $fillable = ['name', 'code', 'sort_order'];
+    protected $fillable = ['name', 'code', 'sort_order', 'manufacturer'];
+
+    protected $attributes = ['manufacturer' => 'Tubelite'];
 
     protected $casts = [
         'sort_order' => 'integer',

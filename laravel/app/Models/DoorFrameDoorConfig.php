@@ -59,7 +59,7 @@ class DoorFrameDoorConfig extends Model
     public static $doorSeriesOptions = [
         'STANDARD' => 'Standard',
         'THERMAL' => 'Thermal',
-        'MONUMENTAL' => 'Monumental',
+        'MONUMENTAL' => 'Heavy Duty',
     ];
 
     public function configuration()

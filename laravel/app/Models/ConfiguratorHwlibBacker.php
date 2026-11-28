@@ -9,7 +9,7 @@ class ConfiguratorHwlibBacker extends Model
 {
     use HasFactory;
 
-    protected $fillable = ['pn', 'description', 'length', 'notes', 'active', 'sort_order'];
+    protected $fillable = ['pn', 'description', 'length', 'notes', 'active', 'sort_order', 'manufacturer'];
 
     protected $casts = ['active' => 'boolean', 'sort_order' => 'integer', 'length' => 'decimal:4'];
 

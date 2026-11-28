@@ -130,7 +130,7 @@
           </div>
           <div class="table-responsive">
             <table class="table table-vcenter card-table">
-              <thead><tr><th>PN</th><th>Description</th><th>Fasteners</th><th>Used by</th><th>Active</th><th class="w-1"></th></tr></thead>
+              <thead><tr><th>PN</th><th>Manufacturer</th><th>Description</th><th>Fasteners</th><th>Used by</th><th>Active</th><th class="w-1"></th></tr></thead>
               <tbody id="hwlib-backer-tbody"></tbody>
             </table>
           </div>

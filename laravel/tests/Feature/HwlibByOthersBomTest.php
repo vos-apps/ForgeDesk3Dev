@@ -41,6 +41,8 @@ class HwlibByOthersBomTest extends TestCase
             $t->string('description')->nullable();
             $t->decimal('qty', 8, 3)->default(1);
             $t->unsignedBigInteger('backer_id')->nullable();
+            $t->string('manufacturer')->default('Tubelite');
+            $t->integer('sort_order')->default(0);
         });
         Schema::create('products', function (Blueprint $t) {
             $t->id();

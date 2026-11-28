@@ -2,7 +2,6 @@
 
 namespace App\Services\Configurator;
 
-use App\Models\ConfiguratorHwlibItemBacker;
 use App\Models\ConfiguratorHwlibLink;
 use App\Models\DoorFrameConfiguration;
 use App\Models\Product;
@@ -17,7 +16,10 @@ class HwlibBomGenerator
     /** @var array<int, string> PNs that couldn't be matched to a Product. */
     private array $warnings = [];
 
-    public function __construct(private FinishFallbackResolver $finishResolver = new FinishFallbackResolver) {}
+    public function __construct(
+        private FinishFallbackResolver $finishResolver = new FinishFallbackResolver,
+        private BackerSelection $backerSelection = new BackerSelection,
+    ) {}
 
     /**
      * @return array{rows: array<int, array>, warnings: array<int, string>}
@@ -50,6 +52,7 @@ class HwlibBomGenerator
                     'quantity' => 1,
                     'series' => $link->series,
                     'leaf' => $link->leaf,
+                    'backer_manufacturer' => $link->backer_manufacturer,
                 ]);
                 $defaultLink->setRelation('item', $default);
                 // Unsaved link: its BOM rows are attributed to the item it is the default for.
@@ -77,6 +80,10 @@ class HwlibBomGenerator
         ]));
         $rows = [];
         $sortOrder = 0;
+
+        if ($mismatch = $this->backerSelection->dutyMismatchWarning($config)) {
+            $this->warnings[] = $mismatch;
+        }
 
         foreach ($links as $link) {
             $item = $link->item;
@@ -140,10 +147,12 @@ class HwlibBomGenerator
                 }
             }
 
-            $backers = ConfiguratorHwlibItemBacker::where('item_id', $item->id)
-                ->where('series', $link->series)
-                ->whereIn('side', $sides)
-                ->get();
+            $backers = collect($sides)->flatMap(fn ($side) => $this->backerSelection->rows($config, $link, $side));
+            foreach ($sides as $side) {
+                if ($warning = $this->backerSelection->missingWarning($config, $link, $side)) {
+                    $this->warnings[] = $warning;
+                }
+            }
 
             foreach ($backers as $backerLink) {
                 // Catalog-imported item-backer rows carry no PN/description of their own — they

@@ -1990,10 +1990,10 @@
                         <div class="col-md-2"><label class="form-label form-label-sm mb-1">Manufacturer</label><select class="form-select form-select-sm job-hwsi-manufacturer" data-sort onchange="jobHwsiOnManufacturerChange(this.closest('.job-hwset-item-row'))"></select></div>
                         <div class="col-md-3"><label class="form-label form-label-sm mb-1">Part</label><select class="form-select form-select-sm job-hwsi-item" data-sort onchange="jobHwsiRenderFunctionPicker(this.closest('.job-hwset-item-row'))"></select></div>
                         <div class="col-md-1"><label class="form-label form-label-sm mb-1">Qty</label><input type="number" min="1" class="form-control form-control-sm job-hwsi-qty" value="1"></div>
-                        <div class="col-md-1"><label class="form-label form-label-sm mb-1">Series</label><select class="form-select form-select-sm job-hwsi-series">
+                        <div class="d-none"><label class="form-label form-label-sm mb-1">Series</label><select class="form-select form-select-sm job-hwsi-series">
                             <option value="Standard" selected>Standard</option>
                             <option value="Thermal">Thermal</option>
-                            <option value="Monumental">Monumental</option>
+                            <option value="Monumental">Heavy Duty</option>
                         </select></div>
                         <div class="col-md-1 job-hwsi-leaf-wrap" style="${isPair ? '' : 'display:none'}"><label class="form-label form-label-sm mb-1">Leaf</label><select class="form-select form-select-sm job-hwsi-leaf">
                             <option value="both" selected>Both</option>

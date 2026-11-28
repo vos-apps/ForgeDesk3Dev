@@ -3,7 +3,6 @@
 namespace App\Services\Configurator;
 
 use App\Models\ConfiguratorFrameSeries;
-use App\Models\ConfiguratorHwlibItemBacker;
 use App\Models\ConfiguratorHwlibVariable;
 use App\Models\ConfiguratorPdfTemplate;
 use App\Models\ConfiguratorSetting;
@@ -288,7 +287,7 @@ class PackageReportService
             $parts = $doorConfig?->parts ?? collect();
             $pills = [
                 ['TAG', $tag], ...($isPairLeaf ? [['LEAF', $leafText]] : []),
-                ['SERIES', $doorConfig?->door_series ?: '—'], ['STILE', $doorConfig?->stile_width ?: '—'],
+                ['SERIES', $doorConfig?->door_series ? strtoupper(BackerSelection::dutyLabel(ucfirst(strtolower($doorConfig->door_series)))) : '—'], ['STILE', $doorConfig?->stile_width ?: '—'],
                 ['W × H', $wh], ['HANDING', $handing], ['GLASS', $spec?->glazing ?: '—'],
                 ['BOT GAP', $this->fmtNum(ConfiguratorSetting::current()->bottom_gap).'"'],
                 ['OPENING DEGREE', $config->openingAngle($isPairLeaf && ! $leaf['active'] ? 'inactive' : null).'°'],
@@ -462,7 +461,8 @@ class PackageReportService
                 return true;
             }
 
-            $backers = ConfiguratorHwlibItemBacker::where('item_id', $link->item_id)->where('series', $link->series)->whereNotNull('backer_id')->pluck('side');
+            $selection = new BackerSelection;
+            $backers = collect(BackerSelection::SIDES)->filter(fn ($side) => $selection->rows($config, $link, $side)->whereNotNull('backer_id')->isNotEmpty());
             if ($backers->contains($kind)) {
                 return true;
             }
@@ -494,7 +494,7 @@ class PackageReportService
             $overrides = collect($variables[$link->id]['rows'] ?? [])->filter(fn ($v) => $v['overridden'] && ! $v['hidden'])
                 ->map(fn ($v) => "{$v['label']}: {$v['value']}".($v['unit'] ? '"' : ''))->implode('; ');
             $rows[] = [
-                $item->category?->name ?? '', $item->name, $this->handedPn($item, $handing, $leaf), $link->series,
+                $item->category?->name ?? '', $item->name, $this->handedPn($item, $handing, $leaf), BackerSelection::dutyLabel((new BackerSelection)->duty($config, $kind, $link)),
                 (string) $this->sheetLinkQty($link, $kind, $config), (string) ($link->notes ?? ''), $overrides,
             ];
         }
@@ -508,8 +508,7 @@ class PackageReportService
         $backers = [];
         $fasteners = [];
         foreach ($links as $link) {
-            $itemBackers = ConfiguratorHwlibItemBacker::with('backer.fasteners.fastener')
-                ->where('item_id', $link->item_id)->where('series', $link->series)->where('side', $kind)->whereNotNull('backer_id')->get();
+            $itemBackers = (new BackerSelection)->rows($config, $link, $kind)->whereNotNull('backer_id');
             foreach ($itemBackers as $b) {
                 $qty = (float) $b->qty * $this->sheetLinkQty($link, $kind, $config);
                 if (! $qty) {
@@ -692,8 +691,8 @@ class PackageReportService
                     $hardware[$key][5] += $variantQty * $openings;
                 }
 
-                $itemBackers = ConfiguratorHwlibItemBacker::with('backer.fasteners.fastener')
-                    ->where('item_id', $item->id)->where('series', $link->series)->whereIn('side', $sides)->whereNotNull('backer_id')->get();
+                $selection = new BackerSelection;
+                $itemBackers = collect($sides)->flatMap(fn ($side) => $selection->rows($config, $link, $side))->whereNotNull('backer_id');
                 foreach ($itemBackers as $b) {
                     $bq = (float) $b->qty * $qty;
                     $bpn = $b->pn ?: $b->backer?->pn ?? '';

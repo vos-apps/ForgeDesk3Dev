@@ -8,6 +8,7 @@ use App\Models\ConfiguratorFrameFastener;
 use App\Models\ConfiguratorFrameProfile;
 use App\Models\ConfiguratorFrameSeries;
 use App\Models\ConfiguratorFrameSystem;
+use App\Services\Configurator\BackerSelection;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Validator;
@@ -55,7 +56,7 @@ class ConfiguratorCatalogController extends Controller
             'name' => 'required|string|max:100',
             'code' => 'required|string|max:30|unique:configurator_frame_systems,code',
             'sort_order' => 'nullable|integer',
-        ]);
+        ] + $this->systemTagRules());
 
         $system = ConfiguratorFrameSystem::create($data);
 
@@ -70,11 +71,21 @@ class ConfiguratorCatalogController extends Controller
             'name' => 'required|string|max:100',
             'code' => 'required|string|max:30|unique:configurator_frame_systems,code,'.$id,
             'sort_order' => 'nullable|integer',
-        ]);
+        ] + $this->systemTagRules());
 
         $system->update($data);
 
         return response()->json(['frame_system' => $system]);
+    }
+
+    private function systemTagRules(): array
+    {
+        return ['manufacturer' => 'sometimes|required|in:'.implode(',', BackerSelection::MANUFACTURERS)];
+    }
+
+    private function dutyRule(): string
+    {
+        return 'sometimes|required|in:'.implode(',', array_keys(BackerSelection::DUTIES));
     }
 
     public function destroySystem($id)
@@ -93,6 +104,7 @@ class ConfiguratorCatalogController extends Controller
             'name' => 'required|string|max:100',
             'code' => 'required|string|max:30',
             'sort_order' => 'nullable|integer',
+            'duty' => $this->dutyRule(),
         ]);
 
         $series = ConfiguratorFrameSeries::create($data);
@@ -108,6 +120,7 @@ class ConfiguratorCatalogController extends Controller
             'name' => 'required|string|max:100',
             'code' => 'required|string|max:30',
             'sort_order' => 'nullable|integer',
+            'duty' => $this->dutyRule(),
         ]);
 
         $series->update($data);
@@ -136,6 +149,7 @@ class ConfiguratorCatalogController extends Controller
             'name' => 'required|string|max:100',
             'code' => 'required|string|max:30',
             'sort_order' => 'nullable|integer',
+            'duty' => $this->dutyRule(),
         ]);
         if ($validator->fails()) {
             return response()->json(['message' => $validator->errors()->first(), 'errors' => $validator->errors()], 422);
@@ -154,6 +168,8 @@ class ConfiguratorCatalogController extends Controller
             $copy = $source->replicate();
             $copy->name = $data['name'];
             $copy->code = $data['code'];
+            // A copy is often the same frame for another duty.
+            $copy->duty = $data['duty'] ?? $source->duty;
             $copy->sort_order = $data['sort_order']
                 ?? ((int) ConfiguratorFrameSeries::where('frame_system_id', $source->frame_system_id)->max('sort_order') + 1);
             $copy->save();

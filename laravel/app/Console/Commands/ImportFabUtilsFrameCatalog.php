@@ -77,6 +77,11 @@ class ImportFabUtilsFrameCatalog extends Command
             $accessoriesByPn = collect($accessories)->keyBy('pn');
 
             // Full replace — wipe previously imported catalog rows before reseeding.
+            // Manufacturer and duty tags exist only in ForgeDesk, so carry them across the reseed: manufacturers by
+            // system code, duties by system code + series name.
+            $manufacturers = ConfiguratorFrameSystem::pluck('manufacturer', 'code');
+            $duties = ConfiguratorFrameSeries::with('frameSystem')->get()
+                ->mapWithKeys(fn ($s) => [$s->frameSystem->code.'|'.$s->name => $s->duty]);
             ConfiguratorFrameSystem::query()->delete();
 
             $systemMap = [];
@@ -85,6 +90,7 @@ class ImportFabUtilsFrameCatalog extends Command
                     'name' => $s['name'],
                     'code' => $s['code'],
                     'sort_order' => $s['sort_order'] ?? 0,
+                    'manufacturer' => $manufacturers[$s['code']] ?? 'Tubelite',
                 ]);
                 $systemMap[$s['id']] = $row->id;
             }
@@ -112,6 +118,7 @@ class ImportFabUtilsFrameCatalog extends Command
                     'name' => $s['name'],
                     'code' => $code,
                     'sort_order' => $s['sort_order'] ?? 0,
+                    'duty' => $duties[ConfiguratorFrameSystem::find($systemId)->code.'|'.$s['name']] ?? 'Standard',
                 ]);
                 $seriesMap[$s['id']] = $row->id;
             }

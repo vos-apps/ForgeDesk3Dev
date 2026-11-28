@@ -13,7 +13,7 @@ class ConfiguratorHwlibLink extends Model
 {
     use HasFactory;
 
-    protected $fillable = ['configuration_id', 'item_id', 'source_set_id', 'quantity', 'notes', 'series', 'leaf'];
+    protected $fillable = ['configuration_id', 'item_id', 'source_set_id', 'quantity', 'notes', 'series', 'leaf', 'backer_manufacturer'];
 
     protected $casts = ['quantity' => 'integer'];
 

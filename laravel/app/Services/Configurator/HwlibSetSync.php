@@ -23,15 +23,21 @@ class HwlibSetSync
      */
     public function materialize(ConfiguratorHwlibSet $set, DoorFrameConfiguration $configuration): void
     {
-        ConfiguratorHwlibLink::where('configuration_id', $configuration->id)
-            ->where('source_set_id', $set->id)
-            ->delete();
+        $existing = ConfiguratorHwlibLink::where('configuration_id', $configuration->id)->where('source_set_id', $set->id);
+        // Backer choices belong to the opening, not the set, so they survive a re-sync.
+        $backerChoices = (clone $existing)->whereNotNull('backer_manufacturer')->get()
+            ->mapWithKeys(fn ($l) => [$l->item_id.'|'.$l->leaf => $l->backer_manufacturer]);
+        $existing->delete();
 
         foreach ($set->setItems as $setItem) {
             $link = ConfiguratorHwlibLink::updateOrCreate(
                 ['configuration_id' => $configuration->id, 'item_id' => $setItem->item_id, 'leaf' => $setItem->leaf],
                 ['quantity' => $setItem->quantity, 'series' => $setItem->series, 'notes' => $setItem->notes, 'source_set_id' => $set->id]
             );
+
+            if ($choice = $backerChoices[$setItem->item_id.'|'.$setItem->leaf] ?? null) {
+                $link->update(['backer_manufacturer' => $choice]);
+            }
 
             ConfiguratorHwlibLinkValue::where('link_id', $link->id)->delete();
             foreach ($setItem->values as $value) {

@@ -19,6 +19,7 @@ use App\Models\ConfiguratorHwlibSetItemValue;
 use App\Models\ConfiguratorHwlibSubcategory;
 use App\Models\ConfiguratorHwlibItemDocument;
 use App\Models\ConfiguratorHwlibVariable;
+use App\Services\Configurator\BackerSelection;
 use App\Services\Configurator\HwlibFormulaConverter;
 use App\Services\Configurator\HwlibSetSync;
 use App\Models\ConfiguratorSetting;
@@ -543,6 +544,7 @@ class ConfiguratorHwlibAdminController extends Controller
             'backers' => 'present|array',
             'backers.*.side' => 'required|in:door,frame',
             'backers.*.series' => 'required|in:Standard,Thermal,Monumental',
+            'backers.*.manufacturer' => 'sometimes|required|in:'.implode(',', BackerSelection::MANUFACTURERS),
             'backers.*.backer_id' => 'nullable|integer|exists:configurator_hwlib_backers,id',
             'backers.*.pn' => 'nullable|string|max:255',
             'backers.*.description' => 'nullable|string|max:255',
@@ -557,6 +559,7 @@ class ConfiguratorHwlibAdminController extends Controller
                     'item_id' => $item->id,
                     'side' => $row['side'],
                     'series' => $row['series'],
+                    'manufacturer' => $row['manufacturer'] ?? BackerSelection::DEFAULT_MANUFACTURER,
                     'backer_id' => $row['backer_id'] ?? null,
                     'pn' => $row['pn'] ?? null,
                     'description' => $row['description'] ?? null,
@@ -610,6 +613,7 @@ class ConfiguratorHwlibAdminController extends Controller
             'pn' => 'required|string|max:255|unique:configurator_hwlib_backers,pn,'.($ignoreId ?? 'NULL'),
             'description' => 'nullable|string|max:255',
             'length' => 'nullable|numeric|min:0|max:999',
+            'manufacturer' => 'sometimes|required|in:'.implode(',', BackerSelection::MANUFACTURERS),
             'notes' => 'nullable|string',
             'active' => 'boolean',
             'sort_order' => 'nullable|integer',

@@ -10,7 +10,7 @@ class ConfiguratorHwlibItemBacker extends Model
     use HasFactory;
 
     protected $fillable = [
-        'item_id', 'side', 'series', 'pn', 'description', 'qty', 'notes', 'sort_order', 'backer_id',
+        'item_id', 'side', 'series', 'pn', 'description', 'qty', 'notes', 'sort_order', 'backer_id', 'manufacturer',
     ];
 
     protected $casts = ['qty' => 'decimal:3', 'sort_order' => 'integer'];
