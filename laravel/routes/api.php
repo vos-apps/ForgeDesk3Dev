@@ -700,6 +700,7 @@ Route::middleware('auth:sanctum')->group(function () {
         // Door/Frame Configurator
         Route::get('/door-frame-configurations', [DoorFrameConfigurationController::class, 'index'])->middleware('permission:configurator.view');
         Route::post('/door-frame-configurations', [DoorFrameConfigurationController::class, 'store'])->middleware('permission:configurator.edit');
+        Route::post('/door-frame-configurations/import-schedule', [\App\Http\Controllers\Api\DoorScheduleImportController::class, 'store'])->middleware('permission:configurator.edit');
         Route::get('/door-frame-configurations/{id}', [DoorFrameConfigurationController::class, 'show'])->middleware('permission:configurator.view');
         Route::put('/door-frame-configurations/{id}', [DoorFrameConfigurationController::class, 'update'])->middleware('permission:configurator.edit');
         Route::delete('/door-frame-configurations/{id}', [DoorFrameConfigurationController::class, 'destroy'])->middleware('permission:configurator.delete');

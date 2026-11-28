@@ -2376,6 +2376,10 @@ class DoorFrameConfigurationController extends Controller
             'door_tags' => $config->doors->map(fn ($d) => $d->door_tag),
             'opening_specs' => $config->openingSpecs ? $this->formatOpeningSpecs($config->openingSpecs) : null,
             'manufacturing' => $this->formatManufacturing($config),
+            'schedule' => $config->scheduleEntry
+                ? $config->scheduleEntry->only(['heading_id', 'hw_set', 'door_number', 'opening_width', 'opening_height', 'hand', 'degree_active', 'degree_inactive', 'source_file'])
+                    + ['defaults' => $config->scheduleEntry->openingDefaults()]
+                : null,
             'frame_config' => $config->frameConfig ? $this->formatFrameConfig($config->frameConfig) : null,
             'door_config' => $config->doorConfigs->first() ? $this->formatDoorConfig($config->doorConfigs->first()) : null,
             // Merged pair: one entry per leaf (active first); door_config above is the active leaf.

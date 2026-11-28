@@ -140,6 +140,12 @@ class DoorFrameConfiguration extends Model
         return $this->hasOne(DoorFrameOpeningSpec::class, 'configuration_id');
     }
 
+    /** What the door schedule said, for a configuration created from one. */
+    public function scheduleEntry()
+    {
+        return $this->hasOne(DoorFrameScheduleEntry::class, 'configuration_id');
+    }
+
     /**
      * Get frame configuration
      */

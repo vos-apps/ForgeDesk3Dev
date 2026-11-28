@@ -20,6 +20,7 @@
           <div class="btn-list">
             <a href="{{ $split ? '/config/classic' : '/config' }}" class="btn btn-outline-secondary" title="Switch layout"><i class="ti {{ $split ? 'ti-layout-rows' : 'ti-layout-sidebar' }} me-1"></i>{{ $split ? 'Classic Layout' : 'Split Layout' }}</a>
             <a href="/config/admin#tab-configurator-catalog" class="btn btn-outline-secondary" data-permission="configurator.catalog.manage"><i class="ti ti-settings me-1"></i>Catalog Admin</a>
+            <button class="btn btn-outline-primary" onclick="fbOpenScheduleImport()" data-permission="configurator.edit"><i class="ti ti-table-import me-1"></i>Import Door Schedule</button>
             <button class="btn btn-primary" onclick="fbOpenNewModal()" data-permission="configurator.edit"><i class="ti ti-plus me-1"></i>New Configuration</button>
           </div>
         </div>
@@ -168,6 +169,7 @@
                       <i class="ti ti-settings me-1"></i>Global Settings
                     </button>
                   </div>
+                  <div class="alert alert-info py-2" id="fb-op-schedule-note" style="display:none"></div>
                   <form id="fb-opening-form" class="row g-3">
                     <div class="col-md-4">
                       <label class="form-label">Scope</label>
@@ -629,6 +631,32 @@
 </div>
 
 <!-- New Configuration Modal -->
+<div class="modal modal-blur fade" id="fb-schedule-modal" tabindex="-1">
+  <div class="modal-dialog modal-dialog-centered modal-xl modal-dialog-scrollable">
+    <div class="modal-content">
+      <div class="modal-header"><h5 class="modal-title">Import door schedule</h5><button type="button" class="btn-close" data-bs-dismiss="modal"></button></div>
+      <div class="modal-body">
+        <p class="text-muted small">A CSV with <strong>Heading ID</strong> and <strong>Door Number</strong> columns, and optionally HwSet, Width, Height (the door opening, such as 3'0"), Hand, Degree Active and Degree Inactive.
+          Each Heading ID becomes a hardware set on the job and each door a draft configuration that follows it. Hinging and finish are entered afterwards.</p>
+        <div class="row g-2 align-items-end">
+          <div class="col-md-5"><label class="form-label mb-1" for="fb-sched-job">Job</label><select class="form-select" id="fb-sched-job" onchange="fbScheduleChanged()" data-sort></select></div>
+          <div class="col-md-3"><label class="form-label mb-1" for="fb-sched-scope">Scope for every door</label>
+            <select class="form-select" id="fb-sched-scope" onchange="fbScheduleChanged()">
+              <option value="door_and_frame">Door and Frame</option><option value="door_only">Door Only</option><option value="frame_only">Frame Only</option>
+            </select></div>
+          <div class="col-md-4"><label class="form-label mb-1" for="fb-sched-file">Schedule file</label><input type="file" class="form-control" id="fb-sched-file" accept=".csv,.txt" onchange="fbScheduleChanged()"></div>
+        </div>
+        <div id="fb-sched-result" class="mt-3" aria-live="polite"></div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn" data-bs-dismiss="modal">Close</button>
+        <button type="button" class="btn btn-outline-primary" id="fb-sched-preview" onclick="fbSchedulePreview()">Preview</button>
+        <button type="button" class="btn btn-primary" id="fb-sched-create" onclick="fbScheduleCreate()" disabled>Create</button>
+      </div>
+    </div>
+  </div>
+</div>
+
 <div class="modal modal-blur fade" id="fb-new-modal" tabindex="-1">
   <div class="modal-dialog modal-dialog-centered">
     <div class="modal-content">
@@ -2041,25 +2069,35 @@ function fbRenderDetail() {
   const editable = c.can_edit;
   document.querySelectorAll('#fb-opening-form input, #fb-opening-form select, #fb-frame-form input, #fb-frame-form select, #fb-door-form input, #fb-door-form select').forEach(el => el.disabled = !editable);
 
-  // Opening specs
+  // Opening specs. Until they're saved, a schedule-created opening starts from what the schedule said.
   const os = c.opening_specs;
+  const sched = !os ? c.schedule : null;
+  const from = os || sched?.defaults;
+  const schedNote = document.getElementById('fb-op-schedule-note');
+  schedNote.style.display = sched ? '' : 'none';
+  if (sched) {
+    const size = sched.opening_width && sched.opening_height ? `${sched.opening_width}" × ${sched.opening_height}"` : 'size incomplete';
+    const said = [size, sched.hand || 'no hand', sched.degree_active ? sched.degree_active + '°' : 'no opening degree'].join(', ');
+    schedNote.textContent = `From the door schedule (heading ${sched.heading_id}): ${said}. Check the values, hinging and finish, fill in anything missing, then save.`;
+  }
   document.getElementById('fb-op-scope').value = c.job_scope || 'door_and_frame';
-  document.getElementById('fb-op-type').value = os?.opening_type || 'single';
+  document.getElementById('fb-op-type').value = from?.opening_type || 'single';
   fbToggleHand();
-  document.getElementById('fb-op-hand-single').value = os?.hand_single || 'lh_inswing';
-  document.getElementById('fb-op-hand-pair').value = os?.hand_pair || 'rhr_active';
+  document.getElementById('fb-op-hand-single').value = from?.hand_single || 'lh_inswing';
+  document.getElementById('fb-op-hand-pair').value = from?.hand_pair || 'rhr_active';
+  // A schedule with no hand must not turn into the first choice on the list.
+  if (sched && !sched.hand) ['fb-op-hand-single', 'fb-op-hand-pair'].forEach(id => { document.getElementById(id).selectedIndex = -1; });
   document.getElementById('fb-op-hinging').value = os?.hinging || 'continuous';
-  document.getElementById('fb-op-angle').value = os?.opening_angle ?? 90;
-  document.getElementById('fb-op-angle-inactive').value = os?.opening_angle_inactive ?? '';
+  document.getElementById('fb-op-angle').value = from?.opening_angle ?? 90;
+  document.getElementById('fb-op-angle-inactive').value = from?.opening_angle_inactive ?? '';
   document.getElementById('fb-op-butt-hinge-count').value = os?.butt_hinge_count ?? 3;
   fbPopulateHingeStandardSelect();
   fbToggleButtHingeFields();
   fbRenderHingeLocations();
-  document.getElementById('fb-op-width').value = os
-    ? (os.door_opening_width ?? '')
-    : ((os?.opening_type || 'single') === 'pair' ? 72 : 36);
+  // No stand-in size for a scheduled door: it is the schedule's or blank.
+  document.getElementById('fb-op-width').value = os ? (os.door_opening_width ?? '') : (sched ? (sched.defaults.door_opening_width ?? '') : 36);
   fdRefresh('fb-op-width');
-  document.getElementById('fb-op-height').value = os ? (os.door_opening_height ?? '') : 84;
+  document.getElementById('fb-op-height').value = os ? (os.door_opening_height ?? '') : (sched ? (sched.defaults.door_opening_height ?? '') : 84);
   fdRefresh('fb-op-height');
   document.getElementById('fb-op-finish').value = os?.finish || 'c2';
   fbPopulateGlazingSelect();
@@ -2148,7 +2186,7 @@ function fbToggleHand() {
   // value the user actually typed.
   const widthInput = document.getElementById('fb-op-width');
   const widthVal = parseFloat(widthInput.value);
-  if (widthVal === 36 || widthVal === 72) {
+  if ((widthVal === 36 || widthVal === 72) && !(fbSelectedDetail?.schedule && !fbSelectedDetail.opening_specs)) {
     widthInput.value = isPair ? 72 : 36;
     fdRefresh('fb-op-width');
   }
@@ -2526,6 +2564,94 @@ async function fbDeleteConfig() {
 }
 
 // ---- New configuration ----
+// ---- Door schedule import: preview first; Create is only offered for the file and job just previewed. ----
+async function fbOpenScheduleImport() {
+  const current = fbSelectedDetail?.business_job?.id || document.getElementById('fb-list-job-filter')?.value || '';
+  const jobs = await fbFetchJobs(current);
+  const select = document.getElementById('fb-sched-job');
+  select.innerHTML = '<option value="">— select a job —</option>' + jobs.map(j => `<option value="${j.id}">${esc(j.job_name)} (${esc(j.job_number)})</option>`).join('');
+  select.value = current;
+  document.getElementById('fb-sched-file').value = '';
+  fbScheduleChanged();
+  showModal(document.getElementById('fb-schedule-modal'));
+}
+
+let fbScheduleSeq = 0;
+function fbScheduleChanged() {
+  fbScheduleSeq++;
+  document.getElementById('fb-sched-result').innerHTML = '';
+  const create = document.getElementById('fb-sched-create');
+  create.disabled = true;
+  create.textContent = 'Create';
+}
+
+async function fbScheduleSend(commit) {
+  const job = document.getElementById('fb-sched-job').value, file = document.getElementById('fb-sched-file').files[0];
+  if (!job || !file) { showNotification('Choose a job and a schedule file.', 'warning'); return null; }
+  const body = new FormData();
+  body.append('business_job_id', job);
+  body.append('job_scope', document.getElementById('fb-sched-scope').value);
+  body.append('file', file);
+  if (commit) body.append('commit', '1');
+  const response = await authenticatedUpload('/door-frame-configurations/import-schedule', body);
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(data.message || 'The schedule could not be read.');
+  return data;
+}
+
+function fbScheduleResultHtml(plan) {
+  const s = plan.summary;
+  const tile = (n, label) => `<span class="badge bg-secondary-lt fs-4 me-2 mb-1">${n} ${label}</span>`;
+  const angle = d => [d.degree_active, d.degree_inactive].filter(x => x !== null).map(x => x + '°').join(' / ') || '—';
+  // Rows needing attention come first.
+  const doors = [...plan.doors].sort((a, b) => (b.notes.length > 0) - (a.notes.length > 0) || a.line - b.line);
+  return `
+    <div class="mb-2">${plan.committed
+      ? tile(s.doors_to_create, 'draft(s) created') + tile(s.sets_to_create, 'hardware set(s) created')
+      : tile(s.doors_to_create, 'draft(s) to create') + tile(s.sets_to_create, 'new set(s)')}${s.sets_existing ? tile(s.sets_existing, 'set(s) already there') : ''}${s.doors_skipped ? tile(s.doors_skipped, 'row(s) skipped') : ''}${s.doors_flagged ? tile(s.doors_flagged, 'door(s) to check') : ''}</div>
+    ${plan.warnings.map(w => `<div class="alert alert-warning py-2">${esc(w)}</div>`).join('')}
+    <details class="mb-2"><summary>${plan.sets.length} hardware set(s)</summary>
+      <table class="table table-sm mb-0"><thead><tr><th>Set (Heading ID)</th><th>Type</th><th>Doors</th><th>Schedule HwSet</th><th></th></tr></thead><tbody>
+      ${plan.sets.map(x => `<tr><td>${esc(x.name)}</td><td>${x.is_pair ? 'Pair' : 'Single'}</td><td>${x.doors}</td><td class="text-muted">${esc(x.hw_sets.join(', '))}</td>
+        <td>${x.action === 'create' ? '<span class="badge bg-green-lt">new</span>' : `<span class="badge bg-secondary-lt">exists · ${x.items} item(s)</span>`}</td></tr>`).join('')}
+      </tbody></table></details>
+    <table class="table table-sm table-vcenter mb-0"><thead><tr><th>Door</th><th>Set</th><th>Opening (in)</th><th>Hand</th><th>Degree</th><th></th><th>Notes</th></tr></thead><tbody>
+      ${doors.map(d => `<tr class="${d.action === 'skip' ? 'text-muted' : ''}"><td><strong>${esc(d.door || '(blank)')}</strong></td><td>${esc(d.heading)}</td><td class="text-nowrap">${d.width ?? '—'} × ${d.height ?? '—'}</td><td>${esc(d.hand || '—')}</td><td>${angle(d)}</td>
+        <td>${d.action === 'skip' ? '<span class="badge bg-secondary-lt">skip</span>' : '<span class="badge bg-green-lt">draft</span>'}</td>
+        <td class="small ${d.notes.length ? 'text-warning' : ''}">${d.notes.map(esc).join('<br>')}</td></tr>`).join('')}
+    </tbody></table>`;
+}
+
+async function fbSchedulePreview() {
+  fbScheduleChanged();
+  const mine = fbScheduleSeq;
+  try {
+    const plan = await fbScheduleSend(false);
+    // The job, scope or file may have changed while this was loading.
+    if (!plan || mine !== fbScheduleSeq) return;
+    document.getElementById('fb-sched-result').innerHTML = fbScheduleResultHtml(plan);
+    const n = plan.summary.doors_to_create, sets = plan.summary.sets_to_create, create = document.getElementById('fb-sched-create');
+    create.disabled = !n && !sets;
+    create.textContent = n || sets ? `Create ${n} draft(s) and ${sets} set(s)` : 'Nothing new to create';
+  } catch (err) { showNotification(err.message, 'danger'); }
+}
+
+async function fbScheduleCreate() {
+  const create = document.getElementById('fb-sched-create'), preview = document.getElementById('fb-sched-preview');
+  create.disabled = preview.disabled = true;
+  try {
+    const plan = await fbScheduleSend(true);
+    if (!plan) return;
+    document.getElementById('fb-sched-result').innerHTML = fbScheduleResultHtml(plan);
+    create.textContent = 'Created';
+    showNotification(`${plan.summary.doors_to_create} draft configuration(s) and ${plan.summary.sets_to_create} hardware set(s) created`, 'success');
+    await Promise.all([fbLoadJobFilterOptions(), fbLoadList()]);
+  } catch (err) {
+    create.disabled = false;
+    showNotification(err.message, 'danger');
+  } finally { preview.disabled = false; }
+}
+
 async function fbOpenNewModal() {
   await fbLoadJobsInto(document.getElementById('fb-new-job'));
   document.getElementById('fb-new-form').reset();
