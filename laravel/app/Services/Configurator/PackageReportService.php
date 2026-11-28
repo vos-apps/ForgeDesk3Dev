@@ -445,7 +445,7 @@ class PackageReportService
      */
     private function pageLinks(DoorFrameConfiguration $config, string $kind, ?array $leaf, array $variables): Collection
     {
-        return $config->hardwareLinks->filter(function ($link) use ($kind, $leaf, $variables) {
+        return $config->hardwareLinks->filter(function ($link) use ($config, $kind, $leaf, $variables) {
             if ($leaf && $leaf['role'] !== 'single') {
                 if ($link->leaf === 'active' && ! $leaf['active']) {
                     return false;

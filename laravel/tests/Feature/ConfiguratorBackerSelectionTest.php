@@ -19,6 +19,7 @@ use App\Models\User;
 use App\Services\Configurator\BackerSelection;
 use App\Services\Configurator\DoorBomGenerator;
 use App\Services\Configurator\HwlibSetSync;
+use App\Services\Configurator\PackageReportService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Laravel\Sanctum\Sanctum;
 use RuntimeException;
@@ -132,6 +133,21 @@ class ConfiguratorBackerSelectionTest extends TestCase
 
         $link->update(['backer_manufacturer' => 'Kawneer']);
         $this->assertSame(['KW-STD-door'], $this->pns($config, $link, 'door'));
+    }
+
+    public function test_printed_package_builds_and_lists_the_chosen_backers(): void
+    {
+        // An item with no side-specific prep values is placed on a sheet by its backers.
+        $config = $this->opening('door_and_frame', ['manufacturer' => 'Kawneer'], 'STANDARD');
+        $this->link($config);
+
+        $package = app(PackageReportService::class)->build(DoorFrameConfiguration::whereKey($config->id)->get());
+
+        foreach ($package['records'] as $sheet) {
+            $this->assertSame("KW-STD-{$sheet['kind']}", $sheet['data']['hwlib_backers'][0][1]);
+        }
+        $this->assertCount(2, $package['records']);
+        $this->assertSame(['KW-STD-door', 'KW-STD-frame'], collect($package['bom'])->where(0, 'Backer')->pluck(4)->all());
     }
 
     public function test_missing_backer_warns_and_is_not_substituted(): void
