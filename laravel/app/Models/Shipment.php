@@ -25,6 +25,22 @@ class Shipment extends Model
     protected $casts = ['ship_date' => 'date:Y-m-d', 'shipped_at' => 'datetime', 'cancelled_at' => 'datetime', 'verified_at' => 'datetime', 'picked_up_at' => 'datetime', 'pickup_by_others' => 'boolean',
         'pickup_lat' => 'float', 'pickup_lng' => 'float', 'dropoff_lat' => 'float', 'dropoff_lng' => 'float', 'custom_jobs' => 'array'];
 
+    protected static function booted(): void
+    {
+        // A queue position only means something within its day: changing the date sends the shipment to the end of the new one.
+        static::updating(function (Shipment $s) {
+            if ($s->isDirty('ship_date')) {
+                $s->queue_position = null;
+            }
+        });
+    }
+
+    /** Within-day order on the shipping queue: hand-sequenced first, then the rest by number. */
+    public function scopeQueueOrder($q)
+    {
+        return $q->orderByRaw('queue_position IS NULL')->orderBy('queue_position')->orderBy('shipment_number');
+    }
+
     public function jobs()
     {
         return $this->belongsToMany(BusinessJob::class, 'business_job_shipment')->withTimestamps()->orderBy('business_jobs.job_number');

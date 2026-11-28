@@ -15,6 +15,7 @@
 .sq-card { display:block; padding:.3rem .45rem; margin-bottom:4px; border:1px solid var(--tblr-border-color); border-left:4px solid var(--tblr-secondary); border-radius:var(--tblr-border-radius-sm); background:var(--tblr-bg-surface); color:inherit; text-decoration:none; font-size:.8rem; line-height:1.25; }
 .sq-card[draggable=true] { cursor:grab; }
 .sq-card.dragging { opacity:.35; }
+.sq-marker { height:3px; margin:-1px 0 2px; border-radius:2px; background:var(--tblr-primary); pointer-events:none; }
 .sq-card.st-draft { border-left-color:var(--tblr-secondary); }
 .sq-card.st-pre_check_done { border-left-color:var(--tblr-blue); }
 .sq-card.st-shipped { border-left-color:var(--tblr-cyan); }
@@ -54,7 +55,7 @@
         <button class="btn btn-sm btn-outline-secondary" onclick="sqShift(7)"><i class="ti ti-chevron-right"></i></button>
         <button class="btn btn-sm btn-outline-secondary" onclick="sqToday()">Today</button>
         <input type="text" id="sq-search" class="form-control form-control-sm" style="width:14rem" placeholder="Search shipment, job, destination…" oninput="sqRender()" autocomplete="off">
-        <span class="text-secondary small ms-2">Drag a shipment onto a day to set its ship date, or onto "Not scheduled" to clear it. Shipments that have left can't be moved. Right-click a day to request a shipment; dashed yellow cards are requests awaiting approval. Purple marks holidays and meetings.</span>
+        <span class="text-secondary small ms-2">Drag a shipment onto a day to set its ship date, or onto "Not scheduled" to clear it. Drag up or down within a day to set the order. Shipments that have left can only be reordered within their day. Right-click a day to request a shipment; dashed yellow cards are requests awaiting approval. Purple marks holidays and meetings.</span>
       </div>
     </div>
   </div>
@@ -76,6 +77,7 @@
 <script>
 let sqRows = [], sqReqs = [], sqEvents = [];
 let sqDragId = null;
+let sqBeforeId = null;    // card the dragged one would land ahead of; null = end of the day
 
 const ymd = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 const parseYmd = s => new Date(s + 'T00:00:00');
@@ -107,7 +109,9 @@ function sqVisible(r) {
 function sqCard(r, late) {
   const checks = [r.pre_result ? `<i class="ti ti-clipboard-check ${r.pre_result === 'fail' ? 'text-danger' : 'text-success'}" title="Pre-check ${r.pre_result}"></i>` : '',
     r.post_result ? `<i class="ti ti-truck-delivery ${r.post_result === 'pass' ? 'text-success' : 'text-danger'}" title="Delivery check ${r.post_result}"></i>` : ''].join(' ');
-  return `<a class="sq-card st-${r.status}${late ? ' late' : ''}" href="/shipments/${r.id}" ${r.movable && sqCanMove() ? `draggable="true" ondragstart="sqDragStart(event, ${r.id})" ondragend="sqDragEnd(event)"` : ''}
+  // Dated cards can always be dragged to re-sequence their day; only movable ones can change date.
+  const inDay = r.ship_date && !late;
+  return `<a class="sq-card st-${r.status}${late ? ' late' : ''}" data-id="${r.id}" href="/shipments/${r.id}" ${(r.movable || inDay) && sqCanMove() ? `draggable="true" ondragstart="sqDragStart(event, ${r.id})" ondragend="sqDragEnd(event)"` : ''}
       title="${esc(r.jobs.map(j => j.job_name).concat(r.custom_jobs || []).join(', '))} — ${esc(r.destination || '')}">
     <strong>${esc(r.shipment_number)}${r.trip ? ' · ' + esc(r.trip) : ''} <span class="float-end">${checks}</span></strong>
     <small>${esc((r.jobs.length || (r.custom_jobs||[]).length) ? r.jobs.map(j => j.job_name).concat(r.custom_jobs || []).join(', ') : 'No job')}</small>
@@ -138,7 +142,7 @@ function sqRender() {
   const week = (ds, n) => `<div class="sq-grid mb-3">${ds.map(d => `<div class="sq-head${d === todayStr ? ' today' : ''}">${n === 0 && d === ds[0] ? 'This ' : ''}${dayLabel(d)}</div>`).join('')}${ds.map(d => {
     const wk = [0, 6].includes(parseYmd(d).getDay());
     const closed = dayEvents(d).some(e => !ccIsPartial(e));
-    return `<div class="sq-day${closed ? ' cc-hatch' : ''}${wk ? ' weekend' : ''}${d === todayStr ? ' today' : d < todayStr ? ' past' : ''}" ondragover="sqOver(event)" ondragleave="sqLeave(event)" ondrop="sqDrop(event, '${d}')" oncontextmenu="sqDayMenu(event, '${d}')">${eventTags(d)}${(byDay[d] || []).map(r => sqCard(r)).join('')}${reqsOn(d).map(sqReqCard).join('')}</div>`;
+    return `<div data-day="${d}" class="sq-day${closed ? ' cc-hatch' : ''}${wk ? ' weekend' : ''}${d === todayStr ? ' today' : d < todayStr ? ' past' : ''}" ondragover="sqOver(event)" ondragleave="sqLeave(event)" ondrop="sqDrop(event, '${d}')" oncontextmenu="sqDayMenu(event, '${d}')">${eventTags(d)}${(byDay[d] || []).map(r => sqCard(r)).join('')}${reqsOn(d).map(sqReqCard).join('')}</div>`;
   }).join('')}</div>`;
   document.getElementById('sq-body').innerHTML = week(days.slice(0, 7), 0) + week(days.slice(7), 1);
   if (typeof applyActionPermissions === 'function') applyActionPermissions();
@@ -252,24 +256,59 @@ function sqDragStart(e, id) {
   e.dataTransfer.effectAllowed = 'move';
   e.dataTransfer.setData('text/plain', String(id));          // Firefox won't start a drag without data
 }
-function sqDragEnd(e) { sqDragId = null; e.currentTarget.classList.remove('dragging'); }
-function sqOver(e) { if (sqDragId == null) return; e.preventDefault(); e.dataTransfer.dropEffect = 'move'; e.currentTarget.classList.add('drop-hover'); }
-function sqLeave(e) { e.currentTarget.classList.remove('drop-hover'); }
+function sqDragEnd(e) { sqDragId = null; e.currentTarget.classList.remove('dragging'); sqClearDrop(); }
+function sqClearDrop() {
+  document.getElementById('sq-marker')?.remove();
+  document.querySelectorAll('.drop-hover').forEach(el => el.classList.remove('drop-hover'));
+}
+function sqOver(e) {
+  if (sqDragId == null) return;
+  const zone = e.currentTarget, day = zone.dataset.day;
+  const row = sqRows.find(r => r.id === sqDragId);
+  if (!row || (!row.movable && row.ship_date !== day)) return;     // shipped: only its own day accepts it
+  e.preventDefault(); e.dataTransfer.dropEffect = 'move';
+  zone.classList.add('drop-hover');
+  if (!day) return;                                               // "Not scheduled" has no order
+  const cards = [...zone.querySelectorAll('.sq-card[data-id]')].filter(c => +c.dataset.id !== sqDragId);
+  const next = cards.find(c => { const b = c.getBoundingClientRect(); return e.clientY < b.top + b.height / 2; });
+  sqBeforeId = next ? +next.dataset.id : null;
+  let marker = document.getElementById('sq-marker');
+  if (!marker) { marker = document.createElement('div'); marker.id = 'sq-marker'; marker.className = 'sq-marker'; }
+  const ref = next || zone.querySelector('.sq-card.req');          // shipments stay above pending requests
+  if (marker.parentNode !== zone || marker.nextElementSibling !== ref) zone.insertBefore(marker, ref);
+}
+function sqLeave(e) {
+  if (e.currentTarget.contains(e.relatedTarget)) return;          // still inside, just crossing a child
+  sqClearDrop();
+}
 
 async function sqDrop(e, day) {
   e.preventDefault();
-  e.currentTarget.classList.remove('drop-hover');
+  sqClearDrop();
   const id = sqDragId; sqDragId = null;
   const row = sqRows.find(r => r.id === id);
-  if (!row || row.ship_date === day) return;
-  const before = row.ship_date;
-  row.ship_date = day; sqRender();                           // optimistic; reverted if the server refuses
+  if (!row || (!day && !row.ship_date)) return;
+  const moved = row.ship_date !== day;
+  const dayIds = () => sqRows.filter(r => r.ship_date === day).map(r => r.id).join();
+  const before = { date: row.ship_date, rows: sqRows.slice() };
+  const orderWas = dayIds();
+
+  row.ship_date = day;
+  if (day) {                                                       // array order is display order
+    sqRows.splice(sqRows.indexOf(row), 1);
+    let at = sqBeforeId == null ? -1 : sqRows.findIndex(r => r.id === sqBeforeId);
+    if (at < 0) at = sqRows.length;
+    sqRows.splice(at, 0, row);
+  }
+  if (!moved && dayIds() === orderWas) { sqRows = before.rows; return; }
+  sqRender();                                                      // optimistic; reverted if the server refuses
   try {
-    await authenticatedFetch(`/shipments/${id}/schedule`, { method: 'PATCH', body: JSON.stringify({ ship_date: day }) });
-    const marked = day ? ccEventsOn(sqEvents, day, 'shipping') : [];
+    const body = day ? { ship_date: day, before_id: sqBeforeId } : { ship_date: null };
+    await authenticatedFetch(`/shipments/${id}/schedule`, { method: 'PATCH', body: JSON.stringify(body) });
+    const marked = moved && day ? ccEventsOn(sqEvents, day, 'shipping') : [];
     if (marked.length) showNotification(`Scheduled. Note: that day has ${marked.map(ccText).join(', ')}.`, 'warning');
   } catch (err) {
-    row.ship_date = before;
+    row.ship_date = before.date; sqRows = before.rows;
     showNotification(err.message || 'Could not reschedule.', 'danger');
   }
   sqLoad();

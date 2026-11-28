@@ -621,7 +621,7 @@ class DashboardWidgetController extends Controller
         $items = Shipment::whereIn('status', Shipment::OPEN_STATUSES)
             ->with('jobs:business_jobs.id,job_number,job_name')
             ->orderByRaw('ship_date IS NULL, ship_date ASC')
-            ->orderBy('shipment_number')
+            ->queueOrder()
             ->limit($this->limitFor($request, 'shipments_upcoming'))
             ->get()
             ->map(function (Shipment $s) {

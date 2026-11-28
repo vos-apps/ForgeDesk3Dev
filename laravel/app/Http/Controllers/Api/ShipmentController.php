@@ -84,7 +84,7 @@ class ShipmentController extends Controller
             ->where(fn ($w) => $w->whereBetween('ship_date', [$from, $to])
                 ->orWhere(fn ($x) => $x->whereNull('ship_date')->whereIn('status', $open))
                 ->orWhere(fn ($x) => $x->where('ship_date', '<', $from)->whereIn('status', $open)))
-            ->orderBy('ship_date')->orderBy('shipment_number')->get();
+            ->orderBy('ship_date')->queueOrder()->get();
 
         $trips = app(\App\Services\Shipping\WorkOrderShipmentService::class)->tripLabels($rows);
 
@@ -99,17 +99,45 @@ class ShipmentController extends Controller
         ])->values()]);
     }
 
-    /** Drag-to-reschedule from the queue. Only shipments that haven't left can move. */
+    /**
+     * Drag-and-drop on the queue: reschedule and/or sequence within a day. Only shipments that haven't left can
+     * change date; any dated shipment can be re-sequenced within its own day. When `before_id` is sent the
+     * shipment is placed ahead of that one, or at the end of the day if it is null.
+     */
     public function schedule(Request $request, int $id)
     {
         $shipment = Shipment::findOrFail($id);
-        if (! in_array($shipment->status, ['draft', 'pre_check_done'], true)) {
+        $data = $request->validate(['ship_date' => 'present|nullable|date', 'before_id' => 'nullable|integer']);
+        $date = $data['ship_date'] ? Carbon::parse($data['ship_date'])->toDateString() : null;
+        $moving = $shipment->ship_date?->toDateString() !== $date;
+        if ($moving && ! in_array($shipment->status, ['draft', 'pre_check_done'], true)) {
             return response()->json(['message' => 'A shipment that has shipped cannot be rescheduled.'], 422);
         }
-        $data = $request->validate(['ship_date' => 'present|nullable|date']);
-        $shipment->update(['ship_date' => $data['ship_date']]);
+
+        DB::transaction(function () use ($shipment, $date, $moving, $request, $data) {
+            if ($moving) {
+                $shipment->update(['ship_date' => $date]);
+            }
+            if ($date !== null && $request->has('before_id')) {
+                $this->placeInDay($shipment->id, $date, isset($data['before_id']) ? (int) $data['before_id'] : null);
+            }
+        });
 
         return response()->json($shipment->fresh(['jobs:id,job_number,job_name,site_address', 'loads.type:id,name']));
+    }
+
+    /** Renumbers every shipment on the day, including any the queue's search box was hiding. */
+    private function placeInDay(int $id, string $date, ?int $beforeId): void
+    {
+        $ids = Shipment::whereDate('ship_date', $date)->where('status', '!=', 'cancelled')->where('id', '!=', $id)
+            ->queueOrder()->lockForUpdate()->pluck('id')->all();
+        $at = $beforeId === null ? false : array_search($beforeId, $ids, true);
+        array_splice($ids, $at === false ? count($ids) : $at, 0, [$id]);
+
+        // Base query: re-sequencing isn't an edit to the shipment, so updated_at stays put.
+        foreach ($ids as $i => $shipmentId) {
+            DB::table('shipments')->where('id', $shipmentId)->update(['queue_position' => $i + 1]);
+        }
     }
 
     public function jobOptions(Request $request)
