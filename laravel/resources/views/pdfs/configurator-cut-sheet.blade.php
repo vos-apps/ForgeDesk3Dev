@@ -90,6 +90,7 @@
                     <div class="facts-label">Opening</div>
                     {{ $config->openingSpecs->door_opening_width }}" &times; {{ $config->openingSpecs->door_opening_height }}"
                     ({{ $config->openingSpecs->opening_type_label }})
+                    @if ($config->openingSpecs->isUnequalPair())<br><strong>Unequal: {{ $config->openingSpecs->leaf_widths_label }}</strong>@endif
                 </td>
                 <td style="width:15%">
                     <div class="facts-label">Handing</div>
@@ -152,7 +153,7 @@
         <tbody>
             @forelse ($doorParts as $part)
                 <tr>
-                    <td>{{ $part->formatted_label }}</td>
+                    <td>{{ $part->formatted_label }}@if ($part->leaf) <strong>({{ ucfirst($part->leaf) }} leaf)</strong>@endif</td>
                     <td class="pn">{{ $part->product->part_number }}@if($part->product->finish)-{{ $part->product->finish }}@endif</td>
                     <td class="muted">{{ $part->product->description }}</td>
                     <td class="num">{{ $part->unit_type === 'length' ? number_format($part->calculated_length, 3).'"' : '—' }}</td>

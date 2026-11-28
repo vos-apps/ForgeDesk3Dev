@@ -281,6 +281,23 @@
                       <label class="form-label">Door Opening Height (in)</label>
                       <input type="number" step="any" class="form-control" id="fb-op-height" required>
                     </div>
+                    <div class="col-md-4" id="fb-op-split-wrap" style="display:none">
+                      <label class="form-label" for="fb-op-split">Leaf sizes</label>
+                      <select class="form-select" id="fb-op-split" onchange="fbToggleSplit(true)">
+                        <option value="equal">Equal</option>
+                        <option value="unequal">Unequal pair</option>
+                      </select>
+                      <div class="form-text" id="fb-op-split-equal"></div>
+                    </div>
+                    <div class="col-md-4 fb-op-leaf-width" style="display:none">
+                      <label class="form-label" id="fb-op-active-label">Active leaf width (in)</label>
+                      <input type="number" step="any" class="form-control" id="fb-op-active-leaf">
+                    </div>
+                    <div class="col-md-4 fb-op-leaf-width" style="display:none">
+                      <label class="form-label" id="fb-op-inactive-label">Inactive leaf width (in)</label>
+                      <input type="number" step="any" class="form-control" id="fb-op-inactive-leaf">
+                    </div>
+                    <div class="col-12 form-text fb-op-leaf-width mt-0" style="display:none">The two add up to the door opening width: type either one and the other follows.</div>
 
                     <div class="col-12">
                       <button type="submit" class="btn btn-primary" data-permission="configurator.edit">Save Opening Specs</button>
@@ -1586,6 +1603,14 @@ async function fbSetLinkBackers(linkId, maker) {
   } catch (err) { showNotification(err.message, 'danger'); await fbLoadDetail(); }
 }
 
+// After the door's size or leaf split changes, offer to update already generated door parts.
+async function fbRefreshDoorBom() {
+  if (!fbSelectedDetail?.can_edit || !fbExistingAutoParts('door').length) return;
+  try {
+    if (await fbGenerateWithDiffPrompt('door')) await fbLoadDetail();
+  } catch (err) { showNotification(`Saved, but the door parts were not updated: ${err.message}`, 'warning'); }
+}
+
 // After a change that can pick different backers, offer to update an already generated hardware BOM.
 async function fbRefreshHardwareBom() {
   if (!fbSelectedDetail?.can_edit_hardware || !(fbSelectedDetail.hardware_parts || []).some(p => p.is_auto_generated)) return;
@@ -2099,6 +2124,11 @@ function fbRenderDetail() {
   fdRefresh('fb-op-width');
   document.getElementById('fb-op-height').value = os ? (os.door_opening_height ?? '') : (sched ? (sched.defaults.door_opening_height ?? '') : 84);
   fdRefresh('fb-op-height');
+  const unequal = !!os?.is_unequal_pair;
+  document.getElementById('fb-op-split').value = unequal ? 'unequal' : 'equal';
+  fbSetDimension('fb-op-active-leaf', unequal ? Number(os.active_leaf_width) : NaN);
+  fbSetDimension('fb-op-inactive-leaf', unequal ? Number(os.door_opening_width) - Number(os.active_leaf_width) : NaN);
+  fbToggleSplit();
   document.getElementById('fb-op-finish').value = os?.finish || 'c2';
   fbPopulateGlazingSelect();
   const mfg = c.manufacturing || {};
@@ -2174,6 +2204,41 @@ function fbCheckNonStandardPairHand(sel) {
   }
 }
 
+// ---- Unequal pairs: two leaf widths that always add up to the door opening width ----
+const fbNumberOf = id => parseFloat(document.getElementById(id).value);
+function fbSetDimension(id, value) {
+  document.getElementById(id).value = Number.isFinite(value) && value > 0 ? String(Math.round(value * 10000) / 10000) : '';
+  fdRefresh(id);
+}
+function fbIsUnequal() {
+  return document.getElementById('fb-op-type').value === 'pair' && document.getElementById('fb-op-split').value === 'unequal';
+}
+// Shows the controls that apply. `chosen` is true when the user just picked a leaf-size option.
+function fbToggleSplit(chosen = false) {
+  const isPair = document.getElementById('fb-op-type').value === 'pair', unequal = fbIsUnequal();
+  document.getElementById('fb-op-split-wrap').style.display = isPair ? '' : 'none';
+  document.querySelectorAll('.fb-op-leaf-width').forEach(el => { el.style.display = unequal ? '' : 'none'; });
+  const activeHand = document.getElementById('fb-op-hand-pair').value === 'lhra_active' ? 'LH' : document.getElementById('fb-op-hand-pair').value ? 'RH' : '';
+  const hands = activeHand ? [` — ${activeHand}`, ` — ${activeHand === 'LH' ? 'RH' : 'LH'}`] : ['', ''];
+  document.getElementById('fb-op-active-label').textContent = `Active leaf width${hands[0]} (in)`;
+  document.getElementById('fb-op-inactive-label').textContent = `Inactive leaf width${hands[1]} (in)`;
+  const width = fbNumberOf('fb-op-width');
+  document.getElementById('fb-op-split-equal').textContent = isPair && !unequal && width > 0 ? `Two leaves of ${Math.round(width / 2 * 10000) / 10000}"` : '';
+  // Switching to unequal starts from the equal halves.
+  if (chosen && unequal && width > 0) {
+    fbSetDimension('fb-op-active-leaf', width / 2);
+    fbSetDimension('fb-op-inactive-leaf', width / 2);
+  }
+}
+// Called as the user types in the width or either leaf box.
+function fbLeafWidthTyped(changed) {
+  if (!fbIsUnequal()) { fbToggleSplit(); return; }
+  const width = fbNumberOf('fb-op-width');
+  // Editing the inactive leaf moves the active one; otherwise the active leaf holds and the inactive one follows.
+  const [source, target] = changed === 'fb-op-inactive-leaf' ? ['fb-op-inactive-leaf', 'fb-op-active-leaf'] : ['fb-op-active-leaf', 'fb-op-inactive-leaf'];
+  fbSetDimension(target, width - fbNumberOf(source));
+}
+
 function fbToggleHand() {
   const isPair = document.getElementById('fb-op-type').value === 'pair';
   document.getElementById('fb-op-hand-single-wrap').style.display = isPair ? 'none' : '';
@@ -2190,6 +2255,7 @@ function fbToggleHand() {
     widthInput.value = isPair ? 72 : 36;
     fdRefresh('fb-op-width');
   }
+  fbToggleSplit();
 }
 function fbToggleTransom() {
   const on = document.getElementById('fb-frame-transom').checked;
@@ -2203,7 +2269,7 @@ function fbRenderParts(tbodyId, emptyId, parts, kind) {
   const sourceBadge = { profile: 'bg-blue-lt', component: 'bg-azure-lt', fastener: 'bg-purple-lt', extrusion: 'bg-blue-lt', manual: 'bg-secondary-lt' };
   tbody.innerHTML = parts.map(p => `
     <tr>
-      <td>${esc(p.formatted_label)}${fbRuleBadge(p)}</td>
+      <td>${esc(p.formatted_label)}${p.leaf ? ` <span class="badge bg-azure-lt">${esc(p.leaf)} leaf</span>` : ''}${fbRuleBadge(p)}</td>
       <td>${esc(p.product.part_number)}<div class="text-muted small">${esc(p.product.description || '')}</div></td>
       <td>${p.unit_type === 'length' ? (p.calculated_length ?? '—') + '"' : '—'}</td>
       <td>${p.unit_type === 'qty' ? p.quantity : '—'}</td>
@@ -2235,17 +2301,19 @@ function fbAdvanceTab(fromTab) {
 // Builds a human-readable +/-/~ diff between two BOM row lists, matched by
 // part label + part number. Empty string means no meaningful change.
 function fbDiffParts(oldParts, newParts) {
-  const key = p => `${p.part_label}|${p.product?.part_number}`;
+  // An unequal pair lists the same part once per leaf.
+  const key = p => `${p.part_label}|${p.product?.part_number}|${p.leaf || ''}`;
+  const name = p => p.part_label + (p.leaf ? ` (${p.leaf} leaf)` : '');
   const oldMap = new Map(oldParts.map(p => [key(p), p]));
   const newMap = new Map(newParts.map(p => [key(p), p]));
   const describe = p => `${p.product?.part_number || '?'} qty ${p.quantity}${p.calculated_length != null ? ', ' + p.calculated_length + '"' : ''}`;
   const lines = [];
   new Set([...oldMap.keys(), ...newMap.keys()]).forEach(k => {
     const o = oldMap.get(k), n = newMap.get(k);
-    if (!o) { lines.push(`+ ${n.part_label}: ${describe(n)}`); return; }
-    if (!n) { lines.push(`− ${o.part_label}: ${describe(o)}`); return; }
+    if (!o) { lines.push(`+ ${name(n)}: ${describe(n)}`); return; }
+    if (!n) { lines.push(`− ${name(o)}: ${describe(o)}`); return; }
     if (String(o.quantity) !== String(n.quantity) || String(o.calculated_length ?? '') !== String(n.calculated_length ?? '') || o.product?.part_number !== n.product?.part_number) {
-      lines.push(`~ ${o.part_label}: ${describe(o)}  →  ${describe(n)}`);
+      lines.push(`~ ${name(o)}: ${describe(o)}  →  ${describe(n)}`);
     }
   });
   return lines.join('\n');
@@ -2274,6 +2342,8 @@ async function fbGenerateWithDiffPrompt(kind) {
     const others = fbShowRuleWarnings(res);
     // Missing backers and door/frame duty mismatches must not pass silently.
     if (kind === 'hardware') others.filter(w => /backer/i.test(w)).forEach(w => showNotification(w, 'warning'));
+    // A leaf with no tie rod must be seen, not buried with unmatched part numbers.
+    if (kind === 'door') others.filter(w => /tie rod/i.test(w)).forEach(w => showNotification(w, 'warning'));
   }
   return res;
 }
@@ -2683,6 +2753,13 @@ document.getElementById('fb-new-form').addEventListener('submit', async (e) => {
 });
 
 // ---- Opening specs ----
+// The dimension boxes are text fields beside the real inputs; their typing bubbles up to the form.
+document.getElementById('fb-opening-form').addEventListener('input', e => {
+  const id = e.target.previousElementSibling?.id;
+  if (['fb-op-width', 'fb-op-active-leaf', 'fb-op-inactive-leaf'].includes(id)) fbLeafWidthTyped(id);
+});
+document.getElementById('fb-op-hand-pair').addEventListener('change', () => fbToggleSplit());
+
 document.getElementById('fb-opening-form').addEventListener('submit', async (e) => {
   e.preventDefault();
   const isPair = document.getElementById('fb-op-type').value === 'pair';
@@ -2694,6 +2771,7 @@ document.getElementById('fb-opening-form').addEventListener('submit', async (e) 
     hand_pair: isPair ? document.getElementById('fb-op-hand-pair').value : null,
     door_opening_width: parseFloat(document.getElementById('fb-op-width').value),
     door_opening_height: parseFloat(document.getElementById('fb-op-height').value),
+    active_leaf_width: fbIsUnequal() ? (fbNumberOf('fb-op-active-leaf') || null) : null,
     hinging: document.getElementById('fb-op-hinging').value,
     opening_angle: parseInt(document.getElementById('fb-op-angle').value, 10) || 90,
     opening_angle_inactive: isPair ? (parseInt(document.getElementById('fb-op-angle-inactive').value, 10) || null) : null,
@@ -2706,15 +2784,24 @@ document.getElementById('fb-opening-form').addEventListener('submit', async (e) 
   // With a frame system chosen the dropdown only mirrors it, so there is nothing to save.
   if (!fbSelectedDetail?.manufacturing?.from_frame_system) payload.manufacturer = document.getElementById('fb-op-manufacturer').value;
   if (isButt && !payload.hinge_spacing_standard_id) { showNotification('Select a hinge spacing standard', 'warning'); return; }
+  if (fbIsUnequal()) {
+    const active = payload.active_leaf_width, inactive = payload.door_opening_width - (active || 0);
+    if (!active || inactive <= 0) { showNotification('Enter leaf widths that are both above zero and add up to the opening width.', 'warning'); return; }
+  }
   if (payload.door_opening_width < 30 && !confirm(`${payload.door_opening_width}" is narrower than the usual 30" minimum. Please verify this is correct before continuing.`)) return;
   if (payload.door_opening_height < 70 && !confirm(`${payload.door_opening_height}" is shorter than the usual 70" minimum. Please verify this is correct before continuing.`)) return;
   try {
+    // Door parts depend on the width and the leaf split, so a generated list is re-checked when either changes.
+    const before = fbSelectedDetail?.opening_specs;
+    const doorSizeChanged = !!before && (Number(before.door_opening_width) !== payload.door_opening_width
+      || Number(before.is_unequal_pair ? before.active_leaf_width : 0) !== Number(payload.active_leaf_width && payload.active_leaf_width * 2 !== payload.door_opening_width ? payload.active_leaf_width : 0));
     const res = await authenticatedFetch(`/door-frame-configurations/${fbSelectedId}/opening-specs`, { method: 'PUT', body: JSON.stringify(payload) });
     showNotification('Opening specs saved', 'success');
     if (res.warnings && res.warnings.length) {
       res.warnings.forEach(w => showNotification(w, 'warning'));
     }
     await fbLoadDetail();
+    if (doorSizeChanged) await fbRefreshDoorBom();
     await fbRefreshHardwareBom();
 
     fbAdvanceTab('opening');
@@ -3175,7 +3262,7 @@ async function fbExportCsv() {
 // the hidden input's decimal value in sync, so nothing else on the page
 // needs to change. fdRefresh() re-syncs the text whenever code elsewhere
 // sets the hidden input's .value directly (e.g. loading a saved configuration).
-const FD_DIMENSION_IDS = ['fb-op-width', 'fb-op-height', 'fb-frame-height', 'fb-door-midloc1', 'fb-door-midloc2'];
+const FD_DIMENSION_IDS = ['fb-op-width', 'fb-op-height', 'fb-op-active-leaf', 'fb-op-inactive-leaf', 'fb-frame-height', 'fb-door-midloc1', 'fb-door-midloc2'];
 
 function fdGcd(a, b) { return b === 0 ? a : fdGcd(b, a % b); }
 

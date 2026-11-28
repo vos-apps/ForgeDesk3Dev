@@ -708,6 +708,11 @@ class DoorFrameConfigurationController extends Controller
             if ($known) {
                 $specs->door_opening_width = count($known) === 2 ? array_sum($known) : $known[0] * 2;
             }
+            // Different widths make an unequal pair; each door keeps its own size.
+            [$targetWidth, $sourceWidth] = $widths;
+            $specs->active_leaf_width = $targetWidth && $sourceWidth && abs($targetWidth - $sourceWidth) > 0.0001
+                ? ($targetLeaf === 'active' ? $targetWidth : $sourceWidth)
+                : null;
             $specs->configuration_id = $target->id;
             $specs->save();
             $handing = $specs->deriveDoorHanding();
@@ -793,6 +798,8 @@ class DoorFrameConfigurationController extends Controller
                 'hand_pair' => 'nullable|required_if:opening_type,pair|in:rhr_active,lhra_active',
                 'door_opening_width' => 'required|numeric|min:0|max:999.99',
                 'door_opening_height' => 'required|numeric|min:0|max:999.99',
+                // Pairs only: the active leaf's share of the width. Empty means equal leaves.
+                'active_leaf_width' => 'nullable|numeric|gt:0|lt:door_opening_width',
                 'hinging' => 'required|in:continuous,butt,pivot_offset,pivot_center',
                 'opening_angle' => 'nullable|integer|in:'.implode(',', DoorFrameOpeningSpec::$openingAngleOptions),
                 'opening_angle_inactive' => 'nullable|integer|in:'.implode(',', DoorFrameOpeningSpec::$openingAngleOptions),
@@ -835,8 +842,15 @@ class DoorFrameConfigurationController extends Controller
                     'finish' => $request->finish,
                     'glazing' => $request->glazing,
                     // Left alone unless sent, so other callers of this endpoint don't reset them.
-                ] + $request->only(['manufacturer', 'backer_manufacturer'])
+                ] + $request->only(['manufacturer', 'backer_manufacturer', 'active_leaf_width'])
             );
+            // A new total width can't leave an old active leaf as wide as the whole opening.
+            $specs = $config->openingSpecs()->first();
+            if ($specs->active_leaf_width !== null && (float) $specs->active_leaf_width >= (float) $specs->door_opening_width) {
+                DB::rollBack();
+
+                return response()->json(['message' => 'The active leaf is as wide as the whole opening or wider — correct the leaf widths.'], 422);
+            }
 
             // Opening degree drives the overhead stop matrix for both the door and the frame; keep the door
             // config rows (which are not rebuilt on an opening save) in step.
@@ -1383,7 +1397,8 @@ class DoorFrameConfigurationController extends Controller
 
             foreach ($result['rows'] as $row) {
                 $leafConfig = isset($row['leaf']) ? $config->doorConfigs->firstWhere('leaf', $row['leaf']) : null;
-                unset($row['leaf']);
+                $row['leaf'] = $row['part_leaf'] ?? null;
+                unset($row['part_leaf']);
                 $row['door_config_id'] = ($leafConfig ?? $doorConfig)->id;
                 DoorFrameDoorPart::create($row);
             }
@@ -1830,6 +1845,12 @@ class DoorFrameConfigurationController extends Controller
         }
         if ($config->includesDoor() && $config->doorConfigs->flatMap(fn ($dc) => $dc->parts)->isEmpty()) {
             $blockers[] = 'Door parts have not been generated.';
+        }
+        // A leaf outside the tie rod ranges gets no rod. Two rods go in each leaf, so a short count means one is bare.
+        $doorParts = $config->includesDoor() ? $config->doorConfigs->flatMap(fn ($dc) => $dc->parts) : collect();
+        if ($config->openingSpecs?->isUnequalPair() && $doorParts->isNotEmpty()
+            && (float) $doorParts->where('part_label', 'Tie Rod')->sum('quantity') < 4 * max(1, (int) $config->quantity)) {
+            $warnings[] = 'Unequal pair: the door parts are missing tie rods for a leaf ('.$config->openingSpecs->leaf_widths_label.') — add them by hand.';
         }
         $selection = new \App\Services\Configurator\BackerSelection;
         // Generated door parts left over from before the opening switched manufacturer are Tubelite parts.
@@ -2429,6 +2450,9 @@ class DoorFrameConfigurationController extends Controller
             'hand_pair' => $specs->hand_pair,
             'hand_label' => $specs->hand_label,
             'door_opening_width' => $specs->door_opening_width,
+            'active_leaf_width' => $specs->active_leaf_width,
+            'is_unequal_pair' => $specs->isUnequalPair(),
+            'leaf_widths_label' => $specs->leaf_widths_label,
             'door_opening_height' => $specs->door_opening_height,
             'hinging' => $specs->hinging,
             'hinging_label' => $specs->hinging_label,
@@ -2529,6 +2553,7 @@ class DoorFrameConfigurationController extends Controller
             'hwlib_link_id' => $part->hwlib_link_id ?? null,
             'rule' => $part->rule_id ? ($this->ruleNames()[$part->rule_id] ?? 'Rule') : null,
             'sort_order' => $part->sort_order,
+            'leaf' => $part->leaf ?? null,
         ];
     }
 
@@ -2599,6 +2624,7 @@ class DoorFrameConfigurationController extends Controller
             'calculated_length' => $row['calculated_length'] ?? null,
             'quantity' => $row['quantity'] ?? null,
             'unit_type' => $row['unit_type'] ?? null,
+            'leaf' => $row['part_leaf'] ?? null,
         ];
     }
 

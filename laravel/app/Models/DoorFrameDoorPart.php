@@ -20,6 +20,7 @@ class DoorFrameDoorPart extends Model
         'is_auto_generated',
         'rule_id',
         'sort_order',
+        'leaf',
     ];
 
     protected $casts = [

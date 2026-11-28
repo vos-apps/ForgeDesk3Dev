@@ -92,7 +92,7 @@
     </tr>
     @if ($spec)
     <tr>
-        <td class="k">Opening size</td><td>{{ $spec->door_opening_width }}" &times; {{ $spec->door_opening_height }}"</td>
+        <td class="k">Opening size</td><td>{{ $spec->door_opening_width }}" &times; {{ $spec->door_opening_height }}"@if ($spec->isUnequalPair()) (unequal: {{ $spec->leaf_widths_label }})@endif</td>
         <td class="k">Handing</td><td>{{ $spec->hand_label }}</td>
     </tr>
     <tr>

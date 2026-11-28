@@ -84,6 +84,19 @@ class ConfiguratorMergePairTest extends TestCase
         $this->assertSame(['PAIR-RHRA'], $lhr->doorConfigs->pluck('handing')->unique()->values()->all());
     }
 
+    public function test_merging_doors_of_different_widths_keeps_each_leafs_size(): void
+    {
+        $lhr = $this->opening('1403', 'lhr', 48);
+        $rhr = $this->opening('1409', 'rhr', 24);
+
+        $this->merge($lhr, $rhr)->assertOk();
+
+        $specs = $lhr->fresh('openingSpecs')->openingSpecs;
+        $this->assertEquals(72, $specs->door_opening_width);
+        // 1409 (the RHR door) is the active leaf.
+        $this->assertEquals([24, 48], [$specs->leafWidth('active'), $specs->leafWidth('inactive')]);
+    }
+
     public function test_each_leaf_door_config_saves_on_its_own(): void
     {
         $lhr = $this->opening('1403', 'lhr');

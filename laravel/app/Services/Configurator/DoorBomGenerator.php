@@ -76,9 +76,66 @@ class DoorBomGenerator
             throw new RuntimeException('Save both Door 1 and Door 2 before generating parts.');
         }
 
+        // An unequal pair with one door config: each leaf is built at its own width.
+        if ($config->openingSpecs->isUnequalPair()) {
+            $rows = app(ConfiguratorRuleEngine::class)->apply('door', $config, $this->buildUnequalPair($config, $doorConfig), $this->warnings);
+
+            return ['rows' => $rows, 'warnings' => $this->warnings];
+        }
+
         $rows = app(ConfiguratorRuleEngine::class)->apply('door', $config, $this->buildRows($config, $doorConfig, null), $this->warnings);
 
         return ['rows' => $rows, 'warnings' => $this->warnings];
+    }
+
+    /**
+     * Both leaves of an unequal pair. Pieces the two leaves share (same part, same length, same count) stay one
+     * row for the pair; everything else is a row per leaf, marked with the leaf it belongs to.
+     *
+     * @return array<int, array>
+     */
+    private function buildUnequalPair(DoorFrameConfiguration $config, DoorFrameDoorConfig $doorConfig): array
+    {
+        $byLeaf = [
+            'active' => $this->buildRows($config, $doorConfig, 'active'),
+            'inactive' => $this->buildRows($config, $doorConfig, 'inactive'),
+        ];
+        $signature = fn (array $r) => implode('|', [$r['part_label'], $r['product_id'], $r['calculated_length'], $r['quantity'], $r['unit_type'], $r['source_type']]);
+        // Roll stock stays per leaf: its row holds a total length, not a count that can be added.
+        $isRoll = fn (array $r) => $r['source_type'] === 'component' && $r['unit_type'] === 'length';
+
+        $unmatched = [];
+        foreach ($byLeaf['inactive'] as $i => $row) {
+            if (! $isRoll($row)) {
+                $unmatched[$signature($row)][] = $i;
+            }
+        }
+
+        $rows = [];
+        $shared = [];
+        foreach ($byLeaf['active'] as $row) {
+            $key = $signature($row);
+            $match = ! $isRoll($row) && ! empty($unmatched[$key]) ? array_shift($unmatched[$key]) : null;
+            if ($match === null) {
+                $rows[] = ['leaf' => 'active'] + $row;
+            } else {
+                $shared[$match] = true;
+                $rows[] = ['leaf' => null, 'quantity' => round($row['quantity'] * 2, 3)] + $row;
+            }
+        }
+        foreach ($byLeaf['inactive'] as $i => $row) {
+            if (! isset($shared[$i])) {
+                $rows[] = ['leaf' => 'inactive'] + $row;
+            }
+        }
+
+        // 'part_leaf' is stored on the part; 'leaf' on a row means "which door config" for merged pairs.
+        return collect($rows)->values()->map(function (array $row, int $order) {
+            $row['part_leaf'] = $row['leaf'];
+            unset($row['leaf']);
+
+            return ['sort_order' => $order] + $row;
+        })->all();
     }
 
     /**
@@ -92,11 +149,8 @@ class DoorBomGenerator
         $qty = max(1, (int) $config->quantity);
         $series = $doorConfig->door_series;
         $stile = $doorConfig->stile_width;
-        $width = (float) $openingSpecs->door_opening_width;
-        if ($leaf !== null) {
-            // Opening width is the whole pair; a leaf is built as a single door of half of it.
-            $width /= 2;
-        }
+        // Opening width is the whole pair; a leaf is built as a single door of its share of it.
+        $width = $leaf !== null ? $openingSpecs->leafWidth($leaf) : (float) $openingSpecs->door_opening_width;
         $height = (float) $openingSpecs->door_opening_height;
         // Handing, hinge type, and glazing are driven by the Opening tab now
         // (consolidated there instead of re-entered per door/frame), and
@@ -141,6 +195,9 @@ class DoorBomGenerator
         $deduct = $centerPivot ? ($stileHeight * 2 + 0.125 + 0.125) : ($stileHeight * 2 + 0.125 + 0.0625);
         $railLen = $pair ? (($width / 2) - $deduct) : ($width - $deduct);
         $stileLen = $height - $botGap - 0.125;
+        if ($railLen <= 0) {
+            throw new RuntimeException('The '.($leaf ? "{$leaf} leaf" : 'door').' is too narrow for '.$stile.': the rails would have no length.');
+        }
 
         $topQty = $pair ? $qty * 2 : $qty;
         $botQty = $pair ? $qty * 2 : $qty;
@@ -280,6 +337,10 @@ class DoorBomGenerator
         $tieRodPn = $this->lookupTieRod($stile, $series, $pair ? $width / 2 : $width);
         $tieRodQty = $pair ? $qty * 4 : $qty * 2;
         $tieRodNutQty = $pair ? $qty * 8 : $qty * 4;
+        // An unusual leaf width can fall outside the tie rod ranges, which would silently leave the rod out.
+        if (! $tieRodPn && $openingSpecs->isUnequalPair()) {
+            $this->warnings[] = 'No tie rod covers the '.($leaf ?: 'door').' leaf width of '.round($pair ? $width / 2 : $width, 4).'" — none was added.';
+        }
 
         // ---- Setting block kit ----
         $sbk = ConfiguratorSettingBlockKit::where('series', $series)->where('glass_thickness', $glassThk)->first();

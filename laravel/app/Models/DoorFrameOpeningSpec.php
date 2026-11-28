@@ -16,6 +16,7 @@ class DoorFrameOpeningSpec extends Model
         'hand_pair',
         'door_opening_width',
         'door_opening_height',
+        'active_leaf_width',
         'hinging',
         'opening_angle',
         'opening_angle_inactive',
@@ -30,6 +31,7 @@ class DoorFrameOpeningSpec extends Model
     protected $casts = [
         'door_opening_width' => 'decimal:4',
         'door_opening_height' => 'decimal:4',
+        'active_leaf_width' => 'decimal:4',
         'opening_angle' => 'integer',
         'opening_angle_inactive' => 'integer',
     ];
@@ -73,6 +75,42 @@ class DoorFrameOpeningSpec extends Model
         'db' => 'DB - Dark Bronze',
         'bl' => 'BL - Black',
     ];
+
+    protected static function booted(): void
+    {
+        // A single opening has no leaf split to remember.
+        static::saving(function (self $specs) {
+            if ($specs->opening_type !== 'pair') {
+                $specs->active_leaf_width = null;
+            }
+        });
+    }
+
+    public function isUnequalPair(): bool
+    {
+        return $this->opening_type === 'pair' && $this->active_leaf_width !== null
+            && abs((float) $this->active_leaf_width * 2 - (float) $this->door_opening_width) > 0.0001;
+    }
+
+    /** One leaf's share of a pair's opening width. $leaf is 'active' or 'inactive'. */
+    public function leafWidth(string $leaf): float
+    {
+        $total = (float) $this->door_opening_width;
+        if (! $this->isUnequalPair()) {
+            return $total / 2;
+        }
+        $active = (float) $this->active_leaf_width;
+
+        return round($leaf === 'active' ? $active : $total - $active, 4);
+    }
+
+    /** "Active 24" / Inactive 48"" for an unequal pair, else null. */
+    public function getLeafWidthsLabelAttribute(): ?string
+    {
+        return $this->isUnequalPair()
+            ? 'Active '.($this->leafWidth('active') + 0).'" / Inactive '.($this->leafWidth('inactive') + 0).'"'
+            : null;
+    }
 
     /**
      * Get the configuration this spec belongs to

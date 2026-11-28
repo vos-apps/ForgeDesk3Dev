@@ -288,7 +288,9 @@ class PackageReportService
             $pills = [
                 ['TAG', $tag], ...($isPairLeaf ? [['LEAF', $leafText]] : []),
                 ['SERIES', $doorConfig?->door_series ? strtoupper(BackerSelection::dutyLabel(ucfirst(strtolower($doorConfig->door_series)))) : '—'], ['STILE', $doorConfig?->stile_width ?: '—'],
-                ['W × H', $wh], ['HANDING', $handing], ['GLASS', $spec?->glazing ?: '—'],
+                ['W × H', $wh],
+                ...($isPairLeaf && $spec?->isUnequalPair() ? [['LEAF OPENING', $this->fmtNum($spec->leafWidth($leaf['active'] ? 'active' : 'inactive'), 4).'" (unequal pair)']] : []),
+                ['HANDING', $handing], ['GLASS', $spec?->glazing ?: '—'],
                 ['BOT GAP', $this->fmtNum(ConfiguratorSetting::current()->bottom_gap).'"'],
                 ['OPENING DEGREE', $config->openingAngle($isPairLeaf && ! $leaf['active'] ? 'inactive' : null).'°'],
                 ...($finish ? [['FINISH', $finish]] : []),
@@ -300,7 +302,7 @@ class PackageReportService
             $series = $frameConfig?->frame_series_id ? ConfiguratorFrameSeries::with('frameSystem')->find($frameConfig->frame_series_id) : null;
             $pills = [
                 ['TAG', $tag], ['SYSTEM', $series?->frameSystem?->name ?: '—'], ['SERIES', $series?->name ?: '—'],
-                ['W × H', $wh], ['HANDING', $handing],
+                ['W × H', $wh], ...($spec?->isUnequalPair() ? [['LEAVES', $spec->leaf_widths_label]] : []), ['HANDING', $handing],
                 ...($finish ? [['FINISH', $finish]] : []),
             ];
             $title = 'FRAME — '.$tag;
@@ -404,6 +406,11 @@ class PackageReportService
         $isRoll = $part->unit_type === 'length' && (float) $part->calculated_length > 0 && ! in_array($part->source_type, ['extrusion', 'profile'], true);
         $total = $isRoll ? (float) $part->calculated_length * max(1.0, (float) $part->quantity) : (float) $part->quantity;
         $perTag = $total / max(1, $tagCount);
+
+        // Unequal pair: a part marked for one leaf goes whole to that leaf's sheet. Unmarked parts are shared.
+        if ($leaf && $leaf['role'] !== 'single' && empty($leaf['merged']) && ! empty($part->leaf)) {
+            return ($part->leaf === 'active') === (bool) $leaf['active'] ? $perTag : 0.0;
+        }
 
         // Merged pair: this leaf's door config already holds only this leaf's parts.
         if (! $leaf || $leaf['role'] === 'single' || ! empty($leaf['merged'])) {
