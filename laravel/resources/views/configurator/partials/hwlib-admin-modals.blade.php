@@ -209,13 +209,6 @@
           <div id="hwlib-item-functions" class="border rounded p-2 mb-3" style="max-height:220px; overflow-y:auto;"></div>
 
           <hr>
-          <div class="d-flex justify-content-between align-items-center mb-2">
-            <label class="form-label mb-0">Backers</label>
-            <button type="button" class="btn btn-sm btn-outline-secondary" onclick="hwItemAddBackerRow()"><i class="ti ti-plus"></i> Backer</button>
-          </div>
-          <div id="hwlib-item-backers"></div>
-
-          <hr>
           <label class="form-label">Documents <span class="text-muted">(templates, instructions, parts manuals, spec sheets — uploaded immediately, no need to press Save)</span></label>
           <div id="hwlib-item-docs-new" class="text-muted small" style="display:none">Save the item first, then reopen it to attach documents.</div>
           <div id="hwlib-item-docs-wrap">

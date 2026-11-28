@@ -1533,13 +1533,16 @@
       text: f => [f.code, f.label, f.group_name].join(' '),
       cols: [{ sort: f => f.code }, { sort: f => f.label }, { sort: f => f.group_name || '' }, { sort: f => (f.active ? 0 : 1) }],
       filters: [{ id: 'group', label: 'Any group', options: hwtDistinct(f => f.group_name), test: (f, x) => f.group_name === x }, hwtActiveFilter] });
-    hwtDefine('item', { tbody: 'hwlib-item-tbody', placeholder: 'Search name, PN or manufacturer…', render: hwItemRender,
-      text: i => [i.name, i.pn, i.manufacturer, catName(i)].join(' '),
-      cols: [{ sort: i => i.name }, { sort: catName }, { sort: i => i.manufacturer || '' }, { sort: i => i.pn || '' }, { sort: i => (i.active ? 0 : 1) }, { sort: i => (i.needs_review ? 0 : 1) }],
-      filters: [{ id: 'mfr', label: 'Any manufacturer', options: hwtDistinct(i => i.manufacturer), test: (i, x) => i.manufacturer === x }, hwtActiveFilter] });
+    hwtDefine('item', { tbody: 'hwlib-item-tbody', placeholder: 'Search name, PN, manufacturer or backer…', render: hwItemRender,
+      text: i => [i.name, i.pn, i.manufacturer, catName(i), ...hwWsBackerPns(i.backers)].join(' '),
+      cols: [{ sort: i => i.name }, { sort: catName }, { sort: i => hwWsBackerPns(i.backers).join(', ') }],
+      filters: [
+        { id: 'backers', label: 'Any backers', test: (i, x) => x === 'none' ? !(i.backers || []).length : x === 'has' ? !!(i.backers || []).length : hwWsMissingSeries(i.backers).length > 0,
+          options: () => [['has', 'Has backers'], ['none', 'No backers'], ['gaps', 'Missing a series']] },
+        { id: 'mfr', label: 'Any manufacturer', options: hwtDistinct(i => i.manufacturer), test: (i, x) => i.manufacturer === x }, hwtActiveFilter] });
     hwtDefine('backer', { tbody: 'hwlib-backer-tbody', placeholder: 'Search PN, description or fastener…', render: hwBackerRender,
       text: b => [b.pn, b.description, ...(b.fasteners || []).map(f => hwFindFastener(f.fastener_id)?.pn)].join(' '),
-      cols: [{ sort: b => b.pn }, { sort: b => b.description || '' }, { sort: b => (b.fasteners || []).length }, { sort: b => (b.active ? 0 : 1) }],
+      cols: [{ sort: b => b.pn }, { sort: b => b.description || '' }, { sort: b => (b.fasteners || []).length }, { sort: b => hwWsItemsUsing(b.id).length }, { sort: b => (b.active ? 0 : 1) }],
       filters: [hwtActiveFilter] });
     hwtDefine('fastener', { tbody: 'hwlib-fastener-tbody', placeholder: 'Search PN or description…', render: hwFastenerRender,
       text: f => [f.pn, f.description].join(' '),
@@ -1598,6 +1601,7 @@
     hwBackerRender();
     hwFastenerRender();
     hwSetRender();
+    hwWsRefresh();
   }
 
   function hwFindCategory(id) { return hwCategories.find(c => c.id == id); }
@@ -2020,19 +2024,25 @@
     if (catFilter.startsWith('s')) list = list.filter(i => i.subcategory_id == catFilter.slice(1));
     else if (catFilter.startsWith('c')) list = list.filter(i => i.category_id == catFilter.slice(1) && !i.subcategory_id);
     if (reviewOnly) list = list.filter(i => i.needs_review);
-    tbody.innerHTML = list.map(i => `
-      <tr>
-        <td>${esc(i.name)}</td>
-        <td>${esc(hwFindCategory(i.category_id)?.name || '')}${i.subcategory_id ? ' - ' + esc(hwFindSubcategory(i.subcategory_id)?.name || '') : ''}</td>
-        <td>${esc(i.manufacturer || '')}</td>
-        <td>${esc(i.pn || '')}</td>
-        <td>${i.active ? '<span class="badge bg-green-lt">active</span>' : '<span class="badge bg-secondary-lt">inactive</span>'}</td>
-        <td>${i.needs_review ? '<span class="badge bg-yellow-lt">needs review</span>' : ''}</td>
-        <td class="text-end">
-          <button type="button" class="btn btn-sm btn-icon" onclick="hwItemOpenModal(${i.id})" data-permission="configurator.catalog.manage"><i class="ti ti-pencil"></i></button>
-          <button type="button" class="btn btn-sm btn-icon text-danger" onclick="hwItemDelete(${i.id})" data-permission="configurator.catalog.manage"><i class="ti ti-trash"></i></button>
+    tbody.innerHTML = list.map(i => {
+      const pns = hwWsBackerPns(i.backers);
+      const missing = hwWsMissingSeries(i.backers);
+      const sub = [i.pn, i.manufacturer].filter(Boolean).map(esc).join(' · ');
+      return `
+      <tr class="hwws-row ${hwWs.itemId == i.id ? 'table-active' : ''}" data-item-id="${i.id}" onclick="hwWsSelect(${i.id})">
+        <td>
+          <a href="#" class="text-reset fw-medium" onclick="event.preventDefault()">${esc(i.name)}</a>
+          ${sub ? `<div class="text-muted small">${sub}</div>` : ''}
+          ${i.active ? '' : '<span class="badge bg-secondary-lt">inactive</span>'}
+          ${i.needs_review ? '<span class="badge bg-yellow-lt">needs review</span>' : ''}
         </td>
-      </tr>`).join('') || '<tr><td colspan="7" class="text-muted">No items match.</td></tr>';
+        <td class="small">${esc(hwFindCategory(i.category_id)?.name || '')}${i.subcategory_id ? ' - ' + esc(hwFindSubcategory(i.subcategory_id)?.name || '') : ''}</td>
+        <td>
+          ${pns.length ? `<span title="${esc(pns.join(', '))}">${esc(pns.slice(0, 2).join(', '))}${pns.length > 2 ? ` +${pns.length - 2}` : ''}</span>` : '<span class="text-muted small">none</span>'}
+          ${missing.length ? `<div><span class="badge bg-orange-lt" title="At least one side has no backer for this series">no ${missing.join(', ')}</span></div>` : ''}
+        </td>
+      </tr>`;
+    }).join('') || '<tr><td colspan="3" class="text-muted">No items match.</td></tr>';
     applyActionPermissions();
   }
 
@@ -2140,32 +2150,295 @@
       });
   }
 
-  function hwItemBackerRowHtml(row) {
-    const backerOptions = hwBackers.map(b => `<option value="${b.id}" ${row?.backer_id == b.id ? 'selected' : ''}>${esc(b.pn)} — ${esc(b.description || '')}</option>`).join('');
+  // ---- Items & Backers workspace ----
+  // The stored data is one row per (item, side, series, backer). The grid shows one group per backer,
+  // with a line per side and a quantity cell per series; a blank cell means no row.
+  const HW_SIDES = [['door', 'Door'], ['frame', 'Frame']];
+  const HW_SERIES = ['Standard', 'Thermal', 'Monumental'];
+  const hwWs = { itemId: null, groups: [], extra: [], original: '', saving: false, addAfterCreate: null };
+
+  function hwWsCanManage() { return currentUser?.role === 'admin' || hasPermission('configurator.catalog.manage'); }
+  function hwWsRowPn(row) { return row.pn || hwFindBacker(row.backer_id)?.pn || row.backer?.pn || ''; }
+  function hwWsBackerPns(rows) { return [...new Set((rows || []).map(hwWsRowPn).filter(Boolean))]; }
+  function hwWsItemsUsing(backerId) { return hwItems.filter(i => (i.backers || []).some(r => r.backer_id == backerId)); }
+
+  // Series that have no backer on a side the item does use. The BOM only picks up rows matching the series.
+  function hwWsMissingSeries(rows) {
+    const sides = [...new Set((rows || []).map(r => r.side))];
+    return HW_SERIES.filter(series => sides.some(side => !rows.some(r => r.side === side && r.series === series)));
+  }
+
+  function hwWsNewGroup(backerId, pn, description) {
+    const lines = {};
+    HW_SIDES.forEach(([side]) => { lines[side] = {}; });
+    return { backer_id: backerId || null, pn: pn || null, description: description || null, lines };
+  }
+
+  function hwWsBuild(rows) {
+    const groups = [], extra = [];
+    (rows || []).slice().sort((a, b) => (a.sort_order - b.sort_order) || (a.id - b.id)).forEach(row => {
+      const data = { backer_id: row.backer_id || null, pn: row.pn || null, description: row.description || null, qty: String(parseFloat(row.qty)), notes: row.notes || null };
+      if (!HW_SIDES.some(([side]) => side === row.side) || !HW_SERIES.includes(row.series)) {
+        extra.push({ ...data, side: row.side, series: row.series, qty: parseFloat(row.qty) });
+        return;
+      }
+      // A repeated (backer, side, series) row gets its own group so nothing is merged away.
+      let group = groups.find(g => g.backer_id == data.backer_id && g.pn === data.pn && g.description === data.description && !g.lines[row.side][row.series]);
+      if (!group) { group = hwWsNewGroup(data.backer_id, data.pn, data.description); groups.push(group); }
+      group.lines[row.side][row.series] = { qty: data.qty, notes: data.notes };
+    });
+    return { groups, extra };
+  }
+
+  function hwWsCollect() {
+    const rows = [];
+    hwWs.groups.forEach(g => HW_SIDES.forEach(([side]) => HW_SERIES.forEach(series => {
+      const cell = g.lines[side][series];
+      if (!cell || cell.qty === '') return;
+      rows.push({ side, series, backer_id: g.backer_id, pn: g.pn, description: g.description, qty: parseFloat(cell.qty), notes: cell.notes });
+    })));
+    return rows.concat(hwWs.extra);
+  }
+
+  function hwWsSnapshot() { return JSON.stringify([hwWs.groups, hwWs.extra]); }
+  function hwWsIsDirty() { return hwWs.itemId !== null && hwWsSnapshot() !== hwWs.original; }
+
+  function hwWsLoad(itemId) {
+    const item = itemId ? hwFindItem(itemId) : null;
+    hwWs.itemId = item ? item.id : null;
+    Object.assign(hwWs, hwWsBuild(item?.backers));
+    hwWs.original = hwWsSnapshot();
+    hwWsRender();
+  }
+
+  function hwWsMarkSelectedRow() {
+    document.querySelectorAll('#hwlib-item-tbody tr.hwws-row').forEach(tr => tr.classList.toggle('table-active', tr.dataset.itemId == hwWs.itemId));
+  }
+
+  function hwWsSelect(itemId) {
+    if (itemId == hwWs.itemId) return true;
+    if (hwWsIsDirty() && !confirm(`Discard unsaved backer changes for "${hwFindItem(hwWs.itemId)?.name || 'this item'}"?`)) return false;
+    hwWsLoad(itemId);
+    hwWsMarkSelectedRow();
+    if (window.innerWidth < 1200) document.getElementById('hwws-panel').scrollIntoView({ behavior: 'smooth', block: 'start' });
+    return true;
+  }
+
+  // Called after the library reloads: keep unsaved edits, otherwise show the fresh data.
+  function hwWsRefresh() {
+    if (hwWs.itemId !== null && hwFindItem(hwWs.itemId) && hwWsIsDirty()) hwWsRender();
+    else hwWsLoad(hwWs.itemId);
+    hwWsMarkSelectedRow();
+  }
+
+  function hwWsFastenerSummary(backerId) {
+    const rows = hwFindBacker(backerId)?.fasteners || [];
+    return rows.map(r => `${parseFloat(r.qty)}× ${esc(hwFindFastener(r.fastener_id)?.pn || '?')}`).join(', ');
+  }
+
+  function hwWsGroupHtml(g, gi, manage) {
+    const disabled = manage ? '' : 'disabled';
+    const backer = g.backer_id ? hwFindBacker(g.backer_id) : null;
+    const options = hwBackers.map(b => `<option value="${b.id}" ${g.backer_id == b.id ? 'selected' : ''}>${esc(b.pn)} — ${esc(b.description || '')}</option>`).join('');
+    const usedBy = backer ? hwWsItemsUsing(backer.id).length : 0;
+    const fasteners = backer ? hwWsFastenerSummary(backer.id) : '';
+    const lines = HW_SIDES.map(([side, label]) => {
+      const cells = g.lines[side];
+      const filled = HW_SERIES.map(series => cells[series]).filter(c => c && c.qty !== '');
+      const notes = [...new Set(filled.map(c => c.notes || ''))];
+      const mixed = notes.length > 1;
+      return `
+        <tr>
+          <th class="text-muted fw-normal">${label}</th>
+          ${HW_SERIES.map(series => `<td><input type="number" step="0.001" min="0" class="form-control form-control-sm" aria-label="${label} ${series} quantity" placeholder="–"
+              value="${esc(cells[series]?.qty ?? '')}" oninput="hwWsSetQty(this, ${gi}, '${side}', '${series}')" onchange="hwWsRender()" ${disabled}></td>`).join('')}
+          <td><input type="text" class="form-control form-control-sm" aria-label="${label} notes" value="${esc(mixed ? '' : (notes[0] || ''))}"
+              placeholder="${mixed ? 'differs by series' : 'notes'}" title="${mixed ? esc(HW_SERIES.filter(x => cells[x]?.notes).map(x => `${x}: ${cells[x].notes}`).join('\n')) : ''}"
+              onchange="hwWsSetNotes(${gi}, '${side}', this.value)" ${disabled || (filled.length ? '' : 'disabled')}></td>
+          <td class="w-1">${manage ? `<button type="button" class="btn btn-sm btn-icon" title="Copy the Standard quantity to Thermal and Monumental" aria-label="Copy ${label} Standard quantity to the other series"
+              onclick="hwWsCopyStandard(${gi}, '${side}')" ${cells.Standard && cells.Standard.qty !== '' ? '' : 'disabled'}><i class="ti ti-arrow-bar-to-right"></i></button>` : ''}</td>
+        </tr>`;
+    }).join('');
+
     return `
-      <div class="row g-2 align-items-center mb-2 hwlib-item-backer-row">
-        <div class="col-md-2"><select class="form-select form-select-sm hwlib-ib-side"><option value="door" ${!row || row?.side === 'door' ? 'selected' : ''}>Door</option><option value="frame" ${row?.side === 'frame' ? 'selected' : ''}>Frame</option></select></div>
-        <div class="col-md-2"><select class="form-select form-select-sm hwlib-ib-series"><option value="Standard" ${!row || row?.series === 'Standard' ? 'selected' : ''}>Standard</option><option value="Thermal" ${row?.series === 'Thermal' ? 'selected' : ''}>Thermal</option><option value="Monumental" ${row?.series === 'Monumental' ? 'selected' : ''}>Monumental</option></select></div>
-        <div class="col-md-4"><select class="form-select form-select-sm hwlib-ib-backer"><option value="">— none —</option>${backerOptions}</select></div>
-        <div class="col-md-2"><input type="number" step="0.001" class="form-control form-control-sm hwlib-ib-qty" placeholder="qty" value="${row?.qty ?? 1}"></div>
-        <div class="col-md-1"><input type="text" class="form-control form-control-sm hwlib-ib-notes" placeholder="notes" value="${esc(row?.notes || '')}"></div>
-        <div class="col-md-1"><button type="button" class="btn btn-sm btn-icon text-danger" onclick="this.closest('.hwlib-item-backer-row').remove()"><i class="ti ti-x"></i></button></div>
+      <div class="border rounded mb-3">
+        <div class="d-flex gap-2 align-items-center p-2 border-bottom">
+          <select class="form-select form-select-sm" aria-label="Backer" onchange="hwWsChangeBacker(${gi}, this.value)" ${disabled}>
+            <option value="">${g.pn ? 'No library backer' : '— select a backer —'}</option>${options}
+          </select>
+          ${backer && manage ? `<button type="button" class="btn btn-sm btn-outline-secondary text-nowrap" onclick="hwWsEditBacker(${backer.id})"><i class="ti ti-pencil me-1"></i>Edit backer</button>` : ''}
+          ${manage ? `<button type="button" class="btn btn-sm btn-icon text-danger" title="Remove from this item" aria-label="Remove backer from this item" onclick="hwWsRemoveGroup(${gi})"><i class="ti ti-trash"></i></button>` : ''}
+        </div>
+        ${g.pn || g.description ? `<div class="px-2 pt-2 small"><span class="badge bg-azure-lt">override</span> ${esc([g.pn, g.description].filter(Boolean).join(' — '))}</div>` : ''}
+        <div class="table-responsive">
+          <table class="table table-borderless table-vcenter hwws-grid mb-0">
+            <thead><tr><th></th>${HW_SERIES.map(x => `<th>${x}</th>`).join('')}<th>Notes</th><th></th></tr></thead>
+            <tbody>${lines}</tbody>
+          </table>
+        </div>
+        ${backer ? `<div class="px-2 pb-2 small text-muted"><i class="ti ti-corner-down-right me-1"></i>Fasteners per backer: ${fasteners || 'none'} · used by ${usedBy} item${usedBy === 1 ? '' : 's'}</div>` : ''}
       </div>`;
   }
 
-  function hwItemAddBackerRow(row) {
-    document.getElementById('hwlib-item-backers').insertAdjacentHTML('beforeend', hwItemBackerRowHtml(row));
+  function hwWsRender() {
+    const panel = document.getElementById('hwws-panel');
+    const item = hwWs.itemId ? hwFindItem(hwWs.itemId) : null;
+    if (!item) {
+      panel.innerHTML = '<div class="card-body text-muted">Select an item to see and edit its backers.</div>';
+      return;
+    }
+    const manage = hwWsCanManage();
+    const scrollTop = panel.querySelector('.hwws-body')?.scrollTop || 0;
+    // Re-rendering replaces the inputs, so put focus back where it was.
+    const focusables = () => Array.from(panel.querySelectorAll('.hwws-body input, .hwws-body select'));
+    const focusIndex = focusables().indexOf(document.activeElement);
+    const missing = hwWsMissingSeries(hwWsCollect());
+    const subtitle = [hwFindCategory(item.category_id)?.name, item.pn, item.manufacturer].filter(Boolean).map(esc).join(' · ');
+
+    panel.innerHTML = `
+      <div class="card-header">
+        <div>
+          <h3 class="card-title">${esc(item.name)}</h3>
+          <div class="text-muted small">${subtitle}</div>
+        </div>
+        <div class="card-actions">
+          ${manage ? `<button type="button" class="btn btn-sm btn-outline-secondary" onclick="hwItemOpenModal(${item.id})"><i class="ti ti-pencil me-1"></i>Edit details</button>
+          <button type="button" class="btn btn-sm btn-icon text-danger" title="Delete item" aria-label="Delete item" onclick="hwItemDelete(${item.id})"><i class="ti ti-trash"></i></button>` : ''}
+        </div>
+      </div>
+      <div class="card-body hwws-body">
+        ${missing.length ? `<div class="alert alert-warning py-2">No backer on at least one side for <strong>${missing.join(', ')}</strong>. A link in that series won't get one on its parts list.</div>` : ''}
+        ${hwWs.groups.map((g, gi) => hwWsGroupHtml(g, gi, manage)).join('') || '<p class="text-muted">This item has no backers.</p>'}
+        ${manage ? `
+          <input type="search" class="form-control form-control-sm" id="hwws-add" placeholder="Add backer: search PN or description…" autocomplete="off"
+            oninput="hwWsSearchBackers(this.value)" onfocus="hwWsSearchBackers(this.value)">
+          <div class="list-group hwws-results mt-1" id="hwws-results"></div>` : ''}
+      </div>
+      ${manage ? `
+      <div class="card-footer d-flex gap-2 align-items-center">
+        <span class="me-auto small text-warning" id="hwws-dirty"></span>
+        <button type="button" class="btn btn-sm" id="hwws-discard" onclick="hwWsLoad(hwWs.itemId)">Discard</button>
+        <button type="button" class="btn btn-sm btn-primary" id="hwws-save" onclick="hwWsSave()">Save backers</button>
+      </div>` : ''}`;
+
+    panel.querySelector('.hwws-body').scrollTop = scrollTop;
+    if (focusIndex >= 0) focusables()[focusIndex]?.focus({ preventScroll: true });
+    hwWsUpdateDirty();
   }
 
-  function hwItemCollectBackers() {
-    return Array.from(document.querySelectorAll('.hwlib-item-backer-row')).map(row => ({
-      side: row.querySelector('.hwlib-ib-side').value,
-      series: row.querySelector('.hwlib-ib-series').value,
-      backer_id: row.querySelector('.hwlib-ib-backer').value || null,
-      qty: parseFloat(row.querySelector('.hwlib-ib-qty').value || 0),
-      notes: row.querySelector('.hwlib-ib-notes').value || null,
-    }));
+  function hwWsUpdateDirty() {
+    const label = document.getElementById('hwws-dirty');
+    if (!label) return;
+    const dirty = hwWsIsDirty();
+    label.textContent = dirty ? 'Unsaved changes' : '';
+    document.getElementById('hwws-save').disabled = !dirty || hwWs.saving;
+    document.getElementById('hwws-discard').disabled = !dirty || hwWs.saving;
   }
+
+  // Typing only updates the draft; the full re-render waits for `change` so the cursor isn't disturbed.
+  function hwWsSetQty(input, gi, side, series) {
+    const line = hwWs.groups[gi].lines[side];
+    const cell = line[series] || { qty: '', notes: null };
+    if (!line[series]) {
+      // A newly filled cell picks up the line's note when the other series agree on one.
+      const notes = [...new Set(HW_SERIES.map(x => line[x]).filter(c => c && c.qty !== '').map(c => c.notes))];
+      if (notes.length === 1) cell.notes = notes[0];
+      line[series] = cell;
+    }
+    cell.qty = input.value;
+    hwWsUpdateDirty();
+  }
+
+  function hwWsSetNotes(gi, side, value) {
+    Object.values(hwWs.groups[gi].lines[side]).forEach(cell => { cell.notes = value || null; });
+    hwWsRender();
+  }
+
+  function hwWsCopyStandard(gi, side) {
+    const line = hwWs.groups[gi].lines[side];
+    HW_SERIES.filter(x => x !== 'Standard').forEach(series => {
+      line[series] = { qty: line.Standard.qty, notes: line[series]?.notes ?? line.Standard.notes };
+    });
+    hwWsRender();
+  }
+
+  function hwWsChangeBacker(gi, backerId) {
+    // Picking a different backer drops any custom PN/description that belonged to the old one.
+    Object.assign(hwWs.groups[gi], { backer_id: backerId ? Number(backerId) : null, pn: null, description: null });
+    hwWsRender();
+  }
+
+  function hwWsRemoveGroup(gi) {
+    hwWs.groups.splice(gi, 1);
+    hwWsRender();
+  }
+
+  function hwWsSearchBackers(query) {
+    const box = document.getElementById('hwws-results');
+    if (!box) return;
+    const q = query.trim();
+    const used = new Set(hwWs.groups.map(g => Number(g.backer_id)));
+    const matches = hwBackers.filter(b => b.active && !used.has(b.id) && fdSearch.match(q, [b.pn, b.description].join(' ')));
+    box.innerHTML = matches.map(b => `
+        <button type="button" class="list-group-item list-group-item-action py-1" onclick="hwWsAddBacker(${b.id})"><strong>${esc(b.pn)}</strong> <span class="text-muted">${esc(b.description || '')}</span></button>`).join('')
+      + `<button type="button" class="list-group-item list-group-item-action py-1 text-primary" onclick="hwWsCreateBacker()"><i class="ti ti-plus me-1"></i>Create new backer${q ? ` “${esc(q)}”` : ''}</button>`;
+  }
+
+  function hwWsAddBacker(backerId) {
+    hwWs.groups.push(hwWsNewGroup(backerId));
+    document.getElementById('hwws-add').value = '';
+    document.getElementById('hwws-results').innerHTML = '';
+    hwWsRender();
+    const body = document.querySelector('#hwws-panel .hwws-body');
+    const added = body.querySelectorAll('.hwws-grid')[hwWs.groups.length - 1];
+    added?.querySelector('input')?.focus();
+  }
+
+  function hwWsCreateBacker() {
+    const q = document.getElementById('hwws-add').value.trim();
+    hwBackerOpenModal();
+    hwWs.addAfterCreate = hwWs.itemId;
+    document.getElementById('hwlib-backer-pn').value = q;
+  }
+
+  function hwWsEditBacker(backerId) { hwBackerOpenModal(backerId); }
+
+  async function hwWsSave() {
+    const inputs = Array.from(document.querySelectorAll('#hwws-panel .hwws-grid input[type=number]'));
+    const bad = inputs.find(el => !el.validity.valid && (el.validity.badInput || el.validity.rangeUnderflow));
+    if (bad) { showNotification('Quantities must be numbers of zero or more.', 'warning'); bad.focus(); return; }
+    for (const g of hwWs.groups) {
+      const filled = HW_SIDES.some(([side]) => HW_SERIES.some(series => (g.lines[side][series]?.qty ?? '') !== ''));
+      const name = hwWsRowPn(g);
+      if (!filled) { showNotification(`Enter a quantity for ${name || 'the new backer'}, or remove it.`, 'warning'); return; }
+      if (!g.backer_id && !g.pn) { showNotification('Select a backer, or remove the empty one.', 'warning'); return; }
+    }
+    const itemId = hwWs.itemId;
+    hwWs.saving = true;
+    hwWsUpdateDirty();
+    try {
+      await authenticatedFetch(`/config/hwlib-items/${itemId}/backers`, { method: 'PUT', body: JSON.stringify({ backers: hwWsCollect() }) });
+      hwWs.original = hwWsSnapshot();
+      await hwlibAdminInit();
+      showNotification('Backers saved', 'success');
+    } catch (err) {
+      showNotification(err.message, 'danger');
+    } finally {
+      hwWs.saving = false;
+      hwWsUpdateDirty();
+    }
+  }
+
+  // From the backer library's "Used by" list: jump to that item in the workspace.
+  function hwWsOpenItem(itemId) {
+    if (!hwWsSelect(itemId)) return;
+    document.querySelector('a[href="#hwlib-tab-items"]').click();
+    document.querySelector(`#hwlib-item-tbody tr[data-item-id="${itemId}"]`)?.scrollIntoView({ block: 'nearest' });
+  }
+
+  window.addEventListener('beforeunload', e => {
+    if (hwWsIsDirty()) { e.preventDefault(); e.returnValue = ''; }
+  });
 
   // ---- Item documents ----
   const HW_DOC_TYPES = { template: 'Template', instructions: 'Instructions', parts_manual: 'Parts manual', spec_sheet: 'Spec sheet', other: 'Other' };
@@ -2246,9 +2519,6 @@
     hwItemRenderValueInputs();
     hwItemRenderFunctionInputs(i);
 
-    document.getElementById('hwlib-item-backers').innerHTML = '';
-    (i?.backers || []).forEach(row => hwItemAddBackerRow(row));
-
     document.getElementById('hwlib-item-docs-new').style.display = id ? 'none' : '';
     document.getElementById('hwlib-item-docs-wrap').style.display = id ? '' : 'none';
     document.getElementById('hwlib-doc-file').value = '';
@@ -2295,11 +2565,10 @@
       await authenticatedFetch(`/config/hwlib-items/${itemId}/functions`, {
         method: 'PUT', body: JSON.stringify({ function_ids: hwItemCollectFunctions() }),
       });
-      await authenticatedFetch(`/config/hwlib-items/${itemId}/backers`, {
-        method: 'PUT', body: JSON.stringify({ backers: hwItemCollectBackers() }),
-      });
       hideModal(document.getElementById('hwlib-item-modal'));
       await hwlibAdminInit();
+      // A new item opens in the workspace, ready for its backers.
+      if (!id) hwWsSelect(Number(itemId));
     } catch (err) { showNotification(err.message, 'danger'); }
   });
 
@@ -2310,6 +2579,12 @@
   }
 
   // ---- Backers ----
+  function hwWsUsedByHtml(backerId) {
+    const items = hwWsItemsUsing(backerId);
+    if (!items.length) return '<span class="text-muted small">not used</span>';
+    return `<details><summary>${items.length} item${items.length === 1 ? '' : 's'}</summary>${items.map(i => `<a href="#" class="d-block small" onclick="event.preventDefault(); hwWsOpenItem(${i.id})">${esc(i.name)}</a>`).join('')}</details>`;
+  }
+
   function hwBackerRender() {
     const tbody = document.getElementById('hwlib-backer-tbody');
     tbody.innerHTML = hwtApply('backer', hwBackers).map(b => `
@@ -2317,12 +2592,13 @@
         <td>${esc(b.pn)}</td>
         <td class="text-muted small">${esc(b.description || '')}</td>
         <td>${(b.fasteners || []).length}</td>
+        <td>${hwWsUsedByHtml(b.id)}</td>
         <td>${b.active ? '<span class="badge bg-green-lt">active</span>' : '<span class="badge bg-secondary-lt">inactive</span>'}</td>
         <td class="text-end">
           <button type="button" class="btn btn-sm btn-icon" onclick="hwBackerOpenModal(${b.id})" data-permission="configurator.catalog.manage"><i class="ti ti-pencil"></i></button>
           <button type="button" class="btn btn-sm btn-icon text-danger" onclick="hwBackerDelete(${b.id})" data-permission="configurator.catalog.manage"><i class="ti ti-trash"></i></button>
         </td>
-      </tr>`).join('') || '<tr><td colspan="5" class="text-muted">No backers match.</td></tr>';
+      </tr>`).join('') || '<tr><td colspan="6" class="text-muted">No backers match.</td></tr>';
     applyActionPermissions();
   }
 
@@ -2352,6 +2628,7 @@
   }
 
   function hwBackerOpenModal(id) {
+    hwWs.addAfterCreate = null;
     const b = id ? hwFindBacker(id) : null;
     document.getElementById('hwlib-backer-id').value = id || '';
     document.getElementById('hwlib-backer-pn').value = b?.pn || '';
@@ -2385,7 +2662,10 @@
         method: 'PUT', body: JSON.stringify({ fasteners: hwBackerCollectFasteners() }),
       });
       hideModal(document.getElementById('hwlib-backer-modal'));
+      const addToItem = hwWs.addAfterCreate;
+      hwWs.addAfterCreate = null;
       await hwlibAdminInit();
+      if (!id && addToItem !== null && addToItem === hwWs.itemId) hwWsAddBacker(Number(backerId));
     } catch (err) { showNotification(err.message, 'danger'); }
   });
 
