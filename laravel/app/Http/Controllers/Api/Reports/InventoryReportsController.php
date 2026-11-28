@@ -259,7 +259,7 @@ class InventoryReportsController extends Controller
                 'categories',
                 'supplier',
                 'transactions' => function ($query) {
-                    $query->where('type', 'shipment')
+                    $query->whereIn('type', InventoryTransaction::OUTBOUND_TYPES)
                         ->orderBy('transaction_date', 'desc')
                         ->limit(1);
                 },
@@ -281,7 +281,8 @@ class InventoryReportsController extends Controller
             $lastShipment = $product->transactions->first();
 
             $daysSinceLastUse = $lastShipment
-                ? Carbon::now()->diffInDays($lastShipment->transaction_date)
+                // Whole days since then (diffInDays is signed and fractional).
+                ? (int) $lastShipment->transaction_date->diffInDays(Carbon::now(), true)
                 : 999;
 
             // Use pack-based quantities and pricing if applicable
@@ -334,8 +335,8 @@ class InventoryReportsController extends Controller
         })->map(function ($dayTransactions, $date) {
             return [
                 'date' => $date,
-                'receipts' => $dayTransactions->where('type', 'receipt')->sum('quantity'),
-                'shipments' => abs($dayTransactions->where('type', 'shipment')->sum('quantity')),
+                'receipts' => round($dayTransactions->where('type', 'receipt')->sum('quantity'), 1),
+                'shipments' => round(abs($dayTransactions->whereIn('type', InventoryTransaction::OUTBOUND_TYPES)->sum('quantity')), 1),
                 'adjustments' => $dayTransactions->where('type', 'adjustment')->count(),
                 'cycle_counts' => $dayTransactions->where('type', 'cycle_count')->count(),
                 'total_transactions' => $dayTransactions->count(),
@@ -348,8 +349,8 @@ class InventoryReportsController extends Controller
         })->map(function ($categoryTransactions, $category) {
             return [
                 'category' => $category,
-                'receipts' => $categoryTransactions->where('type', 'receipt')->sum('quantity'),
-                'shipments' => abs($categoryTransactions->where('type', 'shipment')->sum('quantity')),
+                'receipts' => round($categoryTransactions->where('type', 'receipt')->sum('quantity'), 1),
+                'shipments' => round(abs($categoryTransactions->whereIn('type', InventoryTransaction::OUTBOUND_TYPES)->sum('quantity')), 1),
                 'transaction_count' => $categoryTransactions->count(),
             ];
         })->values();
@@ -358,8 +359,8 @@ class InventoryReportsController extends Controller
             'by_date' => $byDate,
             'by_category' => $byCategory,
             'summary' => [
-                'total_receipts' => $transactions->where('type', 'receipt')->sum('quantity'),
-                'total_shipments' => abs($transactions->where('type', 'shipment')->sum('quantity')),
+                'total_receipts' => round($transactions->where('type', 'receipt')->sum('quantity'), 1),
+                'total_shipments' => round(abs($transactions->whereIn('type', InventoryTransaction::OUTBOUND_TYPES)->sum('quantity')), 1),
                 'total_adjustments' => $transactions->where('type', 'adjustment')->count(),
                 'period_days' => $days,
             ],
@@ -1014,7 +1015,7 @@ class InventoryReportsController extends Controller
                 'total' => $dayTrans->count(),
                 'receipts' => $dayTrans->where('type', 'receipt')->sum('quantity'),
                 'shipments' => abs($dayTrans->where('type', 'shipment')->sum('quantity')),
-                'issues' => abs($dayTrans->whereIn('type', ['issue', 'job_issue'])->sum('quantity')),
+                'issues' => abs($dayTrans->whereIn('type', array_diff(InventoryTransaction::OUTBOUND_TYPES, ['shipment']))->sum('quantity')),
                 'adjustments' => $dayTrans->where('type', 'adjustment')->count(),
             ]];
         });

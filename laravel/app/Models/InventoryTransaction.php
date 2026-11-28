@@ -9,6 +9,9 @@ class InventoryTransaction extends Model
 {
     use HasFactory;
 
+    /** Types that take stock out to be used (stored as negative quantities). Count corrections are not usage. */
+    public const OUTBOUND_TYPES = ['issue', 'shipment', 'job_issue', 'fulfillment'];
+
     protected $fillable = [
         'product_id', 'type', 'quantity', 'quantity_before', 'quantity_after',
         'reference_number', 'reference_type', 'reference_id', 'business_job_id', 'notes',

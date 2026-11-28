@@ -48,7 +48,7 @@ class MaterialUsageReport
         $line = fn (int $productId, array $v) => [
             'product_id' => $productId,
             'sku' => $products[$productId]->sku ?? null,
-            'name' => $products[$productId]->name ?? null,
+            'name' => $products[$productId]->description ?? null,
             'finish' => $products[$productId]->finish ?? null,
             'stock_lengths' => round($v['lengths'], 2),
             'cuts' => $v['cuts'],

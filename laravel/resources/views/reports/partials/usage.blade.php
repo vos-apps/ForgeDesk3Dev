@@ -28,7 +28,7 @@
         <div class="col-md-3">
           <div class="card card-sm">
             <div class="card-body">
-              <div class="text-muted">Total Shipments</div>
+              <div class="text-muted">Total Used</div>
               <div class="h2 mb-0 text-danger" id="totalShipments">-</div>
             </div>
           </div>
@@ -66,7 +66,7 @@
                   <tr>
                     <th>Date</th>
                     <th class="text-end">Receipts</th>
-                    <th class="text-end">Shipments</th>
+                    <th class="text-end" title="Fulfillments, issues, job issues and shipments">Used</th>
                     <th class="text-end">Transactions</th>
                   </tr>
                 </thead>
@@ -82,7 +82,7 @@
                   <tr>
                     <th>Category</th>
                     <th class="text-end">Receipts</th>
-                    <th class="text-end">Shipments</th>
+                    <th class="text-end" title="Fulfillments, issues, job issues and shipments">Used</th>
                     <th class="text-end">Transactions</th>
                   </tr>
                 </thead>

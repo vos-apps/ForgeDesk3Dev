@@ -523,7 +523,7 @@ class Product extends Model
     /**
      * Recalculate average_daily_use from outbound transaction history.
      *
-     * Outbound types: issue, shipment, job_issue.
+     * Outbound types: InventoryTransaction::OUTBOUND_TYPES.
      * Quantities for these are stored as negative values in the DB.
      *
      * @param  int|array|null  $productIds  Specific product(s) to update, or null for all.
@@ -535,7 +535,7 @@ class Product extends Model
         $today = \Carbon\Carbon::today();
         $daysElapsed = max(1, $start->diffInDays($today));
 
-        $outboundTypes = ['issue', 'shipment', 'job_issue', 'fulfillment'];
+        $outboundTypes = InventoryTransaction::OUTBOUND_TYPES;
 
         // Sum absolute outbound quantities per product since the start date
         $query = DB::table('inventory_transactions')

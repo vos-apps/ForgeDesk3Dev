@@ -4,25 +4,16 @@
     <div class="card-header">
       <h3 class="card-title"><i class="ti ti-calendar-stats me-2"></i>Monthly Inventory Statement</h3>
       <div class="ms-auto d-flex gap-2">
+        @php($statementNow = now(\App\Services\CutFlow\CutStationStats::SHOP_TIMEZONE))
         <select class="form-select form-select-sm" id="statementMonth" onchange="loadMonthlyStatementReport()">
-          <option value="1">January</option>
-          <option value="2">February</option>
-          <option value="3">March</option>
-          <option value="4">April</option>
-          <option value="5">May</option>
-          <option value="6">June</option>
-          <option value="7">July</option>
-          <option value="8">August</option>
-          <option value="9">September</option>
-          <option value="10">October</option>
-          <option value="11">November</option>
-          <option value="12">December</option>
+          @foreach (range(1, 12) as $month)
+            <option value="{{ $month }}" @selected($month === $statementNow->month)>{{ \Carbon\Carbon::create(2000, $month, 1)->format('F') }}</option>
+          @endforeach
         </select>
         <select class="form-select form-select-sm" id="statementYear" onchange="loadMonthlyStatementReport()">
-          <option value="2024">2024</option>
-          <option value="2025">2025</option>
-          <option value="2026" selected>2026</option>
-          <option value="2027">2027</option>
+          @foreach (range(2024, $statementNow->year + 1) as $year)
+            <option value="{{ $year }}" @selected($year === $statementNow->year)>{{ $year }}</option>
+          @endforeach
         </select>
         <button class="btn btn-sm btn-outline-primary" onclick="exportMonthlyStatementPdf()">
           <i class="ti ti-file-type-pdf me-1"></i>PDF
@@ -132,6 +123,9 @@
 <script>
 window.ReportModules = window.ReportModules || {};
 
+// Stock is kept to one decimal: show it when there is one (rounding to whole numbers printed "-0").
+const statementQty = v => String(Math.round(Number(v || 0) * 10) / 10 || 0);
+
 // Monthly Inventory Statement Report
 async function loadMonthlyStatementReport() {
   try {
@@ -165,11 +159,11 @@ async function loadMonthlyStatementReport() {
             <td>${item.sku}</td>
             <td>${item.description}</td>
             <td>${item.category || '-'}</td>
-            <td class="text-end">${parseFloat(item.beginning_inventory_display).toFixed(0)}</td>
-            <td class="text-end text-success">${parseFloat(item.total_additions_display).toFixed(0)}</td>
-            <td class="text-end text-danger">${parseFloat(item.total_deductions_display).toFixed(0)}</td>
-            <td class="text-end">${parseFloat(item.ending_inventory_display).toFixed(0)}</td>
-            <td class="text-end ${changeClass}">${(netChange >= 0 ? '+' : '')}${netChange.toFixed(0)}</td>
+            <td class="text-end">${statementQty(item.beginning_inventory_display)}</td>
+            <td class="text-end text-success">${statementQty(item.total_additions_display)}</td>
+            <td class="text-end text-danger">${statementQty(item.total_deductions_display)}</td>
+            <td class="text-end">${statementQty(item.ending_inventory_display)}</td>
+            <td class="text-end ${changeClass}">${(netChange >= 0 ? '+' : '')}${statementQty(netChange)}</td>
             <td class="text-end">$${parseFloat(item.ending_value).toFixed(2)}</td>
           </tr>
         `;
@@ -181,19 +175,19 @@ async function loadMonthlyStatementReport() {
     additionsBody.innerHTML = `
       <tr>
         <td>Receipts</td>
-        <td class="text-end text-success">${parseFloat(response.summary.total_receipts).toFixed(0)}</td>
+        <td class="text-end text-success">${statementQty(response.summary.total_receipts)}</td>
       </tr>
       <tr>
         <td>Returns</td>
-        <td class="text-end text-success">${parseFloat(response.summary.total_returns).toFixed(0)}</td>
+        <td class="text-end text-success">${statementQty(response.summary.total_returns)}</td>
       </tr>
       <tr>
         <td>Job Material Transfers</td>
-        <td class="text-end text-success">${parseFloat(response.summary.total_job_material_transfers).toFixed(0)}</td>
+        <td class="text-end text-success">${statementQty(response.summary.total_job_material_transfers)}</td>
       </tr>
       <tr>
         <td>Positive Adjustments</td>
-        <td class="text-end text-success">${parseFloat(response.summary.total_adjustments_positive).toFixed(0)}</td>
+        <td class="text-end text-success">${statementQty(response.summary.total_adjustments_positive)}</td>
       </tr>
     `;
 
@@ -202,19 +196,19 @@ async function loadMonthlyStatementReport() {
     deductionsBody.innerHTML = `
       <tr>
         <td>Shipments</td>
-        <td class="text-end text-danger">${parseFloat(response.summary.total_shipments).toFixed(0)}</td>
+        <td class="text-end text-danger">${statementQty(response.summary.total_shipments)}</td>
       </tr>
       <tr>
         <td>Job Issues</td>
-        <td class="text-end text-danger">${parseFloat(response.summary.total_job_issues).toFixed(0)}</td>
+        <td class="text-end text-danger">${statementQty(response.summary.total_job_issues)}</td>
       </tr>
       <tr>
         <td>Issues</td>
-        <td class="text-end text-danger">${parseFloat(response.summary.total_issues).toFixed(0)}</td>
+        <td class="text-end text-danger">${statementQty(response.summary.total_issues)}</td>
       </tr>
       <tr>
         <td>Negative Adjustments</td>
-        <td class="text-end text-danger">${parseFloat(response.summary.total_adjustments_negative).toFixed(0)}</td>
+        <td class="text-end text-danger">${statementQty(response.summary.total_adjustments_negative)}</td>
       </tr>
     `;
 

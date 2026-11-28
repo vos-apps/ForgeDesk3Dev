@@ -120,7 +120,7 @@ function renderReorderTable(page = 1) {
         <td>${escapeHtml(item.description)}</td>
         <td>${item.supplier || '-'}</td>
         <td class="text-end">${item.available}</td>
-        <td class="text-end">${item.reorder_point}</td>
+        <td class="text-end">${item.reorder_point ?? '-'}</td>
         <td class="text-end text-danger">${item.shortage}</td>
         <td class="text-end"><strong>${item.recommended_order_qty}</strong></td>
         <td class="text-end">${formatCurrency(item.recommended_order_value)}</td>

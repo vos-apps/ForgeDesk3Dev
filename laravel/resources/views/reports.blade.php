@@ -88,6 +88,63 @@ function filterReportMenu(query) {
   });
 }
 
+// ============================================
+// Downloads (the CSV / PDF buttons on the report cards)
+// ============================================
+// A download uses the same filters as the report on screen: query parameter => the control that holds it.
+const REPORT_FILTERS = {
+  velocity: { days: 'velocityDays' },
+  obsolete: { inactive_days: 'obsoleteDays' },
+  usage_analytics: { days: 'usageDays' },
+  monthly_statement: { month: 'statementMonth', year: 'statementYear' },
+  joints_completed: { start_date: 'jointsStartDate', end_date: 'jointsEndDate' },
+  job_status_summary: { status: 'jobStatusFilter' },
+};
+
+function reportFilterQuery(type) {
+  const params = new URLSearchParams();
+  Object.entries(REPORT_FILTERS[type.replace(/-/g, '_')] || {}).forEach(([param, id]) => {
+    const value = document.getElementById(id)?.value;
+    if (value) params.set(param, value);
+  });
+  return params.toString();
+}
+
+async function downloadReport(url, accept, filename) {
+  try {
+    const response = await fetch(url, { credentials: 'include', headers: { 'Accept': accept } });
+    if (!response.ok) {
+      throw new Error(response.status === 403 ? 'You do not have permission to export reports.' : `Export failed (${response.status}).`);
+    }
+    const downloadUrl = URL.createObjectURL(await response.blob());
+    const a = document.createElement('a');
+    a.href = downloadUrl;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(downloadUrl), 60000);
+  } catch (error) {
+    console.error('Error exporting report:', error);
+    showNotification(error.message || 'Could not export the report', 'danger');
+  }
+}
+
+const reportFileDate = () => new Date().toISOString().slice(0, 10);
+
+// type is the report's CSV key in config/reports.php.
+function exportReport(type) {
+  const query = reportFilterQuery(type);
+  return downloadReport(`${API_BASE}/reports/export?type=${type}${query ? '&' + query : ''}`, 'text/csv', `${type}-${reportFileDate()}.csv`);
+}
+
+// path is the report's PDF route: /reports/{path}/pdf.
+function exportReportPdf(path) {
+  const query = reportFilterQuery(path);
+  showNotification('Generating PDF report...', 'info');
+  return downloadReport(`${API_BASE}/reports/${path}/pdf${query ? '?' + query : ''}`, 'application/pdf', `${path}-${reportFileDate()}.pdf`);
+}
+
 // Refresh all visible reports
 function refreshAllReports() {
   if (currentReport) {
@@ -106,6 +163,8 @@ const reportSortState = {
   velocity: { sortBy: 'sku', sortDir: 'asc' },
   reorder: { sortBy: 'sku', sortDir: 'asc' },
   obsolete: { sortBy: 'sku', sortDir: 'asc' },
+  sofSavings: { sortBy: 'job_number', sortDir: 'asc' },
+  missingImages: { sortBy: 'sku', sortDir: 'asc' },
   inventory: { sortBy: 'part_number', sortDir: 'asc' }
 };
 const reportSearchState = {
@@ -114,6 +173,8 @@ const reportSearchState = {
   velocity: '',
   reorder: '',
   obsolete: '',
+  sofSavings: '',
+  missingImages: '',
   inventory: ''
 };
 
@@ -201,6 +262,8 @@ function renderReportByName(reportName, page) {
     case 'velocity': renderVelocityTable(page); break;
     case 'reorder': renderReorderTable(page); break;
     case 'obsolete': renderObsoleteTable(page); break;
+    case 'sofSavings': renderSofSavingsTable(page); break;
+    case 'missingImages': renderMissingImagesTable(page); break;
     case 'inventory': renderInventoryTable(page); break;
   }
 }

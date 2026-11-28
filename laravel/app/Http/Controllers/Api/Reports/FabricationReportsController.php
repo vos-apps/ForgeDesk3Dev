@@ -198,7 +198,7 @@ class FabricationReportsController extends Controller
                 $item['priority'] ?? '',
                 $item['due_date'] ?? '',
                 $item['days_until_due'] ?? '',
-                implode(', ', $item['assigned_users']),
+                collect($item['assigned_users'])->implode(', '),
                 $item['elevation_count'].'/'.$item['elevations_complete_count'],
                 $item['open_steps_count'],
                 $item['hours_remaining'] ?? '',
