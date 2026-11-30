@@ -37,6 +37,17 @@ const STATUS = {
 const statusChip = (s) => { const [t, c] = STATUS[s] || [s, '']; return `<span class="chip ${c}">${esc(t)}</span>`; };
 const METER_LABEL = { odometer_miles: 'Odometer (miles)', engine_hours: 'Engine hours' };
 const APP_VERSION = '2.0';
+// Filled in when the image is built (see Dockerfile), so it describes the code this phone has loaded.
+// All empty when run from source.
+const BUILD = { date: '', tag: '', commit: '' };
+
+/** "Released" for a published release, "Built" for a manual image build. */
+function buildRows() {
+  if (!BUILD.date) return '';
+  const day = new Date(BUILD.date).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
+  return `<dt>${BUILD.tag ? 'Released' : 'Built'}</dt><dd>${esc(day)}</dd>
+        <dt>Build</dt><dd>${esc([BUILD.tag, BUILD.commit].filter(Boolean).join(' · '))}</dd>`;
+}
 
 // Inline icons (stroke, currentColor) so nothing depends on emoji fonts or external assets.
 const ICON_PATHS = {
@@ -1160,7 +1171,8 @@ function viewMe() {
       <dl class="kv">
         <dt>Connection</dt><dd>${state.online ? 'Online' : 'Offline'}</dd>
         <dt>Data updated</dt><dd>${state.syncedAt ? esc(ago(state.syncedAt)) : 'never'}</dd>
-        <dt>Version</dt><dd>${APP_VERSION}</dd></dl>
+        <dt>Version</dt><dd>${APP_VERSION}</dd>
+        ${buildRows()}</dl>
       <button class="btn" id="refresh" style="margin-top:14px">${icon('refresh')} Refresh now</button>
     </div>
     ${q.length ? `<div class="card"><h2>On this phone</h2><ul class="list">${q.map((r) => `

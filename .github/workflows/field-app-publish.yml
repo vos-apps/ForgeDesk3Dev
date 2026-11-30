@@ -43,10 +43,18 @@ jobs:
             type=semver,pattern={{version}}
             type=semver,pattern={{major}}.{{minor}}
             type=raw,value=latest
+      # A published release carries its own date; a manual run is stamped with the time of the build.
+      - name: Build date
+        id: stamp
+        run: echo "date=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_OUTPUT"
       - uses: docker/build-push-action@v5
         with:
           context: ${{ matrix.context }}
           push: true
+          build-args: |
+            BUILD_DATE=${{ github.event.release.published_at || steps.stamp.outputs.date }}
+            RELEASE_TAG=${{ github.event.release.tag_name }}
+            BUILD_COMMIT=${{ github.sha }}
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha,scope=${{ matrix.name }}

@@ -3,8 +3,8 @@
 Images are built by GitHub Actions (`.github/workflows/field-app-publish.yml`) whenever a release is
 published, and pushed to GHCR:
 
-- `ghcr.io/jkweks/forgedesk-field-app`
-- `ghcr.io/jkweks/forgedesk-field-db`
+- `ghcr.io/vos-apps/forgedesk-field-app`
+- `ghcr.io/vos-apps/forgedesk-field-db`
 
 Tags: `latest`, the full version (`1.2.3`) and `major.minor` (`1.2`).
 

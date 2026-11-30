@@ -10,7 +10,7 @@ name: forgedesk-field
 
 services:
   db:
-    image: ghcr.io/jkweks/forgedesk-field-db:${FIELD_IMAGE_TAG:-latest}
+    image: ghcr.io/vos-apps/forgedesk-field-db:${FIELD_IMAGE_TAG:-latest}
     restart: unless-stopped
     environment:
       POSTGRES_USER: fieldadmin
@@ -31,7 +31,7 @@ services:
       retries: 20
 
   app:
-    image: ghcr.io/jkweks/forgedesk-field-app:${FIELD_IMAGE_TAG:-latest}
+    image: ghcr.io/vos-apps/forgedesk-field-app:${FIELD_IMAGE_TAG:-latest}
     restart: unless-stopped
     depends_on:
       db:
