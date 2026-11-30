@@ -82,6 +82,9 @@ docker compose exec app node scripts/user.js signout me@x.com  # end someone's s
 
 Display names in ForgeDesk's inbox come from the ForgeDesk user's name. Sessions last 30 days and renew while a phone is in use.
 
+**Upgrading an existing install for work orders and elevations on shipments (contract v7):** run this before deploying the new app release:
+`docker compose exec -T db psql -U fieldadmin -d fieldapp -v ON_ERROR_STOP=1 < db/upgrades/006-shipment-work-orders.sql`
+
 **Upgrading an existing install from the earlier local-users version:**
 `docker compose exec -T db psql -U fieldadmin -d fieldapp -v ON_ERROR_STOP=1 < db/upgrades/002-forgedesk-users.sql`
 (this drops the old local crew logins; re-create those people in ForgeDesk).

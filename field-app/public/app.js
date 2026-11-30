@@ -530,6 +530,19 @@ function viewTrip(number) {
   }));
 }
 
+// ---- work orders and elevations on a shipment ---------------------------------------------
+// A snapshot saved before this release has no work_orders, hence the fallbacks.
+const woTags = (sh) => (sh.work_orders || []).map((w) => w.tag).join(', ');
+
+function workOrdersHtml(sh) {
+  const list = sh.work_orders || [];
+  if (!list.length) return '';
+  return list.map((w) => `<div class="card flush"><h2 style="padding-top:12px;margin:0">${esc([w.tag, w.job_number].filter(Boolean).join(' · '))}</h2>
+    <ul class="list">${w.elevations.map((e) => `<li><div class="item"><div class="grow"><strong>${esc(e.tag)}</strong>
+      <div class="small muted">${esc([e.type, e.quantity ? `Qty ${e.quantity}` : ''].filter(Boolean).join(' · '))}</div></div>${e.partial ? '<span class="chip warn">Partial</span>' : ''}</div></li>`).join('')
+      || '<li><div class="item muted small">No elevations listed for this shipment.</div></li>'}</ul></div>`).join('');
+}
+
 function shipRow(sh, href, chipHtml) {
   const late = sh.ship_date && sh.ship_date < todayStr() && sh.status !== 'shipped';
   const tone = late ? 'bad' : sh.status === 'shipped' ? 'warn' : sh.status === 'pre_check_done' ? 'ok' : '';
@@ -537,7 +550,8 @@ function shipRow(sh, href, chipHtml) {
     <span class="avatar ${tone}">${icon(sh.status === 'shipped' ? 'truck' : sh.status === 'pre_check_done' ? 'check' : 'box')}</span>
     <div class="grow">
     <div><span class="num">${esc(sh.shipment_number)}</span> ${esc(sh.job_label || 'No job')}</div>
-    <div class="small muted">${esc([sh.ship_date ? prettyDate(sh.ship_date) : 'No date', sh.destination, sh.loads].filter(Boolean).join(' · '))}</div></div>
+    <div class="small muted">${esc([sh.ship_date ? prettyDate(sh.ship_date) : 'No date', sh.destination, sh.loads].filter(Boolean).join(' · '))}</div>
+    ${woTags(sh) ? `<div class="small"><strong>${esc(woTags(sh))}</strong></div>` : ''}</div>
     ${chipHtml ?? shipChip(sh.status)}</a></li>`;
 }
 
@@ -855,6 +869,7 @@ function viewShipmentCheck(number, phase) {
   $app.innerHTML = `
     ${topbar(pre ? 'Pre-shipment check' : 'Delivery inspection', back, '', `${sh.shipment_number} · ${sh.job_label || ''}`)}${statusBanner()}
     ${sh.destination ? `<p class="muted small" style="margin-top:0">${esc(sh.destination)}</p>` : ''}
+    ${workOrdersHtml(sh)}
     <form id="f" novalidate>
       ${groups.map((g) => `<div class="card"><div class="row"><h2 class="grow" style="margin:0">${esc(g.type_name)}</h2></div>
         ${g.items.map(deliveryItemHtml).join('')}</div>`).join('')}
@@ -933,6 +948,7 @@ function viewShipment(number) {
       ${sh.pickup_name || sh.dropoff_name ? `<button class="btn small" style="margin-top:12px" data-go="#/trip/${enc}">${icon('truck')} Addresses &amp; directions</button>` : ''}
       ${sh.carrier ? `<p class="small" style="margin:6px 0 0">Carrier / driver: ${esc(sh.carrier)}</p>` : ''}
     </div>
+    ${workOrdersHtml(sh)}
     <div class="actions">
       ${movable && canInspect() && !preDone && sh.pre_checklist?.length ? `<button class="btn primary" data-go="#/precheck/${enc}">Start pre-shipment check</button>` : ''}
       ${movable && preDone ? '<div class="banner ok">Pre-shipment check sent.</div>' : ''}

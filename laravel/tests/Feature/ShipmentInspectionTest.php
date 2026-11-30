@@ -83,6 +83,7 @@ class ShipmentInspectionTest extends TestCase
                 $t->double("{$p}_lat")->nullable();
                 $t->double("{$p}_lng")->nullable();
             }
+            $t->text('work_orders')->nullable();
             $t->boolean('is_active')->default(true);
             $t->string('synced_at')->nullable();
         });
@@ -285,6 +286,45 @@ class ShipmentInspectionTest extends TestCase
         $shipped->update(['status' => 'delivered']);
         $this->artisan('fleet:sync-out')->assertSuccessful();
         $this->assertEquals(0, DB::connection('fieldsync')->table('fa_shipments')->where('shipment_number', $shipped->shipment_number)->value('is_active'));
+    }
+
+    /** A draft carrying one of a work order's two elevations, tagged partial. */
+    private function workOrderShipment(): Shipment
+    {
+        $job = BusinessJob::create(['job_number' => '2001', 'job_name' => 'Tower', 'status' => 'active']);
+        $wo = \App\Models\FdWorkOrder::create(['business_job_id' => $job->id, 'release_number' => 1, 'release_code' => '1B']);
+        $s = Shipment::where('work_order_id', $wo->id)->sole();
+        $on = \App\Models\FdWoElevation::create(['work_order_id' => $wo->id, 'elevation_tag' => 'E1', 'quantity' => 2]);
+        $off = \App\Models\FdWoElevation::create(['work_order_id' => $wo->id, 'elevation_tag' => 'E2', 'quantity' => 1]);
+        $s->elevations()->detach($off->id);
+        $s->elevations()->updateExistingPivot($on->id, ['partial' => true, 'partial_note' => 'office only']);
+
+        return $s;
+    }
+
+    public function test_work_orders_and_the_elevations_on_the_load_are_published_and_refreshed(): void
+    {
+        $s = $this->workOrderShipment();
+        $published = fn () => json_decode(DB::connection('fieldsync')->table('fa_shipments')->where('shipment_number', $s->shipment_number)->value('work_orders'), true);
+
+        $this->artisan('fleet:sync-out')->assertSuccessful();
+        $this->assertSame([['tag' => 'WO 1B', 'job_number' => '2001', 'elevations' => [
+            ['tag' => 'E1', 'type' => null, 'quantity' => 2, 'partial' => true],
+        ]]], $published());
+
+        $s->elevations()->detach();
+        $this->artisan('fleet:sync-out')->assertSuccessful();
+        $this->assertSame([], $published()[0]['elevations']);
+    }
+
+    public function test_a_field_db_without_the_work_orders_column_still_syncs(): void
+    {
+        DB::connection('fieldsync')->getSchemaBuilder()->table('fa_shipments', fn ($t) => $t->dropColumn('work_orders'));
+        $s = $this->workOrderShipment();
+
+        $this->artisan('fleet:sync-out')->assertSuccessful();
+
+        $this->assertSame(1, DB::connection('fieldsync')->table('fa_shipments')->where('shipment_number', $s->shipment_number)->count());
     }
 
     public function test_jobs_types_and_user_permissions_are_published(): void

@@ -105,6 +105,11 @@ test('shipments: only open ones are published; delivery inspections accepted wit
   assert.deepEqual(json.shipments.map((x) => x.shipment_number), ['SHP-00001']);
   assert.equal(json.shipments[0].checklist[0].items[0].id, 7);
   assert.equal(json.shipments[0].ship_date, '2026-10-30');
+  assert.deepEqual(json.shipments[0].work_orders, []);
+
+  const workOrders = [{ tag: 'WO 1B', job_number: 'A-1', elevations: [{ tag: 'E1', type: 'Storefront', quantity: 2, partial: false }] }];
+  await admin.query("UPDATE fa_shipments SET work_orders = $1 WHERE shipment_number = 'SHP-00001'", [JSON.stringify(workOrders)]);
+  assert.deepEqual((await call('/api/bootstrap', { cookie })).json.shipments[0].work_orders, workOrders);
 
   const id = uuid();
   const body = { submission_uuid: id, kind: 'shipment_inspection', asset_number: 'SHP-00001', payload: { items: [{ item_id: 7, value: 'fail', comment: 'cracked', photos: [0] }] },

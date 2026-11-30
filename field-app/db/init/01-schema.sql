@@ -44,6 +44,8 @@ CREATE TABLE fa_shipments (
   dropoff_address text,
   dropoff_lat     double precision,
   dropoff_lng     double precision,
+  work_orders     text NOT NULL DEFAULT '[]',          -- contract v7, JSON: [{"tag":"WO 1","job_number":"...",
+                                                       --   "elevations":[{"tag":"E1","type":"...","quantity":2,"partial":false}]}]
   is_active       boolean NOT NULL DEFAULT true,
   synced_at       timestamp
 );

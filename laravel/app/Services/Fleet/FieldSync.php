@@ -19,6 +19,7 @@ use Carbon\Carbon;
 use Illuminate\Database\Connection;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Validation\ValidationException;
@@ -134,7 +135,13 @@ class FieldSync
     private function publishShipments(Connection $remote): int
     {
         $now = now()->toDateTimeString();
-        $rows = Shipment::with(['jobs:id,job_number,job_name', 'loads.type:id,name', 'pickupLocation:id,name', 'dropoffLocation:id,name'])->whereIn('status', Shipment::OPEN_STATUSES)->where('pickup_by_others', false)->get()
+        // A field DB that predates contract v7 has no work_orders column: publish everything else until it is upgraded.
+        $withWorkOrders = $remote->getSchemaBuilder()->hasColumn('fa_shipments', 'work_orders');
+        if (! $withWorkOrders) {
+            Log::warning('Field DB has no fa_shipments.work_orders column: run field-app/db/upgrades/006-shipment-work-orders.sql to show work orders on phones.');
+        }
+        $rows = Shipment::with(['jobs:id,job_number,job_name', 'loads.type:id,name', 'pickupLocation:id,name', 'dropoffLocation:id,name',
+            'workOrder.businessJob:id,job_number', 'elevations.elevationType:id,name', 'elevations.workOrder.businessJob:id,job_number'])->whereIn('status', Shipment::OPEN_STATUSES)->where('pickup_by_others', false)->get()
             ->map(fn (Shipment $s) => [
                 'shipment_number' => $s->shipment_number,
                 'job_label' => $s->jobLabel(),
@@ -155,17 +162,42 @@ class FieldSync
                 'checklist' => json_encode($this->shipments->checklist($s, 'post')),
                 'is_active' => true,
                 'synced_at' => $now,
-            ])->all();
+            ] + ($withWorkOrders ? ['work_orders' => json_encode($this->shipmentWorkOrders($s))] : []))->all();
 
-        $remote->transaction(function () use ($remote, $rows) {
+        $updated = ['job_label', 'destination', 'carrier', 'pickup_name', 'pickup_address', 'pickup_lat', 'pickup_lng', 'dropoff_name', 'dropoff_address', 'dropoff_lat', 'dropoff_lng', 'ship_date', 'status', 'loads', 'pre_checklist', 'checklist', 'is_active', 'synced_at'];
+        if ($withWorkOrders) {
+            $updated[] = 'work_orders';
+        }
+
+        $remote->transaction(function () use ($remote, $rows, $updated) {
             foreach (array_chunk($rows, 200) as $chunk) {
-                $remote->table('fa_shipments')->upsert($chunk, ['shipment_number'],
-                    ['job_label', 'destination', 'carrier', 'pickup_name', 'pickup_address', 'pickup_lat', 'pickup_lng', 'dropoff_name', 'dropoff_address', 'dropoff_lat', 'dropoff_lng', 'ship_date', 'status', 'loads', 'pre_checklist', 'checklist', 'is_active', 'synced_at']);
+                $remote->table('fa_shipments')->upsert($chunk, ['shipment_number'], $updated);
             }
             $remote->table('fa_shipments')->whereNotIn('shipment_number', array_column($rows, 'shipment_number'))->update(['is_active' => false]);
         });
 
         return count($rows);
+    }
+
+    /**
+     * The shipment's work orders (the one it was created for, plus any with elevations on the load), each with
+     * the elevations on this shipment. The partial note stays in ForgeDesk; only the flag is published.
+     */
+    private function shipmentWorkOrders(Shipment $s): array
+    {
+        $onLoad = $s->elevations->groupBy('work_order_id');
+
+        return collect([$s->workOrder])->concat($s->elevations->pluck('workOrder'))->filter()->unique('id')
+            ->map(fn ($wo) => [
+                'tag' => $wo->release_token,
+                'job_number' => $wo->businessJob?->job_number,
+                'elevations' => $onLoad->get($wo->id, collect())->map(fn ($e) => [
+                    'tag' => $e->elevation_tag ?: '#'.$e->id,
+                    'type' => $e->elevationType?->name,
+                    'quantity' => $e->quantity,
+                    'partial' => (bool) $e->pivot->partial,
+                ])->values()->all(),
+            ])->values()->all();
     }
 
     /** Job number + name of jobs still in play, so the phone can tag a new shipment. Nothing else about a job leaves. */
@@ -407,7 +439,7 @@ class FieldSync
         return ['ingested', null, ['shipment_inspection', $inspection->id]];
     }
 
-    /** Bug / feature / note from an administrator on the phone, into the development tracker (contract v6). */
+    /** Bug / feature / note from an administrator on the phone, into the development tracker (contract v7). */
     private function ingestDevReport(object $row, array $p): array
     {
         $id = (int) ($row->submitted_by_user_id ?? 0);

@@ -221,3 +221,16 @@ tracker (Development page). Additive: no field-DB schema change, no new tables o
 
 - A completed (non-failed) `shipment_precheck` now sets the shipment straight to `shipped` in ForgeDesk (no separate "mark shipped" step; `shipment_ship` is still accepted for shipments left in `pre_check_done`). The phone sees `shipped` on the next publish.
 - A `shipment_inspection` (delivery) no longer closes the shipment: ForgeDesk sets `awaiting_verification`, which is **not published** to `fa_shipments`, so it drops off the phone. The office verifies it in ForgeDesk (final status `delivered` / `delivered_issues`) and attaches signed tickets there; nothing about verification or tickets reaches the field DB.
+
+## Work orders and elevations on shipments (v7)
+
+Existing field databases are upgraded with `field-app/db/upgrades/006-shipment-work-orders.sql`, run **before** deploying the matching field app release. ForgeDesk checks for the column on each publish, so it can be deployed in either order relative to the database: without the column it publishes everything else and logs a warning.
+
+`fa_shipments` gains `work_orders text NOT NULL DEFAULT '[]'`, published by ForgeDesk (read-only for the field app). It lists the work order the shipment was created for, plus any others with elevations on the load; each carries only the elevations **on that shipment**:
+
+```json
+[{"tag":"WO 1B","job_number":"2001","elevations":[{"tag":"E1","type":"Storefront","quantity":2,"partial":false}]}]
+```
+
+An elevation without a tag is published as `#<id>`. Partial-delivery notes are not published, only the flag. Submission payloads are unchanged: the phone reports against the shipment number, and ForgeDesk already holds that shipment's work orders and elevations. Shipments created from the phone have `[]`.
+
