@@ -232,6 +232,45 @@ class WorkOrderShipmentService
         return $target;
     }
 
+    /**
+     * When a shipment leaves, elevations of its work order(s) that are on no shipment (and not delivered) go on a
+     * follow-up: the work order's open draft if it has one, otherwise a new unscheduled one. Partial elevations are
+     * left to carryOverPartials(). Exempt jobs get no automatic draft here either.
+     */
+    public function scheduleRemaining(Shipment $source, ?int $userId = null): void
+    {
+        DB::transaction(function () use ($source, $userId) {
+            $woIds = $source->elevations()->pluck('fd_wo_elevations.work_order_id')->push($source->work_order_id)->filter()->unique();
+
+            foreach (FdWorkOrder::with('businessJob')->whereIn('id', $woIds)->orderBy('id')->get() as $wo) {
+                if (self::jobIsExempt($wo->businessJob)) {
+                    continue;
+                }
+                $elevations = FdWoElevation::with('elevationType')->where('work_order_id', $wo->id)->orderBy('id')->get();
+                $states = $this->states($elevations->pluck('id'));
+                $remaining = $elevations->filter(fn ($e) => $states[$e->id]['state'] === 'unscheduled');
+                if ($remaining->isEmpty()) {
+                    continue;
+                }
+
+                // Not a pre-checked shipment: its check would not cover what is added.
+                $target = Shipment::where('work_order_id', $wo->id)->where('status', 'draft')->where('id', '!=', $source->id)->orderBy('id')->first();
+                if (! $target) {
+                    $target = $this->split($source, [], $userId);
+                    // A load can carry other work orders: their follow-up belongs to them and their job.
+                    if ((int) $source->work_order_id !== $wo->id) {
+                        $target->update(['work_order_id' => $wo->id, 'destination' => $wo->businessJob?->site_address ?: $source->destination, 'custom_jobs' => null]);
+                        $target->jobs()->sync(array_filter([$wo->business_job_id]));
+                    }
+                }
+                $target->elevations()->syncWithoutDetaching($remaining->pluck('id')->all());
+                foreach ($remaining as $elevation) {
+                    $this->ensureDefaultCategory($target, $elevation);
+                }
+            }
+        });
+    }
+
     /** "Trip n of m" for shipments of the same work order (cancelled ones don't count). */
     public function tripLabels(Collection $shipments): array
     {

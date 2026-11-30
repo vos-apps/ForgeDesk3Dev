@@ -33,6 +33,18 @@ class Shipment extends Model
                 $s->queue_position = null;
             }
         });
+
+        // Here rather than in a controller: shipping happens from the office, a pre-check, a pickup and the field app.
+        static::updated(function (Shipment $s) {
+            if ($s->wasChanged('status') && in_array($s->status, ['shipped', 'picked_up'], true)
+                && in_array($s->getOriginal('status'), \App\Services\Shipping\WorkOrderShipmentService::EDITABLE, true)) {
+                try {
+                    app(\App\Services\Shipping\WorkOrderShipmentService::class)->scheduleRemaining($s, auth()->id());
+                } catch (\Throwable $e) {
+                    \Illuminate\Support\Facades\Log::error('Failed to create follow-up shipment', ['shipment_id' => $s->id, 'message' => $e->getMessage()]);
+                }
+            }
+        });
     }
 
     /** Within-day order on the shipping queue: hand-sequenced first, then the rest by number. */

@@ -206,6 +206,92 @@ class ShipmentFlowTest extends TestCase
         $this->assertTrue($svc->states([$e1->id])[$e1->id]['partial_history']);
     }
 
+    // ---- follow-up for elevations left behind ----
+
+    private function ship(Shipment $s): void
+    {
+        $s->update(['status' => 'pre_check_done']);
+        $this->postJson("/api/v1/shipments/{$s->id}/ship")->assertOk();
+    }
+
+    public function test_shipping_without_every_elevation_creates_a_follow_up_with_the_rest(): void
+    {
+        $this->admin();
+        $wo = $this->wo();
+        $e1 = $this->elev($wo, 'E1');
+        $e2 = $this->elev($wo, 'E2');
+        $e3 = $this->elev($wo, 'E3');
+        $s = Shipment::where('work_order_id', $wo->id)->first();
+        $this->putJson("/api/v1/shipments/{$s->id}/elevations", ['elevation_ids' => [$e1->id]])->assertOk();
+
+        $this->ship($s);
+
+        $next = Shipment::where('work_order_id', $wo->id)->where('id', '!=', $s->id)->sole();
+        $this->assertSame('draft', $next->status);
+        $this->assertNull($next->ship_date);
+        $this->assertSame('1 Main St', $next->destination);
+        $this->assertSame([$wo->business_job_id], $next->jobs()->pluck('business_jobs.id')->all());
+        $this->assertEqualsCanonicalizing([$e2->id, $e3->id], $next->elevations()->pluck('fd_wo_elevations.id')->all());
+    }
+
+    public function test_no_follow_up_when_every_elevation_ships(): void
+    {
+        $this->admin();
+        $wo = $this->wo();
+        $this->elev($wo, 'E1');
+        $this->elev($wo, 'E2');
+
+        $this->ship(Shipment::where('work_order_id', $wo->id)->sole());
+
+        $this->assertSame(1, Shipment::where('work_order_id', $wo->id)->count());
+    }
+
+    public function test_the_rest_joins_an_existing_draft_and_planned_elevations_stay_put(): void
+    {
+        $this->admin();
+        $wo = $this->wo();
+        $e1 = $this->elev($wo, 'E1');
+        $e2 = $this->elev($wo, 'E2');
+        $e3 = $this->elev($wo, 'E3');
+        $s = Shipment::where('work_order_id', $wo->id)->first();
+        $planned = $this->postJson("/api/v1/shipments/{$s->id}/split", ['elevation_ids' => [$e2->id]])->assertCreated()->json('id');
+        $this->putJson("/api/v1/shipments/{$s->id}/elevations", ['elevation_ids' => [$e1->id]])->assertOk();
+
+        $this->ship($s);
+
+        $this->assertSame(2, Shipment::where('work_order_id', $wo->id)->count());
+        $this->assertEqualsCanonicalizing([$e2->id, $e3->id], Shipment::find($planned)->elevations()->pluck('fd_wo_elevations.id')->all());
+    }
+
+    public function test_pickup_creates_one_follow_up_and_repeating_it_adds_no_more(): void
+    {
+        $this->admin();
+        $wo = $this->wo();
+        $e1 = $this->elev($wo, 'E1');
+        $this->elev($wo, 'E2');
+        $s = Shipment::where('work_order_id', $wo->id)->first();
+        $this->putJson("/api/v1/shipments/{$s->id}/elevations", ['elevation_ids' => [$e1->id]])->assertOk();
+
+        $pickUp = fn () => $this->postJson("/api/v1/shipments/{$s->id}/picked-up", ['picked_up_by' => 'Sam'])->assertOk();
+        $pickUp();
+        $this->postJson("/api/v1/shipments/{$s->id}/reopen-pickup")->assertOk();
+        $pickUp();
+
+        $this->assertSame(2, Shipment::where('work_order_id', $wo->id)->count());
+    }
+
+    public function test_exempt_jobs_get_no_follow_up(): void
+    {
+        $this->admin();
+        $wo = $this->wo('3001');
+        $this->elev($wo, 'E1');
+        $s = Shipment::create(['shipment_number' => Shipment::nextNumber(), 'status' => 'draft', 'work_order_id' => $wo->id]);
+
+        $this->ship($s);
+
+        $this->assertSame(1, Shipment::count());
+    }
+
     // ---- previously delivered + partial carry-over ----
 
     public function test_previously_delivered_elevations_leave_open_shipments_and_read_as_delivered(): void
