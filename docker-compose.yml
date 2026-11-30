@@ -92,6 +92,9 @@ services:
       - DB_USERNAME=${DB_USERNAME:-forgedesk}
       - DB_PASSWORD=${DB_PASSWORD:-forgedesk_secure_password}
       - REDIS_HOST=redis
+      # Only the app container migrates; running it here too races app on a
+      # fresh DB ("column already exists"). Matches docker-compose.prod.yml.
+      - RUN_MIGRATIONS=false
     depends_on:
       - postgres
       - redis
