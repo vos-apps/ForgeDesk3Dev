@@ -180,8 +180,8 @@ class WorkOrderController extends Controller
             $number === '' => 'Enter the work order number.',
             ! preg_match('/^[A-Z0-9]{1,20}$/', $number) => 'The work order number can only contain letters and numbers (up to 20).',
             // Saving an unchanged number is always allowed.
-            $existing && strcasecmp($existing->release_token, 'WO'.$number) === 0 => null,
-            FdWorkOrder::numberTaken($businessJobId, $number, $existing?->id) => "WO{$number} already exists on this job.",
+            $existing && strcasecmp($existing->release_token, 'WO '.$number) === 0 => null,
+            FdWorkOrder::numberTaken($businessJobId, $number, $existing?->id) => "WO {$number} already exists on this job.",
             default => null,
         };
         if ($error) {

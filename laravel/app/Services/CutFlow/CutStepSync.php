@@ -108,11 +108,12 @@ class CutStepSync
         if (! $businessJob) {
             return null;
         }
-        $token = mb_strtoupper(trim($m[2]));
+        // Compared without spaces, so a list named "-WO6" still finds "WO 6".
+        $token = self::norm($m[2]);
         $workOrders = FdWorkOrder::where('business_job_id', $businessJob->id)->get();
         // Cut lists named before the WO tags still carry the old one.
-        $wo = $workOrders->first(fn ($w) => mb_strtoupper($w->release_token) === $token)
-            ?? $workOrders->first(fn ($w) => mb_strtoupper((string) $w->previous_release_token) === $token);
+        $wo = $workOrders->first(fn ($w) => self::norm($w->release_token) === $token)
+            ?? $workOrders->first(fn ($w) => self::norm($w->previous_release_token) === $token);
 
         return $wo?->id;
     }

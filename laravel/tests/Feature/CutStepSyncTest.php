@@ -100,8 +100,8 @@ class CutStepSyncTest extends TestCase
     public function test_unlinked_upload_is_tied_to_its_work_order_by_name(): void
     {
         $a = $this->elev('E1');
-        // plain CSV upload: no work_order_id, named "<job number>-<release token>" (release 2 => WO2)
-        $job = CutJob::create(['name' => '2001-WO2']);
+        // plain CSV upload: no work_order_id, named "<job number>-<release token>" (release 2 => WO 2)
+        $job = CutJob::create(['name' => '2001-WO 2']);
         $p = $this->part($job, 'E1', 1);
 
         $this->cut($p);
@@ -119,6 +119,7 @@ class CutStepSyncTest extends TestCase
         $this->wo->forceFill(['previous_release_token' => 'R2'])->save();
 
         $this->assertSame($this->wo->id, \App\Services\CutFlow\CutStepSync::workOrderIdFor(CutJob::create(['name' => '2001-R2'])));
+        $this->assertSame($this->wo->id, \App\Services\CutFlow\CutStepSync::workOrderIdFor(CutJob::create(['name' => '2001-WO2'])));
     }
 
     public function test_held_steps_are_not_auto_started_and_finished_ones_and_unmatched_phases_are_ignored(): void

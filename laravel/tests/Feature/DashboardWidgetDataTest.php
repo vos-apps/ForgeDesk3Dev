@@ -113,7 +113,7 @@ class DashboardWidgetDataTest extends TestCase
         // No saved preference: every column, in the Work Orders page's default order.
         $this->assertSame(array_keys(\App\Dashboard\WorkOrderColumns::COLUMNS), array_column($json['columns'], 'key'));
         $this->assertSame(['1', '2', '3'], array_map(fn ($r) => $r['cells']['priority'], $json['rows'])); // null priority falls back to list position
-        $this->assertSame('J1-WO'.\App\Models\FdWorkOrder::find($late->id)->release_number, $json['rows'][1]['cells']['release']);
+        $this->assertSame('J1-WO '.\App\Models\FdWorkOrder::find($late->id)->release_number, $json['rows'][1]['cells']['release']);
         $this->assertSame('bg-orange-lt', $json['rows'][0]['cells']['release']['class']); // on hold
         $this->assertSame('bg-red-lt', $json['rows'][1]['cells']['due']['class']);
         $this->assertSame('1/2 done', $json['rows'][1]['cells']['elevations']);

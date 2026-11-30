@@ -136,7 +136,7 @@ class ScheduleEntryTest extends TestCase
         $entry = $res->json('schedule_entries.0');
         $this->assertSame($this->bob->id, $entry['user_id']);
         $this->assertSame([1, 2], [$entry['start_quarter'], $entry['end_quarter']]);
-        $this->assertSame('Algoma (WO1)', $entry['label']);
+        $this->assertSame('Algoma (WO 1)', $entry['label']);
     }
 
     public function test_dashboard_week_widget_returns_bars_for_the_current_work_week(): void

@@ -2088,8 +2088,8 @@ function setMaterial(val) {
     patchWO('material_delivery', val);
 }
 
-// The number part of the "WO{number}" tag.
-function woNumber(wo) { return (wo.release_token || '').replace(/^WO/, ''); }
+// The number part of the "WO {number}" tag.
+function woNumber(wo) { return (wo.release_token || '').replace(/^WO /, ''); }
 
 async function saveReleaseCode(val) {
     if (!currentWO) return;

@@ -282,18 +282,18 @@ class FdWorkOrder extends Model
         return static::where('business_job_id', $businessJobId)
             ->when($exceptId, fn ($q) => $q->where('id', '!=', $exceptId))
             ->get()
-            ->contains(fn (self $w) => strcasecmp($w->release_token, 'WO'.$number) === 0);
+            ->contains(fn (self $w) => strcasecmp($w->release_token, 'WO '.$number) === 0);
     }
 
     /**
-     * The work order tag, "WO{number}". The number is `release_code`; rows created without one
+     * The work order tag, "WO {number}". The number is `release_code`; rows created without one
      * use release_number. Used to build the release label.
      */
     public function getReleaseTokenAttribute(): string
     {
         $code = trim((string) $this->release_code);
 
-        return 'WO'.($code !== '' ? $code : $this->release_number);
+        return 'WO '.($code !== '' ? $code : $this->release_number);
     }
 
     public function releaseLabel(): string

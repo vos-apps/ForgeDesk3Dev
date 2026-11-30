@@ -10,7 +10,7 @@ use Laravel\Sanctum\Sanctum;
 use Tests\TestCase;
 
 /**
- * A work order is tagged "WO{number}", where the number is entered when it is created.
+ * A work order is tagged "WO {number}", where the number is entered when it is created.
  */
 class WorkOrderReleaseCodeTest extends TestCase
 {
@@ -40,15 +40,15 @@ class WorkOrderReleaseCodeTest extends TestCase
 
     public function test_the_tag_is_wo_plus_the_number_and_numbering_need_not_start_at_one(): void
     {
-        $this->make('7')->assertCreated()->assertJsonPath('release_label', 'J-77-WO7');
-        $this->make('1r2')->assertCreated()->assertJsonPath('release_label', 'J-77-WO1R2');
+        $this->make('7')->assertCreated()->assertJsonPath('release_label', 'J-77-WO 7');
+        $this->make('1r2')->assertCreated()->assertJsonPath('release_label', 'J-77-WO 1R2');
     }
 
     public function test_a_typed_wo_prefix_is_not_doubled(): void
     {
         $this->make('wo-1b')->assertCreated()
             ->assertJsonPath('release_code', '1B')
-            ->assertJsonPath('release_label', 'J-77-WO1B');
+            ->assertJsonPath('release_label', 'J-77-WO 1B');
     }
 
     public function test_invalid_and_duplicate_numbers_are_rejected(): void
@@ -68,7 +68,7 @@ class WorkOrderReleaseCodeTest extends TestCase
         $this->patchJson("/api/v1/work-orders/{$id}", ['release_code' => '  '])->assertUnprocessable();
         $this->patchJson("/api/v1/work-orders/{$id}", ['release_code' => '5a'])->assertOk();
 
-        $this->assertSame('J-77-WO5A', $this->getJson("/api/v1/work-orders/{$id}")->json('release_label'));
+        $this->assertSame('J-77-WO 5A', $this->getJson("/api/v1/work-orders/{$id}")->json('release_label'));
         $this->assertSame('5A', FdWorkOrder::find($id)->release_code);
     }
 
@@ -77,7 +77,7 @@ class WorkOrderReleaseCodeTest extends TestCase
         $migration = require database_path('migrations/2026_11_30_000001_convert_work_order_tags_to_wo_numbers.php');
         $migration->down();
 
-        $cases = [null => 'WO1', 'R4' => 'WO4', 'WO6' => 'WO6', 'wo-12' => 'WO12', '1b' => 'WO1B', '1r2' => 'WO1R2', 'Rev C' => 'WOREVC'];
+        $cases = [null => 'WO 1', 'R4' => 'WO 4', 'WO6' => 'WO 6', 'wo-12' => 'WO 12', '1b' => 'WO 1B', '1r2' => 'WO 1R2', 'Rev C' => 'WO REVC'];
         $ids = [];
         foreach (array_keys($cases) as $i => $old) {
             $ids[$i] = FdWorkOrder::create(['business_job_id' => $this->job->id, 'release_number' => 1, 'release_code' => $old ?: null])->id;
