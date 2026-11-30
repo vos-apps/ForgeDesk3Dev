@@ -96,7 +96,7 @@ table were unused/being-replaced scaffolding, `AppSetting` is renamed
 
 ## Database
 
-- `docker exec forgedesk-prod_postgres psql -U forgedesk -c "CREATE DATABASE cutflow OWNER forgedesk;"`
+- `docker exec forgedesk-dev_postgres psql -U forgedesk -c "CREATE DATABASE cutflow OWNER forgedesk;"`
   — one manual step against the live container (creating a new, separate,
   empty database; does not touch the `forgedesk` database or its data). The
   `forgedesk` Postgres role already owns it, so **no new credentials/role are
@@ -205,7 +205,7 @@ CutFlow does, so no new build tooling), plus `@livewireStyles`/
 
 ## Verification
 
-- `docker exec forgedesk-prod_postgres psql -U forgedesk -d cutflow -c '\dt'`
+- `docker exec forgedesk-dev_postgres psql -U forgedesk -d cutflow -c '\dt'`
   after migrating — confirms the new tables landed in the right database,
   not `forgedesk`.
 - `docker compose exec app php artisan tinker` — smoke-test

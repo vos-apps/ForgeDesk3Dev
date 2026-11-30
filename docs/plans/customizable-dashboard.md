@@ -47,6 +47,6 @@ Status as of 2026-10-06: **Phase 1 + work order / quality widgets done and commi
 - GridStack 12's default `renderCB` inserts `content` as plain text; the JS sets `GridStack.renderCB` to use innerHTML (content is built from escaped registry values).
 - `grid.save()` omits default values (`x:0`, `y:0`); read `grid.engine.nodes` instead.
 - `layouts/app.blade.php` `@yield('styles')` sits inside a `<style>` block; link vendored CSS from the view body.
-- The container (`forgedesk-prod_app`, actually dev) keeps a cached `routes-v7.php`; run `route:clear` after adding routes or the new routes 404 (tests too). Test procedure: `config:clear`, `route:clear`, `php artisan test --filter ...`, then `config:cache`.
+- The container (`forgedesk-dev_app`) keeps a cached `routes-v7.php`; run `route:clear` after adding routes or the new routes 404 (tests too). Test procedure: `config:clear`, `route:clear`, `php artisan test --filter ...`, then `config:cache`.
 - The test DB contains ~112 quality reports seeded by a migration: assert deltas, not absolute counts.
 - Checkout trouble on this host: `laravel/storage/fonts` and `storage/app/templates` are owned by uid 82; they were chowned to `docker` to allow branch switches.

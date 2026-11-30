@@ -19,9 +19,9 @@ PROD_SSH_KEY="${PROD_SSH_KEY:-}"    # optional SSH key, e.g. "~/.ssh/forgedesk_p
 
 # Container names (must match your compose files)
 PROD_PG_CONTAINER="${PROD_PG_CONTAINER:-forgedesk_postgres}"    # docker-compose.prod.yml
-DEV_PG_CONTAINER="${DEV_PG_CONTAINER:-forgedesk-prod_postgres}" # docker-compose.yml
-DEV_APP_CONTAINER="${DEV_APP_CONTAINER:-forgedesk-prod_app}"
-DEV_QUEUE_CONTAINER="${DEV_QUEUE_CONTAINER:-forgedesk-prod_queue}"
+DEV_PG_CONTAINER="${DEV_PG_CONTAINER:-forgedesk-dev_postgres}" # docker-compose.yml
+DEV_APP_CONTAINER="${DEV_APP_CONTAINER:-forgedesk-dev_app}"
+DEV_QUEUE_CONTAINER="${DEV_QUEUE_CONTAINER:-forgedesk-dev_queue}"
 
 # Database
 DB_NAME="${DB_NAME:-forgedesk}"

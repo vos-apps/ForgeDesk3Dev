@@ -1,7 +1,7 @@
 services:
   postgres:
     image: postgres:16-alpine
-    container_name: forgedesk-prod_postgres
+    container_name: forgedesk-dev_postgres
     restart: unless-stopped
     environment:
       POSTGRES_DB: forgedesk
@@ -22,7 +22,7 @@ services:
 
   redis:
     image: redis:7-alpine
-    container_name: forgedesk_redis
+    container_name: forgedesk-dev_redis
     restart: unless-stopped
     networks:
       - forgedesk_network
@@ -36,7 +36,7 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
-    container_name: forgedesk-prod_app
+    container_name: forgedesk-dev_app
     restart: unless-stopped
     working_dir: /var/www/html
     volumes:
@@ -62,7 +62,7 @@ services:
 
   nginx:
     image: nginx:alpine
-    container_name: forgedesk-prod_nginx
+    container_name: forgedesk-dev_nginx
     restart: unless-stopped
     ports:
       - "8040:80"
@@ -78,7 +78,7 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
-    container_name: forgedesk-prod_queue
+    container_name: forgedesk-dev_queue
     restart: unless-stopped
     working_dir: /var/www/html
     command: php artisan queue:work --sleep=3 --tries=3 --max-time=3600
