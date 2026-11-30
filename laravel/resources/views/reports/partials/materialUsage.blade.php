@@ -59,7 +59,7 @@ async function loadMaterialUsageReport() {
           <h4 class="mt-3">Job total</h4>
           ${table(job.summary)}
           ${job.work_orders.map(wo => `
-            <h4 class="mt-4">Release ${escapeHtml(String(wo.release_number ?? '-'))}
+            <h4 class="mt-4">${escapeHtml(wo.release_token || '-')}
               <span class="badge ${wo.drew_inventory ? 'bg-green-lt' : 'bg-secondary-lt'} ms-2">${escapeHtml(wo.material_delivery || 'No material tag')}</span>
               <small class="text-muted ms-2">${wo.drew_inventory ? 'drew inventory' : 'job-specific material, inventory not touched'} · ${lengths(wo.total_stock_lengths)} stock lengths</small>
             </h4>

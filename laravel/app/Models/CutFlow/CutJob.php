@@ -34,7 +34,7 @@ class CutJob extends Model
 
     /**
      * Sets `job_title` and `release_label` on each job for display: the
-     * ForgeDesk job's name and its work release code (e.g. "WO1") when the cut
+     * ForgeDesk job's name and its work order tag (e.g. "WO1") when the cut
      * job came from a work order, else the cut job's own name and no release.
      * Work orders live in the main DB, so they're loaded in one query for the
      * whole set rather than per job. Returns the jobs sorted by title, then
@@ -51,15 +51,15 @@ class CutJob extends Model
             $wo = $job->work_order_id ? $workOrders->get($job->work_order_id) : null;
 
             $job->setAttribute('job_title', trim((string) $wo?->businessJob?->job_name) ?: $job->name);
-            $release = $wo ? trim((string) ($wo->release_code ?: ($wo->release_number ? 'Rel '.$wo->release_number : ''))) : '';
+            $release = (string) $wo?->release_token;
             if ($wo && ($job->sequence ?? 1) > 1) {
                 $release = trim($release.' · Add-on '.($job->sequence - 1));
             }
             $job->setAttribute('release_label', $release);
-            $job->setAttribute('release_sort', (int) ($wo?->release_number ?? 0));
+            $job->setAttribute('release_sort', (string) $wo?->release_token);
         })->sortBy([
             fn ($a, $b) => strcasecmp($a->job_title, $b->job_title),
-            fn ($a, $b) => $a->release_sort <=> $b->release_sort,
+            fn ($a, $b) => strnatcasecmp($a->release_sort, $b->release_sort),
         ])->values();
     }
 

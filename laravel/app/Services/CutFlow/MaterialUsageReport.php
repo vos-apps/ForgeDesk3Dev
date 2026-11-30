@@ -75,6 +75,7 @@ class MaterialUsageReport
             $jobs[$wo->business_job_id]['work_orders'][] = [
                 'work_order_id' => $wo->id,
                 'release_number' => $wo->release_number,
+                'release_token' => $wo->release_token,
                 'material_delivery' => $wo->material_delivery,
                 'drew_inventory' => CutConsumptionService::tagDrawsFromInventory($wo->material_delivery),
                 'products' => $lines,

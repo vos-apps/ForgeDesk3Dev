@@ -126,7 +126,7 @@
             <thead>
               <tr>
                 <th>Pri</th>
-                <th>Release</th>
+                <th>Work Order</th>
                 <th>Job</th>
                 <th>Status</th>
                 <th>Due Date</th>

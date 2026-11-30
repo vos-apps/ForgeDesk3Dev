@@ -79,7 +79,8 @@ class ShipmentController extends Controller
         $to = Carbon::parse($request->query('to', Carbon::parse($from)->addDays(13)))->toDateString();
         $open = ['draft', 'pre_check_done'];
 
-        $rows = Shipment::with(['jobs:id,job_number,job_name,site_address', 'loads.type:id,name', 'inspections:id,shipment_id,phase,result'])
+        $rows = Shipment::with(['jobs:id,job_number,job_name,site_address', 'loads.type:id,name', 'inspections:id,shipment_id,phase,result',
+            'workOrder', 'elevations.workOrder'])
             ->where('status', '!=', 'cancelled')
             ->where(fn ($w) => $w->whereBetween('ship_date', [$from, $to])
                 ->orWhere(fn ($x) => $x->whereNull('ship_date')->whereIn('status', $open))
@@ -92,6 +93,9 @@ class ShipmentController extends Controller
             'trip' => $trips[$r->id] ?? null, 'id' => $r->id, 'shipment_number' => $r->shipment_number, 'status' => $r->status,
             'ship_date' => $r->ship_date?->format('Y-m-d'), 'destination' => $r->destination, 'carrier' => $r->carrier,
             'pickup_by_others' => (bool) $r->pickup_by_others, 'picked_up_by' => $r->picked_up_by,
+            // The work order that created the card, plus any others with elevations on the load.
+            'work_orders' => collect([$r->workOrder])->concat($r->elevations->pluck('workOrder'))
+                ->filter()->unique('id')->pluck('release_token')->unique()->values(),
             'jobs' => $r->jobs, 'custom_jobs' => $r->custom_jobs ?? [], 'loads' => $r->loads,
             'pre_result' => $r->inspections->firstWhere('phase', 'pre')?->result,
             'post_result' => $r->inspections->firstWhere('phase', 'post')?->result,

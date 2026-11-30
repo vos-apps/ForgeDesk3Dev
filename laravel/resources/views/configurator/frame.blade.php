@@ -1877,7 +1877,7 @@ function fbStatusBadgeClass(status) {
 function fbEntryLabel(c, withJob) {
   const name = (c.door_tags && String(c.door_tags).trim()) || c.scope_label;
   const parts = [name, c.scope_label, c.status_label];
-  if (c.work_order_release_token) parts.push(`WO ${c.work_order_release_token}`);
+  if (c.work_order_release_token) parts.push(c.work_order_release_token);
   return (withJob ? `${c.job_number} — ` : '') + parts.filter((p, i) => p && !(i === 1 && p === name)).join(' · ');
 }
 
@@ -1897,7 +1897,7 @@ function fbRenderList() {
   const current = fbConfigs[index];
   document.getElementById('fb-entry-badges').innerHTML = current
     ? `<span class="badge ${fbStatusBadgeClass(current.status)}">${esc(current.status_label)}</span>` +
-      (current.work_order_release_token ? `<span class="badge bg-blue-lt">WO ${esc(current.work_order_release_token)}</span>` : '')
+      (current.work_order_release_token ? `<span class="badge bg-blue-lt">${esc(current.work_order_release_token)}</span>` : '')
     : '';
   if (FB_SPLIT) fbRenderTree();
 }
@@ -2018,7 +2018,7 @@ async function fbLoadDetail() {
 function fbRenderDetail() {
   const c = fbSelectedDetail;
   document.getElementById('fb-detail-title').textContent = `${c.business_job.job_number} — ${(c.door_tags || []).join(', ') || c.scope_label}`;
-  const woLabel = c.work_order ? ` · WO ${c.work_order.release_token}` : ' · No work order yet';
+  const woLabel = c.work_order ? ` · ${c.work_order.release_token}` : ' · No work order yet';
   const resLabel = c.job_reservation ? ` · Reservation ${c.job_reservation.reservation_id}` : '';
   document.getElementById('fb-detail-subtitle').textContent = `${c.business_job.job_name} · Qty ${c.quantity} · ${c.door_tags.join(', ')}${woLabel}${resLabel}`;
   // Delete only while draft/reserved (later ones are tied to a work order); details editable like the rest.

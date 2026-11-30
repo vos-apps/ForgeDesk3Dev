@@ -21,7 +21,7 @@ class WorkOrderColumns
     public const COLUMNS = [
         'priority' => ['#', false],
         'job_name' => ['Job Name', false],
-        'release' => ['Release', false],
+        'release' => ['Work Order', false],
         'pm' => ['PM', false],
         'due' => ['Due', false],
         'est_start' => ['Est. Start', false],

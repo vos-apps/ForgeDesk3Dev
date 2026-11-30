@@ -330,7 +330,7 @@
       <tr>
         <th style="width:36px"></th>
         <th style="width:44px" class="hide-sm">#</th>
-        <th style="width:110px">Release</th>
+        <th style="width:110px">Work Order</th>
         <th>Job</th>
         <th class="hide-sm" style="width:130px">Assigned</th>
         <th style="width:110px">Elevations</th>

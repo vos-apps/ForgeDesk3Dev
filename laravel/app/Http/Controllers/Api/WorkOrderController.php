@@ -10,6 +10,7 @@ use App\Models\FdWoStage;
 use App\Models\FdWoStatusLog;
 use App\Services\WorkOrderCompletionService;
 use Illuminate\Http\Request;
+use Illuminate\Validation\ValidationException;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -134,17 +135,16 @@ class WorkOrderController extends Controller
         $request->validate([
             'business_job_id' => 'required|integer|exists:business_jobs,id',
         ]);
+        $number = $this->validatedNumber($request, (int) $request->business_job_id);
 
         try {
             $nextRelease = FdWorkOrder::where('business_job_id', $request->business_job_id)->max('release_number') + 1;
             $nextPriority = FdWorkOrder::where('archived', false)->max('priority') + 1;
 
-            $releaseCode = trim((string) $request->input('release_code'));
-
             $wo = FdWorkOrder::create([
                 'business_job_id' => $request->business_job_id,
                 'release_number' => $nextRelease,
-                'release_code' => $releaseCode !== '' ? mb_substr($releaseCode, 0, 50) : null,
+                'release_code' => $number,
                 'date_issued' => $request->date_issued,
                 'due_date' => $request->due_date,
                 'material_delivery' => $request->material_delivery,
@@ -171,8 +171,32 @@ class WorkOrderController extends Controller
         }
     }
 
+    /** The work order number from the request: required, letters and digits, unique within the job. */
+    private function validatedNumber(Request $request, int $businessJobId, ?FdWorkOrder $existing = null): string
+    {
+        $number = FdWorkOrder::normalizeNumber((string) $request->input('release_code'));
+
+        $error = match (true) {
+            $number === '' => 'Enter the work order number.',
+            ! preg_match('/^[A-Z0-9]{1,20}$/', $number) => 'The work order number can only contain letters and numbers (up to 20).',
+            // Saving an unchanged number is always allowed.
+            $existing && strcasecmp($existing->release_token, 'WO'.$number) === 0 => null,
+            FdWorkOrder::numberTaken($businessJobId, $number, $existing?->id) => "WO{$number} already exists on this job.",
+            default => null,
+        };
+        if ($error) {
+            throw ValidationException::withMessages(['release_code' => $error]);
+        }
+
+        return $number;
+    }
+
     public function update(Request $request, int $id)
     {
+        if ($request->has('release_code') && ($target = FdWorkOrder::find($id))) {
+            $number = $this->validatedNumber($request, (int) $target->business_job_id, $target);
+        }
+
         try {
             $wo = FdWorkOrder::findOrFail($id);
             $wo->fill($request->only([
@@ -196,10 +220,8 @@ class WorkOrderController extends Controller
                 $wo->estimated_minutes_override = null;
             }
 
-            // Custom release code — blank reverts the label to "R{release_number}".
-            if ($request->has('release_code')) {
-                $code = trim((string) $request->input('release_code'));
-                $wo->release_code = $code !== '' ? mb_substr($code, 0, 50) : null;
+            if (isset($number)) {
+                $wo->release_code = $number;
             }
 
             // Typing an explicit priority number is a manual pin.

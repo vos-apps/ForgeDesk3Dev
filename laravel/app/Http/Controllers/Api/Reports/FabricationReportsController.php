@@ -207,7 +207,7 @@ class FabricationReportsController extends Controller
         });
 
         return $this->generateCSV($csvData, 'work_order_backlog_report', [
-            'Release', 'Job Number', 'Job Name', 'Status', 'Priority', 'Due Date',
+            'Work Order', 'Job Number', 'Job Name', 'Status', 'Priority', 'Due Date',
             'Days Until Due', 'Assigned To', 'Elevations (Done/Total)', 'Open Steps',
             'Hours Remaining', 'Hours Total',
         ]);

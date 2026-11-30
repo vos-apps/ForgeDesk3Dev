@@ -109,8 +109,10 @@ class CutStepSync
             return null;
         }
         $token = mb_strtoupper(trim($m[2]));
-        $wo = FdWorkOrder::where('business_job_id', $businessJob->id)->get()
-            ->first(fn ($w) => mb_strtoupper($w->release_token) === $token);
+        $workOrders = FdWorkOrder::where('business_job_id', $businessJob->id)->get();
+        // Cut lists named before the WO tags still carry the old one.
+        $wo = $workOrders->first(fn ($w) => mb_strtoupper($w->release_token) === $token)
+            ?? $workOrders->first(fn ($w) => mb_strtoupper((string) $w->previous_release_token) === $token);
 
         return $wo?->id;
     }

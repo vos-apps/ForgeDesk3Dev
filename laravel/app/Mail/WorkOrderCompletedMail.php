@@ -28,11 +28,10 @@ class WorkOrderCompletedMail extends Mailable implements ShouldQueue
     public function envelope(): Envelope
     {
         $jobName = $this->workOrder->businessJob?->job_name ?: 'Job';
-        $woNumber = 'WO'.$this->workOrder->release_number;
         $hasNote = trim((string) $this->note) !== '';
 
         return new Envelope(
-            subject: "Work Order Complete: {$jobName} - {$woNumber}".($hasNote ? ' (see notes)' : ''),
+            subject: "Work Order Complete: {$jobName} - {$this->workOrder->release_token}".($hasNote ? ' (see notes)' : ''),
         );
     }
 

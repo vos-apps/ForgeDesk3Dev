@@ -70,7 +70,7 @@
         <thead>
             <tr>
                 <th style="width: 4%;">Pri</th>
-                <th style="width: 10%;">Release</th>
+                <th style="width: 10%;">Work Order</th>
                 <th style="width: 8%;">Job #</th>
                 <th style="width: 16%;">Job Name</th>
                 <th style="width: 7%;">Status</th>

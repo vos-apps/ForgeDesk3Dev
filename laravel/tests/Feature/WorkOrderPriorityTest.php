@@ -92,6 +92,7 @@ class WorkOrderPriorityTest extends TestCase
 
         $newId = $this->postJson('/api/v1/work-orders', [
             'business_job_id' => $this->job->id,
+            'release_code' => '99',
             'due_date' => '2026-06-01',
         ])->assertCreated()->json('id');
 

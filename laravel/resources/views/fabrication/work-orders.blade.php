@@ -258,10 +258,12 @@
           <div class="wo-block-head"><h6>Work Order</h6></div>
           <div class="row g-3">
             <div class="col-6 col-md-3">
-              <label class="form-label form-label-sm mb-1">Release #</label>
-              <input type="text" class="form-control form-control-sm" id="d-release-code"
-                maxlength="50" onchange="saveReleaseCode(this.value)">
-              <div class="form-text mt-1" id="d-release-code-hint"></div>
+              <label class="form-label form-label-sm mb-1">Work Order #</label>
+              <div class="input-group input-group-sm">
+                <span class="input-group-text">WO</span>
+                <input type="text" class="form-control" id="d-release-code"
+                  maxlength="20" onchange="saveReleaseCode(this.value)">
+              </div>
             </div>
             <div class="col-6 col-md-3">
               <label class="form-label form-label-sm mb-1">Date Issued</label>
@@ -508,9 +510,11 @@
             </div>
           </div>
           <div class="mb-3">
-            <label class="form-label">Custom Release #</label>
-            <input type="text" class="form-control" id="new-wo-release-code" maxlength="50" placeholder="Leave blank for R1, R2, …">
-            <div class="form-text">Optional — replaces the auto “R#” in the release label.</div>
+            <label class="form-label required">Work Order Number</label>
+            <div class="input-group">
+              <span class="input-group-text">WO</span>
+              <input type="text" class="form-control" id="new-wo-release-code" maxlength="20" placeholder="e.g. 1, 1B, 1R2" autocomplete="off">
+            </div>
           </div>
           <div class="mb-3">
             <label class="form-label">Material Delivery</label>
@@ -1039,7 +1043,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 const WO_COLUMNS = [
     { key: 'priority',        label: '#' },
     { key: 'job_name',        label: 'Job Name' },
-    { key: 'release',         label: 'Release' },
+    { key: 'release',         label: 'Work Order' },
     { key: 'pm',               label: 'PM' },
     { key: 'due',              label: 'Due' },
     { key: 'est_start',        label: 'Est. Start' },
@@ -1234,15 +1238,6 @@ function woSortIcon(col) {
         : '<svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" class="ms-1"><path d="M12 5l0 14"/><path d="M18 13l-6 6"/><path d="M6 13l6 6"/></svg>';
 }
 
-// Release column shows just the release number (e.g. job "123456-W1" → "1"),
-// not the full job-number-prefixed label — pulled from the custom release
-// code when set, otherwise the auto-incrementing release_number.
-function releaseNumberOnly(wo) {
-    const source = (wo.release_code || '').trim() || String(wo.release_number ?? '');
-    const digits = source.match(/\d+/);
-    return digits ? digits[0] : source;
-}
-
 function woSortTh(label, col, dataCol, extraStyle) {
     const dataAttr = dataCol ? ` data-col="${dataCol}"` : '';
     const style = extraStyle ? `cursor:pointer;user-select:none;${extraStyle}` : 'cursor:pointer;user-select:none;';
@@ -1254,7 +1249,7 @@ function renderWOTableHead() {
     if (!thead) return;
     thead.innerHTML = `<tr>
         ${woSortTh('#', 'priority', 'priority', 'width:4.5rem')}
-        ${woSortTh('Release', 'release', 'release')}
+        ${woSortTh('Work Order', 'release', 'release')}
         ${woSortTh('Job Name', 'job_name', 'job_name')}
         ${woSortTh('PM', 'pm', 'pm')}
         ${woSortTh('Due', 'due', 'due')}
@@ -1392,7 +1387,7 @@ function renderWOList(wos) {
                 : (wo.is_ready_to_complete ? '<span class="badge bg-blue-lt text-blue ms-1">Ready</span>' : '');
         return `<tr style="cursor:pointer" onclick="openWODetail(${wo.id})">
             <td data-col="priority"><span class="d-flex align-items-center gap-1">${priorityCell}${pinBtn}</span></td>
-            <td data-col="release"><strong>${esc(releaseNumberOnly(wo))}</strong>${statusBadge}</td>
+            <td data-col="release"><strong>${esc(wo.release_token || '—')}</strong>${statusBadge}</td>
             <td data-col="job_name">${esc(wo.job?.job_name || '—')}</td>
             <td data-col="pm">${pmPill(wo.job?.project_manager)}</td>
             <td data-col="due">${dueCell}</td>
@@ -1613,11 +1608,7 @@ function populateDetail(wo) {
     document.getElementById('d-pm').textContent = job.project_manager || '—';
     document.getElementById('d-super').textContent = job.superintendent || '—';
     document.getElementById('d-division').textContent = job.division || '—';
-    document.getElementById('d-release-code').value = wo.release_code || '';
-    document.getElementById('d-release-code').placeholder = 'R' + wo.release_number;
-    document.getElementById('d-release-code-hint').textContent = wo.release_code
-        ? `Default: R${wo.release_number}`
-        : 'Blank = R' + wo.release_number;
+    document.getElementById('d-release-code').value = woNumber(wo);
     document.getElementById('d-date-issued').value = wo.date_issued || '';
     document.getElementById('d-due-date').innerHTML = dueDateHtml(wo);
     document.getElementById('d-planned-start-wrap').innerHTML =
@@ -2097,25 +2088,32 @@ function setMaterial(val) {
     patchWO('material_delivery', val);
 }
 
-// Custom release code — replaces the "R{n}" token in the release label. Blank reverts.
+// The number part of the "WO{number}" tag.
+function woNumber(wo) { return (wo.release_token || '').replace(/^WO/, ''); }
+
 async function saveReleaseCode(val) {
     if (!currentWO) return;
     const code = (val || '').trim();
+    const input = document.getElementById('d-release-code');
+    if (!code) { input.value = woNumber(currentWO); fabToast('Enter the work order number.', 'info'); return; }
     try {
         const r = await API(`/work-orders/${currentWO.id}`, {
             method: 'PATCH',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ release_code: code || null }),
+            body: JSON.stringify({ release_code: code }),
         });
-        if (!r.ok) { fabToast('Failed to save the release number.', 'error'); return; }
+        if (!r.ok) {
+            const err = await r.json().catch(() => ({}));
+            input.value = woNumber(currentWO);
+            fabToast(err.message || 'Failed to save the work order number.', 'error');
+            return;
+        }
         const wr = await API(`/work-orders/${currentWO.id}`);
         currentWO = await wr.json();
+        input.value = woNumber(currentWO);
         document.getElementById('wo-detail-title').textContent = currentWO.release_label || `WO #${currentWO.id}`;
-        document.getElementById('d-release-code-hint').textContent = currentWO.release_code
-            ? `Default: R${currentWO.release_number}`
-            : 'Blank = R' + currentWO.release_number;
         loadWorkOrders();
-    } catch (e) { console.error(e); fabToast('Failed to save the release number.', 'error'); }
+    } catch (e) { console.error(e); fabToast('Failed to save the work order number.', 'error'); }
 }
 
 // ============================================================
@@ -4006,6 +4004,8 @@ function closeWoWizard() {
 async function wizardCreateWO() {
     const jobId = document.getElementById('new-wo-job').value;
     if (!jobId) { fabToast('Please select a job.', 'info'); return; }
+    const woNum = document.getElementById('new-wo-release-code').value.trim();
+    if (!woNum) { fabToast('Enter the work order number.', 'info'); return; }
 
     const btn = document.getElementById('wo-wizard-next');
     btn.disabled = true; btn.textContent = 'Creating…';
@@ -4017,12 +4017,12 @@ async function wizardCreateWO() {
             body: JSON.stringify({
                 business_job_id:   parseInt(jobId),
                 date_issued:       today,
-                release_code:      document.getElementById('new-wo-release-code').value.trim() || null,
+                release_code:      woNum,
                 material_delivery: document.getElementById('new-wo-material').value || null,
                 notes:             document.getElementById('new-wo-notes').value || null,
             }),
         });
-        if (!r.ok) throw new Error('Failed to create');
+        if (!r.ok) throw new Error((await r.json().catch(() => ({}))).message || 'Failed to create');
         const data = await r.json();
         wizardWoId    = data.id;
         wizardWoLabel = data.release_label || `#${data.id}`;
@@ -4063,7 +4063,7 @@ async function wizardCreateWO() {
         showWizardStep(2);
     } catch (e) {
         console.error(e);
-        fabToast('Failed to create work order.', 'error');
+        fabToast(e.message || 'Failed to create work order.', 'error');
     } finally {
         btn.disabled = false;
     }

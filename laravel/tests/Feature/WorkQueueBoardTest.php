@@ -134,7 +134,7 @@ class WorkQueueBoardTest extends TestCase
 
         $this->assertSame('2026-08-01', $op['oldest_date_requested']);
         $card = $op['stages'][0];
-        $this->assertSame('J1-R'.$wo->release_number, $card['release_label']);
+        $this->assertSame('J1-WO'.$wo->release_number, $card['release_label']);
         $this->assertSame(3, $card['priority']);
         $this->assertSame('2026-12-24', $card['due_date']);
         $this->assertSame($wo->id, $card['work_order_id']);

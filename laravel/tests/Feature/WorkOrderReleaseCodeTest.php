@@ -10,8 +10,7 @@ use Laravel\Sanctum\Sanctum;
 use Tests\TestCase;
 
 /**
- * A work order's release label uses a custom `release_code` when set, otherwise
- * the auto "R{release_number}". The sequential release_number is unaffected.
+ * A work order is tagged "WO{number}", where the number is entered when it is created.
  */
 class WorkOrderReleaseCodeTest extends TestCase
 {
@@ -28,48 +27,72 @@ class WorkOrderReleaseCodeTest extends TestCase
 
     private BusinessJob $job;
 
-    public function test_release_label_falls_back_to_r_number(): void
+    private function make(?string $number)
     {
-        $res = $this->postJson('/api/v1/work-orders', ['business_job_id' => $this->job->id])->assertCreated();
-        $res->assertJsonPath('release_number', 1)
-            ->assertJsonPath('release_code', null)
-            ->assertJsonPath('release_label', 'J-77-R1');
+        return $this->postJson('/api/v1/work-orders', ['business_job_id' => $this->job->id, 'release_code' => $number]);
     }
 
-    public function test_custom_release_code_replaces_the_r_token(): void
+    public function test_a_number_is_required(): void
     {
-        $res = $this->postJson('/api/v1/work-orders', [
-            'business_job_id' => $this->job->id,
-            'release_code' => 'Rev C',
-        ])->assertCreated();
-
-        $res->assertJsonPath('release_number', 1)
-            ->assertJsonPath('release_code', 'Rev C')
-            ->assertJsonPath('release_label', 'J-77-Rev C');
-
-        $id = $res->json('id');
-        $this->assertSame('J-77-Rev C', $this->getJson("/api/v1/work-orders/{$id}")->json('release_label'));
+        $this->make(null)->assertUnprocessable()->assertJsonValidationErrors('release_code');
+        $this->make(' WO ')->assertUnprocessable();
     }
 
-    public function test_release_number_sequence_ignores_custom_codes(): void
+    public function test_the_tag_is_wo_plus_the_number_and_numbering_need_not_start_at_one(): void
     {
-        $this->postJson('/api/v1/work-orders', ['business_job_id' => $this->job->id, 'release_code' => 'ALPHA'])->assertCreated();
-        $second = $this->postJson('/api/v1/work-orders', ['business_job_id' => $this->job->id])->assertCreated();
-
-        $second->assertJsonPath('release_number', 2)->assertJsonPath('release_label', 'J-77-R2');
+        $this->make('7')->assertCreated()->assertJsonPath('release_label', 'J-77-WO7');
+        $this->make('1r2')->assertCreated()->assertJsonPath('release_label', 'J-77-WO1R2');
     }
 
-    public function test_patching_the_code_updates_the_label_and_blank_reverts(): void
+    public function test_a_typed_wo_prefix_is_not_doubled(): void
     {
-        $id = $this->postJson('/api/v1/work-orders', ['business_job_id' => $this->job->id])->json('id');
+        $this->make('wo-1b')->assertCreated()
+            ->assertJsonPath('release_code', '1B')
+            ->assertJsonPath('release_label', 'J-77-WO1B');
+    }
 
-        $this->patchJson("/api/v1/work-orders/{$id}", ['release_code' => 'SPECIAL'])->assertOk();
-        $this->assertSame('J-77-SPECIAL', $this->getJson("/api/v1/work-orders/{$id}")->json('release_label'));
-        $this->assertSame('SPECIAL', FdWorkOrder::find($id)->release_code);
+    public function test_invalid_and_duplicate_numbers_are_rejected(): void
+    {
+        $this->make('1-B')->assertUnprocessable();
+        $this->make('1B')->assertCreated();
+        $this->make('wo1b')->assertUnprocessable()->assertJsonValidationErrors('release_code');
+    }
 
-        $this->patchJson("/api/v1/work-orders/{$id}", ['release_code' => '  '])->assertOk();
-        $wo = $this->getJson("/api/v1/work-orders/{$id}")->json();
-        $this->assertNull($wo['release_code']);
-        $this->assertSame('J-77-R1', $wo['release_label']);
+    public function test_patching_the_number_updates_the_label(): void
+    {
+        $id = $this->make('1')->json('id');
+        $this->make('2')->assertCreated();
+
+        $this->patchJson("/api/v1/work-orders/{$id}", ['release_code' => '1'])->assertOk();
+        $this->patchJson("/api/v1/work-orders/{$id}", ['release_code' => '2'])->assertUnprocessable();
+        $this->patchJson("/api/v1/work-orders/{$id}", ['release_code' => '  '])->assertUnprocessable();
+        $this->patchJson("/api/v1/work-orders/{$id}", ['release_code' => '5a'])->assertOk();
+
+        $this->assertSame('J-77-WO5A', $this->getJson("/api/v1/work-orders/{$id}")->json('release_label'));
+        $this->assertSame('5A', FdWorkOrder::find($id)->release_code);
+    }
+
+    public function test_migration_converts_existing_tags_and_keeps_the_old_one(): void
+    {
+        $migration = require database_path('migrations/2026_11_30_000001_convert_work_order_tags_to_wo_numbers.php');
+        $migration->down();
+
+        $cases = [null => 'WO1', 'R4' => 'WO4', 'WO6' => 'WO6', 'wo-12' => 'WO12', '1b' => 'WO1B', '1r2' => 'WO1R2', 'Rev C' => 'WOREVC'];
+        $ids = [];
+        foreach (array_keys($cases) as $i => $old) {
+            $ids[$i] = FdWorkOrder::create(['business_job_id' => $this->job->id, 'release_number' => 1, 'release_code' => $old ?: null])->id;
+        }
+
+        $migration->up();
+
+        foreach (array_values($cases) as $i => $tag) {
+            $this->assertSame($tag, FdWorkOrder::find($ids[$i])->release_token);
+        }
+        $this->assertSame('R1', FdWorkOrder::find($ids[0])->previous_release_token);
+
+        $migration->down();
+        $this->assertSame('Rev C', FdWorkOrder::find($ids[6])->release_code);
+        $this->assertNull(FdWorkOrder::find($ids[0])->release_code);
+        $migration->up();
     }
 }

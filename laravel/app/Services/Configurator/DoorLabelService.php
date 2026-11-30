@@ -115,7 +115,7 @@ class DoorLabelService
 
         return trim(implode(' · ', array_filter([
             $name,
-            $config->workOrder ? 'WO#'.$config->workOrder->release_token : null,
+            $config->workOrder?->release_token,
         ])));
     }
 

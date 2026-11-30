@@ -54,7 +54,7 @@
         <input type="date" id="sq-start" class="form-control form-control-sm" style="width:auto" onchange="sqLoad()">
         <button class="btn btn-sm btn-outline-secondary" onclick="sqShift(7)"><i class="ti ti-chevron-right"></i></button>
         <button class="btn btn-sm btn-outline-secondary" onclick="sqToday()">Today</button>
-        <input type="text" id="sq-search" class="form-control form-control-sm" style="width:14rem" placeholder="Search shipment, job, destination…" oninput="sqRender()" autocomplete="off">
+        <input type="text" id="sq-search" class="form-control form-control-sm" style="width:14rem" placeholder="Search shipment, job, WO, destination…" oninput="sqRender()" autocomplete="off">
         <span class="text-secondary small ms-2">Drag a shipment onto a day to set its ship date, or onto "Not scheduled" to clear it. Drag up or down within a day to set the order. Shipments that have left can only be reordered within their day. Right-click a day to request a shipment; dashed yellow cards are requests awaiting approval. Purple marks holidays and meetings.</span>
       </div>
     </div>
@@ -103,7 +103,7 @@ async function sqLoad(fromPoll) {
 
 function sqVisible(r) {
   const q = document.getElementById('sq-search').value.trim();
-  return fdSearch.match(q, r.shipment_number, r.jobs.map(j => j.job_name + ' ' + j.job_number).concat(r.custom_jobs || []), r.destination, r.loads.map(l => l.type.name));
+  return fdSearch.match(q, r.shipment_number, r.jobs.map(j => j.job_name + ' ' + j.job_number).concat(r.custom_jobs || []), r.work_orders, r.destination, r.loads.map(l => l.type.name));
 }
 
 function sqCard(r, late) {
@@ -115,6 +115,7 @@ function sqCard(r, late) {
       title="${esc(r.jobs.map(j => j.job_name).concat(r.custom_jobs || []).join(', '))} — ${esc(r.destination || '')}">
     <strong>${esc(r.shipment_number)}${r.trip ? ' · ' + esc(r.trip) : ''} <span class="float-end">${checks}</span></strong>
     <small>${esc((r.jobs.length || (r.custom_jobs||[]).length) ? r.jobs.map(j => j.job_name).concat(r.custom_jobs || []).join(', ') : 'No job')}</small>
+    ${r.work_orders.length ? `<small title="${esc(r.work_orders.join(', '))}">${esc(r.work_orders.join(', '))}</small>` : ''}
     <small>${r.loads.map(l => esc(l.type.name)).join(', ')}${r.destination ? ' · ' + esc(r.destination) : ''}</small>
     <small>${shStatusText(r.status)}</small></a>`;
 }

@@ -197,7 +197,7 @@ class WorkOrderStatusTest extends TestCase
             return $mail->hasTo('pm@example.com')
                 && $mail->hasTo('super@example.com')
                 && $mail->hasTo('admin@example.com')
-                && $subject === "Work Order Complete: Job One - WO{$wo->release_number} (see notes)";
+                && $subject === "Work Order Complete: Job One - {$wo->release_token} (see notes)";
         });
         $this->assertNotNull($wo->fresh()->completion_email_sent_at);
     }
@@ -210,7 +210,7 @@ class WorkOrderStatusTest extends TestCase
 
         $subject = (new WorkOrderCompletedMail($wo->fresh('businessJob')))->envelope()->subject;
 
-        $this->assertSame("Work Order Complete: Job One - WO{$wo->release_number}", $subject);
+        $this->assertSame("Work Order Complete: Job One - {$wo->release_token}", $subject);
     }
 
     public function test_completion_email_is_forbidden_for_non_managers(): void

@@ -2751,7 +2751,7 @@
                     <table class="table table-sm table-vcenter card-table job-detail-table">
                         <thead>
                             <tr>
-                                <th>Release</th><th>Issued</th><th>Material</th>
+                                <th>Work Order</th><th>Issued</th><th>Material</th>
                                 <th class="text-center">Elevations</th><th class="w-1"></th>
                             </tr>
                         </thead>
