@@ -117,6 +117,10 @@ class ShipmentController extends Controller
         if ($moving && ! in_array($shipment->status, ['draft', 'pre_check_done'], true)) {
             return response()->json(['message' => 'A shipment that has shipped cannot be rescheduled.'], 422);
         }
+        // Someone who requests shipments but can't approve them can't move one outright (see ShipmentRequestController::reschedule).
+        if ($moving && $request->user()->hasPermission('shipments.request') && ! $request->user()->hasPermission('shipments.approve')) {
+            return response()->json(['message' => 'Changing the ship date needs approval. Submit a reschedule request.'], 403);
+        }
 
         DB::transaction(function () use ($shipment, $date, $moving, $request, $data) {
             if ($moving) {

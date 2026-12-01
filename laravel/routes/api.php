@@ -363,6 +363,8 @@ Route::middleware('auth:sanctum')->group(function () {
 
         Route::put('/company-settings/label-printer', [CompanySettingController::class, 'updateLabelPrinter'])->middleware('permission:settings.edit');
 
+        Route::put('/company-settings/shipment-notifications', [CompanySettingController::class, 'updateShipmentNotifications'])->middleware('permission:settings.edit');
+
         // CutFlow bridge connection (tiger-bridge URL/token/fake mode + tablet IP allowlist)
         Route::get('/cutflow-bridge-settings', [CutFlowBridgeSettingController::class, 'show'])->middleware('permission:settings.view');
         Route::put('/cutflow-bridge-settings', [CutFlowBridgeSettingController::class, 'update'])->middleware('permission:settings.edit');
@@ -595,6 +597,7 @@ Route::middleware('auth:sanctum')->group(function () {
         $sr = \App\Http\Controllers\Api\ShipmentRequestController::class;
         Route::get('/shipment-requests', [$sr, 'index'])->middleware('permission:shipments.view');
         Route::post('/shipment-requests', [$sr, 'store'])->middleware('permission:shipments.request');
+        Route::post('/shipment-requests/reschedule', [$sr, 'reschedule'])->middleware('permission:shipments.request');
         Route::post('/shipment-requests/{id}/approve', [$sr, 'approve'])->middleware('permission:shipments.approve');
         Route::post('/shipment-requests/{id}/reject', [$sr, 'reject'])->middleware('permission:shipments.approve');
         Route::post('/shipment-requests/{id}/withdraw', [$sr, 'withdraw'])->middleware('permission:shipments.request');

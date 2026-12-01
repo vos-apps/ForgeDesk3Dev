@@ -38,6 +38,20 @@ class CompanySettingController extends Controller
         return response()->json(['message' => 'Label printer settings saved', 'company_setting' => $setting->fresh()]);
     }
 
+    /** Who is emailed when a shipping request is made, and (with the requester) when one is approved. */
+    public function updateShipmentNotifications(Request $request)
+    {
+        $data = $request->validate([
+            'user_ids' => 'present|array|max:50',
+            'user_ids.*' => 'integer|distinct|exists:users,id',
+        ]);
+
+        $setting = CompanySetting::current();
+        $setting->update(['shipment_request_notify_user_ids' => array_map('intval', $data['user_ids'])]);
+
+        return response()->json(['message' => 'Shipping notification recipients saved', 'company_setting' => $setting->fresh()]);
+    }
+
     public function uploadLogo(Request $request)
     {
         $validator = Validator::make($request->all(), [

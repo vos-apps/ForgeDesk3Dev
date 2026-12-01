@@ -34,6 +34,13 @@ class Shipment extends Model
             }
         });
 
+        static::updated(function (Shipment $s) {
+            if ($s->wasChanged('ship_date') || ($s->wasChanged('status') && ! in_array($s->status, ['draft', 'pre_check_done'], true))) {
+                ShipmentRequest::closeReschedules($s, auth()->id());
+            }
+        });
+        static::deleted(fn (Shipment $s) => ShipmentRequest::closeReschedules($s, auth()->id()));
+
         // Here rather than in a controller: shipping happens from the office, a pre-check, a pickup and the field app.
         static::updated(function (Shipment $s) {
             if ($s->wasChanged('status') && in_array($s->status, ['shipped', 'picked_up'], true)

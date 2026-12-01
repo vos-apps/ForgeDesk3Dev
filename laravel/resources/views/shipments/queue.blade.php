@@ -26,6 +26,7 @@
 .sq-card strong, .sq-card small { display:block; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 .sq-card small { color:var(--tblr-secondary-color); }
 .sq-card.req { border-style:dashed; border-left-style:dashed; border-left-color:var(--tblr-yellow); background:var(--tblr-yellow-lt); cursor:context-menu; }
+.sq-card.req[draggable=true] { cursor:grab; }
 .sq-ctx { position:fixed; z-index:2000; min-width:12rem; padding:.25rem 0; background:var(--tblr-bg-surface); border:1px solid var(--tblr-border-color); border-radius:var(--tblr-border-radius); box-shadow:var(--tblr-box-shadow-dropdown, 0 4px 16px rgba(0,0,0,.2)); }
 .sq-ctx a { display:block; padding:.35rem .9rem; color:inherit; text-decoration:none; font-size:.875rem; }
 .sq-ctx a:hover { background:var(--tblr-bg-surface-secondary); }
@@ -55,7 +56,7 @@
         <button class="btn btn-sm btn-outline-secondary" onclick="sqShift(7)"><i class="ti ti-chevron-right"></i></button>
         <button class="btn btn-sm btn-outline-secondary" onclick="sqToday()">Today</button>
         <input type="text" id="sq-search" class="form-control form-control-sm" style="width:14rem" placeholder="Search shipment, job, WO, destination…" oninput="sqRender()" autocomplete="off">
-        <span class="text-secondary small ms-2">Drag a shipment onto a day to set its ship date, or onto "Not scheduled" to clear it. Drag up or down within a day to set the order. Shipments that have left can only be reordered within their day. Right-click a day to request a shipment; dashed yellow cards are requests awaiting approval. Purple marks holidays and meetings.</span>
+        <span class="text-secondary small ms-2">Drag a shipment onto a day to set its ship date, or onto "Not scheduled" to clear it. Drag up or down within a day to set the order. Shipments that have left can only be reordered within their day. Right-click a day to request a shipment; dashed yellow cards are requests awaiting approval. <span id="sq-help-approval" class="d-none">Your date changes are sent to a manager or admin for approval; drag a pending move back to its original spot to cancel it.</span> Purple marks holidays and meetings.</span>
       </div>
     </div>
   </div>
@@ -107,25 +108,36 @@ function sqVisible(r) {
 }
 
 function sqCard(r, late) {
+  const move = sqMoveFor(r.id);
   const checks = [r.pre_result ? `<i class="ti ti-clipboard-check ${r.pre_result === 'fail' ? 'text-danger' : 'text-success'}" title="Pre-check ${r.pre_result}"></i>` : '',
     r.post_result ? `<i class="ti ti-truck-delivery ${r.post_result === 'pass' ? 'text-success' : 'text-danger'}" title="Delivery check ${r.post_result}"></i>` : ''].join(' ');
   // Dated cards can always be dragged to re-sequence their day; only movable ones can change date.
   const inDay = r.ship_date && !late;
-  return `<a class="sq-card st-${r.status}${late ? ' late' : ''}" data-id="${r.id}" href="/shipments/${r.id}" ${(r.movable || inDay) && sqCanMove() ? `draggable="true" ondragstart="sqDragStart(event, ${r.id})" ondragend="sqDragEnd(event)"` : ''}
+  const draggable = sqNeedsApproval() ? (r.movable && (!move || move.mine)) || (inDay && sqCanMove()) : (r.movable || inDay) && sqCanMove();
+  // Only here when the requested date is off screen; otherwise the pending card on that date stands in for this one.
+  return `<a class="sq-card st-${r.status}${late ? ' late' : ''}${move ? ' req' : ''}" data-id="${r.id}" href="/shipments/${r.id}" ${draggable ? sqDragAttrs(r.id) : ''}${move ? ` oncontextmenu="sqReqMenu(event, ${move.id})"` : ''}
       title="${esc(r.jobs.map(j => j.job_name).concat(r.custom_jobs || []).join(', '))} — ${esc(r.destination || '')}">
     <strong>${esc(r.shipment_number)}${r.trip ? ' · ' + esc(r.trip) : ''} <span class="float-end">${checks}</span></strong>
     <small>${esc((r.jobs.length || (r.custom_jobs||[]).length) ? r.jobs.map(j => j.job_name).concat(r.custom_jobs || []).join(', ') : 'No job')}</small>
     ${r.work_orders.length ? `<small title="${esc(r.work_orders.join(', '))}">${esc(r.work_orders.join(', '))}</small>` : ''}
     <small>${r.loads.map(l => esc(l.type.name)).join(', ')}${r.destination ? ' · ' + esc(r.destination) : ''}</small>
-    <small>${shStatusText(r.status)}</small></a>`;
+    <small>${shStatusText(r.status)}</small>${move ? `<small class="fw-bold"><i class="ti ti-hourglass-high me-1"></i>Move to ${esc(sqShortDate(move.requested_date))} pending</small>` : ''}</a>`;
 }
+const sqDragAttrs = id => `draggable="true" ondragstart="sqDragStart(event, ${id})" ondragend="sqDragEnd(event)"`;
+const sqShortDate = d => d ? parseYmd(d).toLocaleDateString([], { month: 'short', day: 'numeric' }) : 'not scheduled';
 const shStatusText = s => (SH.STATUS[s] || [s])[0];
 const sqCanMove = () => typeof hasPermission !== 'function' || hasPermission('shipments.manage');
+// Can request shipments but not approve them: every date change is a request.
+const sqNeedsApproval = () => sqCan('shipments.request') && !sqCan('shipments.approve');
+const sqMoveFor = id => sqReqs.find(q => q.kind === 'reschedule' && q.shipment_id === id);
+// A pending move whose new date is on screen is drawn there instead of where the shipment still sits.
+const sqMovedAway = r => sqDays().includes(sqMoveFor(r.id)?.requested_date);
 
 function sqRender() {
   const todayStr = ymd(new Date());
   const days = sqDays();
-  const rows = sqRows.filter(sqVisible);
+  const rows = sqRows.filter(r => sqVisible(r) && !sqMovedAway(r));
+  document.getElementById('sq-help-approval').classList.toggle('d-none', !sqNeedsApproval());
   const late = rows.filter(r => r.ship_date && r.ship_date < days[0]);
   const unsched = rows.filter(r => !r.ship_date);
   const byDay = {};
@@ -154,10 +166,27 @@ const sqCan = p => typeof hasPermission !== 'function' || hasPermission(p);
 const reqsOn = d => sqReqs.filter(r => r.requested_date === d && sqReqVisible(r));
 function sqReqVisible(r) {
   const q = document.getElementById('sq-search').value.trim();
-  return fdSearch.match(q, r.job ? r.job.job_name + ' ' + r.job.job_number : '', r.custom_job, r.destination, r.type_names);
+  if (r.kind === 'reschedule') {
+    const row = sqRows.find(x => x.id === r.shipment_id);
+    return row ? sqVisible(row) : fdSearch.match(q, r.shipment?.shipment_number, reqJob(r), reqDest(r), reqTypes(r));
+  }
+  return fdSearch.match(q, reqJob(r), r.destination, r.type_names);
 }
-const reqJob = r => r.job ? `${r.job.job_name} (${r.job.job_number})` : (r.custom_job || 'No job');
+// A reschedule is described by the shipment it moves; a new request carries its own details.
+const reqJob = r => {
+  if (r.kind === 'reschedule') return (r.shipment?.jobs || []).map(j => `${j.job_name} (${j.job_number})`).concat(r.shipment?.custom_jobs || []).join(', ') || 'No job';
+  return r.job ? `${r.job.job_name} (${r.job.job_number})` : (r.custom_job || 'No job');
+};
+const reqDest = r => (r.kind === 'reschedule' ? r.shipment?.destination : r.destination) || '';
+const reqTypes = r => r.kind === 'reschedule' ? (r.shipment?.loads || []).map(l => l.type.name) : (r.type_names || []);
 function sqReqCard(r) {
+  if (r.kind === 'reschedule') {
+    const drag = sqNeedsApproval() && r.mine;
+    return `<div class="sq-card req" ${drag ? sqDragAttrs(r.shipment_id) : ''} oncontextmenu="sqReqMenu(event, ${r.id})" onclick="sqReqDetail(${r.id})" title="Reschedule request, awaiting approval">
+      <strong><i class="ti ti-hourglass-high me-1"></i>${esc(r.shipment?.shipment_number || '')} · Pending</strong><small>${esc(reqJob(r))}</small>
+      <small>${esc(reqTypes(r).join(', '))}${reqDest(r) ? ' · ' + esc(reqDest(r)) : ''}</small>
+      <small>Moved from ${esc(sqShortDate(r.previous_date))}</small></div>`;
+  }
   return `<div class="sq-card req" oncontextmenu="sqReqMenu(event, ${r.id})" onclick="sqReqDetail(${r.id})" title="Shipping request, awaiting approval">
     <strong><i class="ti ti-hourglass-high me-1"></i>Request</strong><small>${esc(reqJob(r))}</small>
     <small>${esc((r.type_names || []).join(', '))}${r.destination ? ' · ' + esc(r.destination) : ''}</small></div>`;
@@ -229,19 +258,23 @@ function sqReqDetail(id) {
   const r = sqReqs.find(x => x.id === id); if (!r) return;
   const approver = sqCan('shipments.approve');
   const row = (k, v) => v ? `<div class="col-12"><div class="subheader">${k}</div><div>${v}</div></div>` : '';
-  flModal('Shipping request', row('Job', esc(reqJob(r))) + row('Requested date', flDate(r.requested_date)) + row('Destination', esc(r.destination || '')) +
-    row('Material', esc((r.type_names || []).join(', '))) + row('Notes', esc(r.notes || '').replace(/\n/g, '<br>')) +
+  const move = r.kind === 'reschedule';
+  flModal(move ? 'Reschedule request' : 'Shipping request',
+    (move ? row('Shipment', `<a href="/shipments/${r.shipment_id}">${esc(r.shipment?.shipment_number || '')}</a>`) + row('Current date', r.previous_date ? flDate(r.previous_date) : 'Not scheduled') : '') +
+    row('Job', esc(reqJob(r))) + row('Requested date', flDate(r.requested_date)) + row('Destination', esc(reqDest(r))) +
+    row('Material', esc(reqTypes(r).join(', '))) + row('Notes', esc(r.notes || '').replace(/\n/g, '<br>')) +
     row('Requested by', esc(r.requester ? r.requester.name : '—')) +
     `<div class="col-12 d-flex gap-2">${approver ? `<button type="button" class="btn btn-success" onclick="flModalInst.hide(); sqDecide(${id}, 'approve')">Approve</button>
       <button type="button" class="btn btn-outline-danger" onclick="flModalInst.hide(); sqDecide(${id}, 'reject')">Reject…</button>` : ''}
-      ${sqCan('shipments.request') ? `<button type="button" class="btn ms-auto" onclick="flModalInst.hide(); sqWithdraw(${id})">Withdraw request</button>` : ''}</div>`, null);
+      ${sqCan('shipments.request') && (r.mine || approver) ? `<button type="button" class="btn ms-auto" onclick="flModalInst.hide(); sqWithdraw(${id})">Withdraw request</button>` : ''}</div>`, null);
 }
 
 async function sqDecide(id, action) {
   if (action === 'approve') {
     try {
       const res = await flApi(`/shipment-requests/${id}/approve`, 'POST', {});
-      showNotification(`Approved: ${res.shipment_number} created.`, 'success');
+      const moved = sqReqs.find(x => x.id === id)?.kind === 'reschedule';
+      showNotification(`Approved: ${res.shipment_number} ${moved ? 'rescheduled' : 'created'}.`, 'success');
     } catch (e) { /* notified */ }
     return sqLoad();
   }
@@ -265,11 +298,11 @@ function sqClearDrop() {
 function sqOver(e) {
   if (sqDragId == null) return;
   const zone = e.currentTarget, day = zone.dataset.day;
-  const row = sqRows.find(r => r.id === sqDragId);
-  if (!row || (!row.movable && row.ship_date !== day)) return;     // shipped: only its own day accepts it
+  const plan = sqDropPlan(sqDragId, day);
+  if (!plan) return;
   e.preventDefault(); e.dataTransfer.dropEffect = 'move';
   zone.classList.add('drop-hover');
-  if (!day) return;                                               // "Not scheduled" has no order
+  if (!day || plan === 'request') { sqBeforeId = null; document.getElementById('sq-marker')?.remove(); return; }   // no order to pick
   const cards = [...zone.querySelectorAll('.sq-card[data-id]')].filter(c => +c.dataset.id !== sqDragId);
   const next = cards.find(c => { const b = c.getBoundingClientRect(); return e.clientY < b.top + b.height / 2; });
   sqBeforeId = next ? +next.dataset.id : null;
@@ -277,6 +310,20 @@ function sqOver(e) {
   if (!marker) { marker = document.createElement('div'); marker.id = 'sq-marker'; marker.className = 'sq-marker'; }
   const ref = next || zone.querySelector('.sq-card.req');          // shipments stay above pending requests
   if (marker.parentNode !== zone || marker.nextElementSibling !== ref) zone.insertBefore(marker, ref);
+}
+/** What dropping shipment `id` on `day` (null = Not scheduled) would do: 'schedule', 'request', or null if refused. */
+function sqDropPlan(id, day) {
+  const row = sqRows.find(r => r.id === id), move = sqMoveFor(id);
+  if (sqNeedsApproval()) {
+    // The card being dragged sits on the requested date when there is a pending move.
+    const shown = move && (!row || sqMovedAway(row)) ? move.requested_date : row?.ship_date;
+    if (row && day === row.ship_date && shown === row.ship_date) return day && sqCanMove() ? 'schedule' : null;   // re-order
+    if (move && day === move.previous_date) return 'request';                    // back where it was: cancels the request
+    if (!day || (row && !row.movable)) return null;                              // only approvers can unschedule
+    return day === shown ? null : 'request';
+  }
+  if (!row || (!row.movable && row.ship_date !== day)) return null;              // shipped: only its own day accepts it
+  return 'schedule';
 }
 function sqLeave(e) {
   if (e.currentTarget.contains(e.relatedTarget)) return;          // still inside, just crossing a child
@@ -287,8 +334,10 @@ async function sqDrop(e, day) {
   e.preventDefault();
   sqClearDrop();
   const id = sqDragId; sqDragId = null;
+  const plan = sqDropPlan(id, day);
+  if (plan === 'request') return sqRequestMove(id, day);
   const row = sqRows.find(r => r.id === id);
-  if (!row || (!day && !row.ship_date)) return;
+  if (!plan || !row || (!day && !row.ship_date)) return;
   const moved = row.ship_date !== day;
   const dayIds = () => sqRows.filter(r => r.ship_date === day).map(r => r.id).join();
   const before = { date: row.ship_date, rows: sqRows.slice() };
@@ -311,6 +360,21 @@ async function sqDrop(e, day) {
   } catch (err) {
     row.ship_date = before.date; sqRows = before.rows;
     showNotification(err.message || 'Could not reschedule.', 'danger');
+  }
+  sqLoad();
+}
+
+async function sqRequestMove(id, day) {
+  try {
+    const res = await authenticatedFetch('/shipment-requests/reschedule', { method: 'POST', body: JSON.stringify({ shipment_id: id, requested_date: day }) });
+    if ('withdrawn' in res) {
+      if (res.withdrawn) showNotification('Reschedule request cancelled.', 'success');
+    } else {
+      const marked = ccEventsOn(sqEvents, day, 'shipping');
+      showNotification('Reschedule submitted for approval.' + (marked.length ? ` Note: that day has ${marked.map(ccText).join(', ')}.` : ''), marked.length ? 'warning' : 'success');
+    }
+  } catch (err) {
+    showNotification(err.message || 'Could not request the reschedule.', 'danger');
   }
   sqLoad();
 }

@@ -10,9 +10,9 @@ use Illuminate\Database\Eloquent\Model;
  */
 class CompanySetting extends Model
 {
-    protected $fillable = ['logo_path', 'dashboard_default_layout', 'label_printer_host', 'label_size'];
+    protected $fillable = ['logo_path', 'dashboard_default_layout', 'label_printer_host', 'label_size', 'shipment_request_notify_user_ids'];
 
-    protected $casts = ['dashboard_default_layout' => 'array'];
+    protected $casts = ['dashboard_default_layout' => 'array', 'shipment_request_notify_user_ids' => 'array'];
 
     protected $appends = ['logo_url'];
 

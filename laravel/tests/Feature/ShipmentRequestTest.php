@@ -2,13 +2,16 @@
 
 namespace Tests\Feature;
 
+use App\Mail\ShipmentRequestMail;
 use App\Models\BusinessJob;
 use App\Models\Permission;
 use App\Models\Role;
+use App\Models\Shipment;
 use App\Models\ShipmentRequest;
 use App\Models\ShipmentType;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Mail;
 use Laravel\Sanctum\Sanctum;
 use Tests\TestCase;
 
@@ -62,6 +65,97 @@ class ShipmentRequestTest extends TestCase
         $this->assertCount(1, $s->loads);
         $this->postJson("/api/v1/shipment-requests/$id/approve")->assertStatus(422);
         $this->getJson('/api/v1/notifications')->assertOk()->assertJsonCount(0);
+    }
+
+    public function test_reschedule_stays_pending_until_approved(): void
+    {
+        $staff = $this->as('office_staff');
+        Role::where('name', 'office_staff')->first()->assignPermission(
+            Permission::firstOrCreate(['name' => 'shipments.manage'], ['display_name' => 'm', 'category' => 'shipments'])->name
+        );
+        $s = Shipment::create(['shipment_number' => 'SHP-00001', 'ship_date' => null, 'status' => 'draft']);
+        $move = fn (?string $d) => $this->postJson('/api/v1/shipment-requests/reschedule', ['shipment_id' => $s->id, 'requested_date' => $d]);
+
+        $this->patchJson("/api/v1/shipments/{$s->id}/schedule", ['ship_date' => '2026-12-10'])->assertForbidden();
+        $id = $move('2026-12-10')->assertCreated()->json('id');
+        $this->assertNull($s->fresh()->ship_date);
+        $move('2026-12-11')->assertOk()->assertJsonPath('id', $id);   // revised, not duplicated
+        $this->assertSame(1, ShipmentRequest::where('status', 'pending')->count());
+        $this->getJson('/api/v1/shipment-requests')->assertJsonPath('0.mine', true)->assertJsonPath('0.shipment.shipment_number', 'SHP-00001');
+
+        $this->as('manager');
+        $this->getJson('/api/v1/notifications')->assertJsonCount(1);
+        $this->postJson("/api/v1/shipment-requests/$id/approve")->assertOk();
+        $this->assertSame('2026-12-11', $s->fresh()->ship_date->toDateString());
+        $this->assertSame('approved', ShipmentRequest::find($id)->status);
+        $this->assertSame(1, Shipment::count());
+        $this->getJson('/api/v1/notifications')->assertJsonCount(0);
+
+        // Dragging back to the current date cancels; clearing the date is refused.
+        Sanctum::actingAs($staff, ['*']);
+        $move(null)->assertStatus(422);
+        $second = $move('2026-12-14')->assertCreated()->json('id');
+        $move('2026-12-11')->assertOk()->assertJsonPath('withdrawn', true);
+        $this->assertSame('withdrawn', ShipmentRequest::find($second)->status);
+
+        // Moving or shipping it some other way closes the pending request.
+        $third = $move('2026-12-15')->assertCreated()->json('id');
+        $s->fresh()->update(['ship_date' => '2026-12-16']);
+        $this->assertSame('withdrawn', ShipmentRequest::find($third)->status);
+        $fourth = $move('2026-12-17')->assertCreated()->json('id');
+        $s->fresh()->update(['status' => 'cancelled']);
+        $this->assertSame('withdrawn', ShipmentRequest::find($fourth)->status);
+        $move('2026-12-18')->assertStatus(422);
+    }
+
+    public function test_reject_leaves_the_date_and_others_cannot_take_over_a_pending_move(): void
+    {
+        $this->as('office_staff');
+        $s = Shipment::create(['shipment_number' => 'SHP-00001', 'ship_date' => '2026-12-10', 'status' => 'draft']);
+        $p = ['shipment_id' => $s->id, 'requested_date' => '2026-12-11'];
+        $id = $this->postJson('/api/v1/shipment-requests/reschedule', $p)->assertCreated()->json('id');
+        $this->as('office_staff');   // a second person
+        $this->postJson('/api/v1/shipment-requests/reschedule', ['requested_date' => '2026-12-12'] + $p)->assertStatus(422);
+
+        $this->as('manager');
+        $this->postJson("/api/v1/shipment-requests/$id/reject")->assertOk();
+        $this->assertSame('2026-12-10', $s->fresh()->ship_date->toDateString());
+    }
+
+    public function test_configured_people_are_emailed_on_request_and_with_the_requester_on_approval(): void
+    {
+        Mail::fake();
+        $jon = User::factory()->create(['email' => 'jon@example.com', 'is_active' => true]);
+        $gone = User::factory()->create(['email' => 'gone@example.com', 'is_disabled' => true]);
+
+        $this->as('admin');
+        $this->putJson('/api/v1/company-settings/shipment-notifications', ['user_ids' => [$jon->id, $gone->id]])->assertOk();
+
+        $staff = $this->as('office_staff');
+        $this->putJson('/api/v1/company-settings/shipment-notifications', ['user_ids' => []])->assertForbidden();
+        $id = $this->postJson('/api/v1/shipment-requests', $this->payload())->assertCreated()->json('id');
+        Mail::assertQueued(ShipmentRequestMail::class, 1);
+        Mail::assertQueued(ShipmentRequestMail::class, fn ($m) => $m->hasTo('jon@example.com') && ! $m->hasTo('gone@example.com') && ! $m->hasTo($staff->email)
+            && str_contains($m->render(), 'Fri, Nov 20, 2026'));
+
+        $this->as('manager');
+        $this->postJson("/api/v1/shipment-requests/$id/approve")->assertOk();
+        Mail::assertQueued(ShipmentRequestMail::class, 2);
+        $approved = Mail::queued(ShipmentRequestMail::class)->last();
+        $this->assertTrue($approved->hasTo('jon@example.com') && $approved->hasTo($staff->email));
+        $this->assertSame('Shipping request approved', $approved->heading);
+
+        // Rescheduling emails the same people.
+        $s = Shipment::firstOrFail();
+        Sanctum::actingAs($staff, ['*']);
+        $move = $this->postJson('/api/v1/shipment-requests/reschedule', ['shipment_id' => $s->id, 'requested_date' => '2026-12-01'])->assertCreated()->json('id');
+        $this->assertSame('Reschedule request awaiting approval', Mail::queued(ShipmentRequestMail::class)->last()->heading);
+        $this->as('manager');
+        $this->postJson("/api/v1/shipment-requests/$move/approve")->assertOk();
+        $last = Mail::queued(ShipmentRequestMail::class)->last();
+        $this->assertTrue($last->hasTo($staff->email));
+        $this->assertSame('Tue, Dec 1, 2026', $last->details['Moving to']);
+        Mail::assertQueued(ShipmentRequestMail::class, 4);
     }
 
     public function test_reject_and_validation(): void

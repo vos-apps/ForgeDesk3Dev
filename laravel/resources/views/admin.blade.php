@@ -36,6 +36,9 @@
                   <a href="#tab-calendar" class="list-group-item list-group-item-action" data-bs-toggle="tab" role="tab" data-title="Company Calendar">
                     <i class="ti ti-calendar-event me-2"></i>Company Calendar
                   </a>
+                  <a href="#tab-shipping" class="list-group-item list-group-item-action" data-bs-toggle="tab" role="tab" data-title="Shipping Settings">
+                    <i class="ti ti-truck-delivery me-2"></i>Shipping Settings
+                  </a>
                   <div class="admin-nav-label">Inventory</div>
                   <a href="#tab-inventory" class="list-group-item list-group-item-action" data-bs-toggle="tab" role="tab" data-title="Inventory Pricing">
                     <i class="ti ti-package me-2"></i>Pricing Management
@@ -70,6 +73,7 @@
                     @include('admin.people')
                     @include('admin.settings')
                     @include('admin.calendar')
+                    @include('admin.shipping')
                     @include('admin.pricing')
                     @include('admin.elevation')
                     @include('admin.fabusers')

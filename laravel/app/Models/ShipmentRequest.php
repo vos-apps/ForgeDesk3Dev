@@ -7,9 +7,28 @@ use Illuminate\Database\Eloquent\Model;
 class ShipmentRequest extends Model
 {
     protected $fillable = ['requested_date', 'job_id', 'custom_job', 'destination', 'shipment_type_ids', 'notes', 'status',
-        'requested_by', 'decided_by', 'decided_at', 'decision_note', 'shipment_id'];
+        'requested_by', 'decided_by', 'decided_at', 'decision_note', 'shipment_id', 'kind', 'previous_date'];
 
-    protected $casts = ['requested_date' => 'date:Y-m-d', 'shipment_type_ids' => 'array', 'decided_at' => 'datetime'];
+    protected $casts = ['requested_date' => 'date:Y-m-d', 'previous_date' => 'date:Y-m-d', 'shipment_type_ids' => 'array', 'decided_at' => 'datetime'];
+
+    /** Once a request is decided or withdrawn, its bell entry is done with. */
+    public function clearNotification(?int $userId): void
+    {
+        SystemNotification::active()->where('type', 'shipment_request')->get()
+            ->filter(fn ($n) => ($n->data['shipment_request_id'] ?? null) === $this->id)
+            ->each(fn ($n) => $n->update(['dismissed_at' => now(), 'dismissed_by_user_id' => $userId]));
+    }
+
+    /** A pending move is moot once the shipment is moved some other way, leaves, is cancelled or is deleted. */
+    public static function closeReschedules(Shipment $shipment, ?int $userId): void
+    {
+        static::where('kind', 'reschedule')->where('shipment_id', $shipment->id)->where('status', 'pending')->get()
+            ->each(function (self $r) use ($userId) {
+                $r->clearNotification($userId);
+                $r->update(['status' => 'withdrawn', 'decided_by' => $userId, 'decided_at' => now(),
+                    'decision_note' => 'Closed automatically: the shipment changed before this was decided.']);
+            });
+    }
 
     public function job()
     {

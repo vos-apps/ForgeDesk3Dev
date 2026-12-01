@@ -7,21 +7,27 @@ use App\Models\Shipment;
 use App\Models\ShipmentRequest;
 use App\Models\ShipmentType;
 use App\Models\SystemNotification;
+use App\Services\Shipping\ShipmentRequestNotifier;
 use Illuminate\Http\Request;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
 
 /** Shipping requests raised from the shipping queue and approved/rejected by a manager or admin. */
 class ShipmentRequestController extends Controller
 {
+    public function __construct(private ShipmentRequestNotifier $notifier) {}
+
     public function index(Request $request)
     {
         $status = array_filter(explode(',', (string) $request->query('status', 'pending')));
-        $rows = ShipmentRequest::with(['job:id,job_number,job_name,site_address', 'requester:id,name', 'decider:id,name', 'shipment:id,shipment_number'])
+        $rows = ShipmentRequest::with(['job:id,job_number,job_name,site_address', 'requester:id,name', 'decider:id,name',
+            'shipment:id,shipment_number,destination,custom_jobs', 'shipment.jobs:id,job_number,job_name', 'shipment.loads.type:id,name'])
             ->whereIn('status', $status)->orderBy('requested_date')->orderBy('id')->limit(500)->get();
         $types = ShipmentType::pluck('name', 'id');
 
         return response()->json($rows->map(fn (ShipmentRequest $r) => $r->toArray() + [
+            'mine' => $r->requested_by === $request->user()->id,
             'type_names' => collect($r->shipment_type_ids ?? [])->map(fn ($id) => $types[$id] ?? null)->filter()->values(),
         ])->values());
     }
@@ -50,8 +56,65 @@ class ShipmentRequestController extends Controller
             'title' => 'Shipping request awaiting approval',
             'message' => $request->user()->name.' requested a shipment for '.$what.' on '.$r->requested_date->format('M j').'.',
             'data' => ['shipment_request_id' => $r->id]]);
+        $this->notifier->requested($r);
 
         return response()->json($r->fresh(), 201);
+    }
+
+    /**
+     * Ask to move an existing shipment to another date (a drag on the queue). The shipment keeps its date until
+     * this is approved. There is one pending move per shipment: asking again revises it, and asking for the date
+     * the shipment is already on withdraws it.
+     */
+    public function reschedule(Request $request)
+    {
+        $data = $request->validate(['shipment_id' => 'required|integer', 'requested_date' => 'present|nullable|date']);
+        $date = $data['requested_date'] ? Carbon::parse($data['requested_date'])->toDateString() : null;
+        $user = $request->user();
+
+        return DB::transaction(function () use ($data, $date, $user) {
+            // Locking the shipment also stops two drags from each creating a pending request.
+            $s = Shipment::whereKey($data['shipment_id'])->lockForUpdate()->firstOrFail();
+            abort_unless(in_array($s->status, ['draft', 'pre_check_done'], true), 422, 'A shipment that has shipped cannot be rescheduled.');
+
+            $pending = ShipmentRequest::where('kind', 'reschedule')->where('shipment_id', $s->id)->where('status', 'pending')->first();
+            if ($pending && $pending->requested_by !== $user->id && ! $user->hasPermission('shipments.approve')) {
+                abort(422, 'Someone else already has a pending move for this shipment.');
+            }
+
+            $current = $s->ship_date?->toDateString();
+            if ($date === $current) {
+                if ($pending) {
+                    $pending->clearNotification($user->id);
+                    $pending->update(['status' => 'withdrawn', 'decided_by' => $user->id, 'decided_at' => now()]);
+                }
+
+                return response()->json(['withdrawn' => (bool) $pending]);
+            }
+            abort_if($date === null, 422, 'Only a manager or admin can clear a ship date.');
+            if ($pending && $pending->requested_date->toDateString() === $date) {
+                return response()->json($pending);
+            }
+
+            $values = ['requested_date' => $date, 'previous_date' => $current, 'requested_by' => $user->id];
+            if ($pending) {
+                $pending->clearNotification($user->id);
+                $pending->update($values);
+                $r = $pending;
+            } else {
+                $r = ShipmentRequest::create($values + ['kind' => 'reschedule', 'shipment_id' => $s->id, 'status' => 'pending']);
+            }
+
+            $from = $current ? Carbon::parse($current)->format('M j') : 'not scheduled';
+            SystemNotification::create(['type' => 'shipment_request', 'level' => 'info',
+                'title' => 'Reschedule awaiting approval',
+                'message' => $user->name.' asked to move '.$s->shipment_number.($s->jobLabel() ? ' ('.$s->jobLabel().')' : '')
+                    .' from '.$from.' to '.Carbon::parse($date)->format('M j').'.',
+                'data' => ['shipment_request_id' => $r->id]]);
+            $this->notifier->requested($r);   // the mail is held until this transaction commits
+
+            return response()->json($r->fresh(), $pending ? 200 : 201);
+        });
     }
 
     public function approve(Request $request, int $id)
@@ -61,6 +124,20 @@ class ShipmentRequestController extends Controller
         $shipment = DB::transaction(function () use ($id, $data, $request) {
             $r = ShipmentRequest::whereKey($id)->lockForUpdate()->firstOrFail();
             abort_unless($r->status === 'pending', 422, 'This request has already been '.$r->status.'.');
+            $decision = ['status' => 'approved', 'decided_by' => $request->user()->id, 'decided_at' => now(),
+                'decision_note' => $data['decision_note'] ?? null];
+
+            if ($r->kind === 'reschedule') {
+                $s = Shipment::whereKey($r->shipment_id)->lockForUpdate()->first();
+                abort_unless($s && in_array($s->status, ['draft', 'pre_check_done'], true), 422, 'This shipment can no longer be rescheduled.');
+                $r->clearNotification($request->user()->id);
+                // Decided first, so moving the shipment doesn't auto-close this request.
+                $r->update($decision);
+                $s->update(['ship_date' => $data['ship_date'] ?? $r->requested_date]);
+                $this->notifier->approved($r, $s);
+
+                return $s;
+            }
 
             $s = Shipment::create([
                 'shipment_number' => Shipment::nextNumber(), 'status' => 'draft', 'created_by' => $r->requested_by ?? $request->user()->id,
@@ -74,9 +151,9 @@ class ShipmentRequestController extends Controller
             foreach ($r->shipment_type_ids ?? [] as $typeId) {
                 $s->loads()->create(['shipment_type_id' => $typeId]);
             }
-            $this->clearNotification($r->id, $request->user()->id);
-            $r->update(['status' => 'approved', 'decided_by' => $request->user()->id, 'decided_at' => now(),
-                'decision_note' => $data['decision_note'] ?? null, 'shipment_id' => $s->id]);
+            $r->clearNotification($request->user()->id);
+            $r->update($decision + ['shipment_id' => $s->id]);
+            $this->notifier->approved($r, $s);
 
             return $s;
         });
@@ -89,7 +166,7 @@ class ShipmentRequestController extends Controller
         $data = $request->validate(['decision_note' => 'nullable|string|max:2000']);
         $r = ShipmentRequest::findOrFail($id);
         abort_unless($r->status === 'pending', 422, 'This request has already been '.$r->status.'.');
-        $this->clearNotification($r->id, $request->user()->id);
+        $r->clearNotification($request->user()->id);
         $r->update(['status' => 'rejected', 'decided_by' => $request->user()->id, 'decided_at' => now(), 'decision_note' => $data['decision_note'] ?? null]);
 
         return response()->json($r->fresh());
@@ -101,17 +178,9 @@ class ShipmentRequestController extends Controller
         $r = ShipmentRequest::findOrFail($id);
         abort_unless($r->requested_by === $request->user()->id || $request->user()->hasPermission('shipments.approve'), 403, 'Only the requester can withdraw this.');
         abort_unless($r->status === 'pending', 422, 'This request has already been '.$r->status.'.');
-        $this->clearNotification($r->id, $request->user()->id);
+        $r->clearNotification($request->user()->id);
         $r->update(['status' => 'withdrawn', 'decided_by' => $request->user()->id, 'decided_at' => now()]);
 
         return response()->json(['ok' => true]);
-    }
-
-    /** Once a request is decided or withdrawn, its bell entry is done with. */
-    private function clearNotification(int $requestId, int $userId): void
-    {
-        SystemNotification::active()->where('type', 'shipment_request')->get()
-            ->filter(fn ($n) => ($n->data['shipment_request_id'] ?? null) === $requestId)
-            ->each(fn ($n) => $n->update(['dismissed_at' => now(), 'dismissed_by_user_id' => $userId]));
     }
 }
