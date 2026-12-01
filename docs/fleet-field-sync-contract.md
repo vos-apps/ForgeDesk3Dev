@@ -248,3 +248,7 @@ Existing field databases are upgraded with `field-app/db/upgrades/007-shipment-p
 `fa_shipments` gains `pre_trip text` (nullable, read-only for the field app): the latest pre-shipment inspection as `{"result":"passed|failed","by":"name","at":"ISO 8601","uuid":"submission uuid or null"}`. `failed` means a critical item failed and the shipment stays `draft`. Failed items, comments and photos are not published.
 
 The phone's shipment card runs the steps in order. `status` decides completion: Pre-Trip is complete once the status is `pre_check_done` or `shipped`, and Post-Trip opens only at `shipped`. A Pre-Trip sent from the phone shows as waiting until the status moves or `pre_trip.uuid` shows it failed.
+
+## Job labels without numbers (no schema change)
+
+`fa_shipments.job_label` and `fa_assets.current_job_label` now carry job names only (custom job names are unchanged). The field app also no longer displays shipment numbers or job numbers; `shipment_number` and `job_number` are still published and used to match submissions.

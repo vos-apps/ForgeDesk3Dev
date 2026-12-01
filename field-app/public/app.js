@@ -589,7 +589,7 @@ function viewTrip(number) {
   $app.innerHTML = `
     ${topbar('Trip details', `#/shipment/${encodeURIComponent(sh.shipment_number)}`)}${statusBanner()}
     <div class="card">
-      <div class="row"><div class="grow"><strong>${esc(sh.shipment_number)}</strong> ${esc(sh.job_label || 'No job')}
+      <div class="row"><div class="grow"><strong>${esc(sh.job_label || 'No job')}</strong>
         <div class="muted small">${esc([sh.ship_date ? prettyDate(sh.ship_date) : 'No date', sh.loads].filter(Boolean).join(' · '))}</div></div>${shipChip(sh.status)}</div>
       ${sh.carrier ? `<p class="small" style="margin:8px 0 0">Carrier / driver: ${esc(sh.carrier)}</p>` : ''}
     </div>
@@ -613,20 +613,24 @@ function viewTrip(number) {
 // ---- work orders and elevations on a shipment ---------------------------------------------
 // A snapshot saved before this release has no work_orders, hence the fallbacks.
 
+const openElevations = new Set();
+const elevKey = (sh, index) => `${sh.shipment_number}|${index}`;
+
 function workOrdersHtml(sh) {
-  const list = sh.work_orders || [];
-  if (!list.length) return '';
-  return list.map((w) => `<div class="card flush"><h2 style="padding-top:12px;margin:0">${esc([w.tag, w.job_number].filter(Boolean).join(' · '))}</h2>
+  return (sh.work_orders || []).map((w, i) => `<details class="card flush elevs" data-elevs="${esc(elevKey(sh, i))}" ${openElevations.has(elevKey(sh, i)) ? 'open' : ''}>
+    <summary><span class="grow"><strong>${esc(w.tag || 'Work order')}</strong><span class="small muted"> · ${w.elevations.length} elevation${w.elevations.length === 1 ? '' : 's'}${w.elevations.some((e) => e.partial) ? ' · includes partial' : ''}</span></span></summary>
     <ul class="list">${w.elevations.map((e) => `<li><div class="item"><div class="grow"><strong>${esc(e.tag)}</strong>
       <div class="small muted">${esc([e.type, e.quantity ? `Qty ${e.quantity}` : ''].filter(Boolean).join(' · '))}</div></div>${e.partial ? '<span class="chip warn">Partial</span>' : ''}</div></li>`).join('')
-      || '<li><div class="item muted small">No elevations listed for this shipment.</div></li>'}</ul></div>`).join('');
+      || '<li><div class="item muted small">No elevations listed for this shipment.</div></li>'}</ul></details>`).join('');
 }
+// "toggle" doesn't bubble, so listen on the way down.
+document.addEventListener('toggle', (e) => {
+  const key = e.target.dataset?.elevs;
+  if (!key) return;
+  if (e.target.open) openElevations.add(key); else openElevations.delete(key);
+}, true);
 
-/** One line per work order naming every elevation on the load, for the list cards. */
-const elevationLines = (sh) => (sh.work_orders || []).map((w) => {
-  const tags = w.elevations.map((e) => `${e.tag}${e.quantity > 1 ? ` ×${e.quantity}` : ''}${e.partial ? ' (partial)' : ''}`).join(', ');
-  return `<div class="small"><strong>${esc(w.tag || w.job_number || '')}</strong>${tags ? `: ${esc(tags)}` : ''}</div>`;
-}).join('');
+const woTags = (sh) => (sh.work_orders || []).map((w) => w.tag).filter(Boolean).join(', ');
 
 function shipRow(sh, chipHtml) {
   const href = `#/shipment/${encodeURIComponent(sh.shipment_number)}`;
@@ -635,11 +639,14 @@ function shipRow(sh, chipHtml) {
   return `<li><a href="${href}" data-go="${href}">
     <span class="avatar ${tone}">${icon(sh.status === 'shipped' ? 'truck' : sh.status === 'pre_check_done' ? 'check' : 'box')}</span>
     <div class="grow">
-    <div><span class="num">${esc(sh.shipment_number)}</span> ${esc(sh.job_label || 'No job')}</div>
+    <div><span class="num">${esc(sh.job_label || 'No job')}</span></div>
     <div class="small muted">${esc([sh.ship_date ? prettyDate(sh.ship_date) : 'No date', sh.destination, sh.loads].filter(Boolean).join(' · '))}</div>
-    ${elevationLines(sh)}</div>
+    ${woTags(sh) ? `<div class="small"><strong>${esc(woTags(sh))}</strong></div>` : ''}</div>
     ${chipHtml ?? shipChip(sh.status)}</a></li>`;
 }
+
+/** A job's name, for display. Job numbers stay behind the scenes. */
+const jobName = (number) => state.jobs.find((j) => j.job_number === number)?.job_name || 'Unnamed job';
 
 const newShipmentButton = () => (canManage() ? `<button class="btn small primary" data-go="#/newshipment">${icon('plus')} New</button>` : '');
 const emptyState = (ico, text) => `<li class="empty">${icon(ico)}${esc(text)}</li>`;
@@ -680,7 +687,7 @@ function viewShipping() {
       <div class="stat ${todayN ? 'warn' : ''}"><b>${todayN}</b><span>Today</span></div>
       <div class="stat ${ready ? 'ok' : ''}"><b>${ready}</b><span>Ready to ship</span></div></div>
     ${unsent.length ? `<div class="card"><h2>Waiting to send</h2><ul class="list">${unsent.map((r) => `<li><div class="item"><div class="grow"><strong>New shipment</strong>
-      <div class="small muted">${esc([r.payload.destination, r.payload.job_numbers?.join(', ')].filter(Boolean).join(' · ') || 'No details')}</div></div><span class="chip warn">Waiting</span></div></li>`).join('')}</ul></div>` : ''}
+      <div class="small muted">${esc([r.payload.destination, r.payload.job_numbers?.map(jobName).join(', ')].filter(Boolean).join(' · ') || 'No details')}</div></div><span class="chip warn">Waiting</span></div></li>`).join('')}</ul></div>` : ''}
     ${section('Late', late, 'late')}
     ${[...byDate.keys()].sort().map((d) => section(d === today ? `Today · ${prettyDate(d)}` : prettyDate(d), byDate.get(d))).join('')}
     ${section('Not scheduled', unscheduled)}
@@ -953,7 +960,7 @@ function viewShipmentCheck(number, phase) {
   const items = groups.flatMap((g) => g.items);
   if (!items.length) { toast('No questions apply to that step.'); return go(card); }
   $app.innerHTML = `
-    ${topbar(pre ? 'Pre-Trip' : 'Post-Trip', card, '', `${sh.shipment_number} · ${sh.job_label || ''}`)}${statusBanner()}
+    ${topbar(pre ? 'Pre-Trip' : 'Post-Trip', card, '', sh.job_label || '')}${statusBanner()}
     ${sh.destination ? `<p class="muted small" style="margin-top:0">${esc(sh.destination)}</p>` : ''}
     ${workOrdersHtml(sh)}
     <form id="f" novalidate>
@@ -1023,7 +1030,7 @@ function viewShipment(number) {
   const enc = encodeURIComponent(sh.shipment_number);
   const movable = ['draft', 'pre_check_done'].includes(sh.status);
   $app.innerHTML = `
-    ${topbar(sh.shipment_number, listHash(), '', sh.job_label || '')}${statusBanner()}
+    ${topbar('Shipment', listHash())}${statusBanner()}
     <div class="card">
       <div class="row"><div class="grow"><strong>${esc(sh.job_label || 'No job')}</strong><div class="muted">${esc(sh.loads || '')}</div></div>${chip}</div>
       <p class="small" style="margin:10px 0 0">Ship date: <strong>${sh.ship_date ? esc(prettyDate(sh.ship_date)) : 'not scheduled'}</strong></p>
@@ -1039,7 +1046,7 @@ function viewShipment(number) {
       <label for="d" style="margin-top:0">Ship date</label><input id="d" type="date" value="${esc(sh.ship_date || '')}">
       <button class="btn" style="margin-top:10px" type="submit">Save date</button></form>` : ''}`;
   document.getElementById('ship')?.addEventListener('click', async (e) => {
-    if (!(await confirmSheet(`Mark ${sh.shipment_number} as shipped?`, 'It will then be ready for its delivery inspection.', 'Mark shipped'))) return;
+    if (!(await confirmSheet('Mark this shipment as shipped?', 'It will then be ready for its delivery inspection.', 'Mark shipped'))) return;
     e.target.disabled = true;
     await enqueue('shipment_ship', sh.shipment_number, {}, []);
     sh.status = 'shipped';               // show it right away; the next sync confirms it
@@ -1071,7 +1078,7 @@ function viewNewShipment() {
     <form id="f" novalidate>
       <div class="card"><h2>Jobs</h2>
         <div id="chips" class="chips"></div>
-        <input id="js" type="search" placeholder="Search jobs by number or name" autocomplete="off">
+        <input id="js" type="search" placeholder="Search jobs" autocomplete="off">
         <ul class="list pick" id="jl"></ul></div>
       <div class="card"><h2>Details</h2>
         <label for="sd" style="margin-top:0">Ship date</label><input id="sd" type="date">
@@ -1088,14 +1095,14 @@ function viewNewShipment() {
   const form = document.getElementById('f');
   const drawChips = () => {
     document.getElementById('chips').innerHTML = picked.size
-      ? [...picked.values()].map((j) => `<span class="chip">${esc(j.job_number)}<button type="button" data-rm="${esc(j.job_number)}" aria-label="Remove ${esc(j.job_number)}">×</button></span>`).join('')
+      ? [...picked.values()].map((j) => `<span class="chip">${esc(jobName(j.job_number))}<button type="button" data-rm="${esc(j.job_number)}" aria-label="Remove ${esc(jobName(j.job_number))}">×</button></span>`).join('')
       : '<span class="small muted">No jobs selected (optional).</span>';
   };
   const drawJobs = () => {
     const q = document.getElementById('js').value.trim().toLowerCase();
     const hits = state.jobs.filter((j) => !q || `${j.job_number} ${j.job_name}`.toLowerCase().includes(q)).slice(0, 25);
     document.getElementById('jl').innerHTML = hits.map((j) => `<li><label class="chk"><input type="checkbox" data-job="${esc(j.job_number)}" ${picked.has(j.job_number) ? 'checked' : ''}>
-      <span><strong>${esc(j.job_number)}</strong> ${esc(j.job_name)}</span></label></li>`).join('') || `<li class="item muted">${state.jobs.length ? 'No matches.' : 'No jobs downloaded yet.'}</li>`;
+      <span>${esc(j.job_name || 'Unnamed job')}</span></label></li>`).join('') || `<li class="item muted">${state.jobs.length ? 'No matches.' : 'No jobs downloaded yet.'}</li>`;
   };
   drawChips(); drawJobs();
   document.getElementById('js').addEventListener('input', drawJobs);
@@ -1226,6 +1233,13 @@ function loadScript(src) {
 
 const KIND = { inspection: 'Inspection', meter: 'Meter reading', defect: 'Problem report', shipment_inspection: 'Post-Trip', shipment_precheck: 'Pre-Trip', shipment_create: 'New shipment', shipment_reschedule: 'Reschedule', shipment_ship: 'Marked shipped', dev_report: 'Dev report' };
 
+/** What a sent item was about, for the activity lists: the asset number, or the shipment's job (never its number). */
+function sentAbout(r) {
+  const ref = String(r.asset_number || '');
+  const about = /^(SHP|NEW)-/.test(ref) ? findShipment(ref)?.job_label : (ref === 'DEV' ? '' : ref);
+  return about ? ` · ${esc(about)}` : '';
+}
+
 function viewMe() {
   const q = state.outbox;
   const pending = pendingCount();
@@ -1243,13 +1257,13 @@ function viewMe() {
       <button class="btn" id="refresh" style="margin-top:14px">${icon('refresh')} Refresh now</button>
     </div>
     ${q.length ? `<div class="card"><h2>On this phone</h2><ul class="list">${q.map((r) => `
-      <li><div class="item"><div class="grow"><strong>${esc(KIND[r.kind] || r.kind)}</strong> · ${esc(r.asset_number)}
+      <li><div class="item"><div class="grow"><strong>${esc(KIND[r.kind] || r.kind)}</strong>${sentAbout(r)}
         <div class="small muted">${new Date(r.submitted_at).toLocaleString()}${r.photos.length ? ` · ${r.photos.length} photo${r.photos.length > 1 ? 's' : ''}` : ''}</div>
         ${r.status === 'failed' ? `<div class="small" style="color:var(--bad)">${esc(r.error)}</div>` : ''}</div>
         ${r.status === 'failed' ? `<button class="btn small danger" data-discard="${esc(r.submission_uuid)}">Discard</button>` : '<span class="chip warn">Waiting</span>'}</div></li>`).join('')}</ul>
       ${pending ? '<button class="btn primary" id="retry" style="margin-top:8px">Send now</button>' : ''}</div>` : ''}
     <div class="card"><h2>Recently sent</h2><ul class="list">${state.recent.map((r) => `
-      <li><div class="item" style="min-height:52px"><div class="grow"><strong>${esc(KIND[r.kind] || r.kind)}</strong> · ${esc(r.asset_number)}
+      <li><div class="item" style="min-height:52px"><div class="grow"><strong>${esc(KIND[r.kind] || r.kind)}</strong>${sentAbout(r)}
         <div class="small muted">${new Date(r.submitted_at).toLocaleString()}</div></div>
         <span class="chip ${r.processed ? 'ok' : ''}">${r.processed ? 'Office has it' : 'Delivered'}</span></div></li>`).join('') || emptyState('check', 'Nothing sent yet.')}</ul></div>
     <button class="btn danger" id="logout">Sign out</button>${tabs('me')}`;

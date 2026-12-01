@@ -91,7 +91,7 @@ class FieldSync
             'meter_type' => $a->type->meter_type,
             'status' => $a->status,
             'current_meter' => $a->current_meter,
-            'current_job_label' => $a->job ? trim(($a->job->job_name ?? '').' '.($a->job->job_number ? '('.$a->job->job_number.')' : '')) : $a->current_location_text,
+            'current_job_label' => $a->job ? $a->job->job_name : $a->current_location_text,
             'is_active' => true,
             'synced_at' => $now,
         ])->all();
@@ -150,7 +150,8 @@ class FieldSync
             'inspections' => fn ($q) => $q->where('phase', 'pre')->orderByDesc('id'), 'inspections.performer:id,name'])->whereIn('status', Shipment::OPEN_STATUSES)->where('pickup_by_others', false)->get()
             ->map(fn (Shipment $s) => [
                 'shipment_number' => $s->shipment_number,
-                'job_label' => $s->jobLabel(),
+                // Names only: phones don't show job numbers.
+                'job_label' => $s->jobs->pluck('job_name')->concat($s->custom_jobs ?? [])->filter()->implode(', ') ?: null,
                 'destination' => $s->destination,
                 'carrier' => $s->carrier,
                 'pickup_name' => $s->pickupLocation?->name,

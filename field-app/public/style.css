@@ -238,3 +238,9 @@ button:focus-visible, a:focus-visible { outline: 3px solid color-mix(in srgb, va
 /* Pre-Trip / Post-Trip steps on a shipment card */
 .steps .step + .step { margin-top: 14px; padding-top: 14px; border-top: 1px solid rgba(128, 128, 128, .25); }
 .steps .btn:disabled { opacity: .45; }
+
+/* Elevations on a shipment card, folded away until tapped */
+.elevs > summary { display: flex; align-items: center; gap: 10px; min-height: 52px; padding: 0 16px; cursor: pointer; list-style: none; }
+.elevs > summary::-webkit-details-marker { display: none; }
+.elevs > summary::after { content: "▸"; color: inherit; opacity: .6; }
+.elevs[open] > summary::after { content: "▾"; }
