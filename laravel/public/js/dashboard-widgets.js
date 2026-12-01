@@ -315,10 +315,43 @@
     try {
       const data = await fetchEndpoint(def.endpoint + settingsQuery(def, item.settings));
       (renderers[def.type] || renderers.stat)(bodyEl, def, data, item);
+      fitHeight(id);
       item.loadedAt = Date.now();
     } catch (e) {
       bodyEl.innerHTML = '<div class="text-danger small">Could not load this widget.</div>';
     }
+  }
+
+  // Widgets with the `auto_height` setting on take as many grid rows as their content needs (the
+  // grid only sizes in whole rows). Turning it off restores the widget's usual minimum height.
+  function fitHeight(id) {
+    const item = state.items.get(id);
+    const node = state.grid.engine.nodes.find((n) => n.id === id);
+    if (!item || !node || !(item.def.settings_schema || []).some((f) => f.key === 'auto_height')) return;
+    const minH = item.def.min_size ? item.def.min_size.h : 1;
+    if (!(item.settings && item.settings.auto_height)) {
+      if (node.minH !== minH) state.grid.update(node.el, { minH, h: Math.max(node.h, minH) });
+      return;
+    }
+    // Measure the content itself: its wrapper (and the card) stretch to whatever height they have now.
+    const root = item.bodyEl.firstElementChild;
+    if (!root) return;
+    const scroller = root.matches('.dash-wk, .table-responsive');
+    const parts = scroller ? [...root.children] : [root];
+    const scrollbar = scroller ? root.offsetHeight - root.clientHeight : 0; // a wide table scrolls sideways
+    const content = parts.reduce((sum, el) => sum + el.offsetHeight, scrollbar);
+    if (!content) return; // not visible, nothing to measure
+    const box = node.el.querySelector('.grid-stack-item-content');
+    const cardBody = item.bodyEl.parentElement;
+    const pad = getComputedStyle(cardBody);
+    const header = cardBody.firstElementChild;
+    const chrome = box.offsetTop * 2 // gap between the grid cell and the card
+      + (box.firstElementChild.offsetHeight - box.firstElementChild.clientHeight) // card border
+      + parseFloat(pad.paddingTop) + parseFloat(pad.paddingBottom)
+      + header.offsetHeight + parseFloat(getComputedStyle(header).marginBottom);
+    // 30 is the tallest widget the server accepts; anything longer scrolls.
+    const h = Math.min(30, Math.max(2, Math.ceil((chrome + content) / CELL_HEIGHT)));
+    if (node.h !== h || node.minH !== 2) state.grid.update(node.el, { minH: 2, h });
   }
 
   function refreshDue(force) {
@@ -657,6 +690,8 @@
 
     renderLayout(layout);
     state.grid.on('change', scheduleSave); // drag / resize (and the re-flow they cause)
+    // A manual resize may change the width; an auto-height widget then snaps back to its fitted height.
+    state.grid.on('resizestop', (e, el) => setTimeout(() => { if (el.gridstackNode) fitHeight(el.gridstackNode.id); }, 0));
 
     $('dashCustomize').addEventListener('click', () => setEditing(true));
     $('dashDone').addEventListener('click', done);

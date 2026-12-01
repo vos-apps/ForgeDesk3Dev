@@ -54,6 +54,8 @@ class WidgetRegistry
             'default_size' => ['w' => 8, 'h' => 6], 'min_size' => ['w' => 4, 'h' => 3],
             'refresh_seconds' => 120,
         ];
+        // Handled in the browser (fitHeight in dashboard-widgets.js).
+        $autoHeight = ['key' => 'auto_height', 'label' => 'Auto-size height to fit all rows', 'type' => 'toggle', 'default' => false];
         $limit = fn (int $default, array $options = [5, 8, 10, 15]) => [
             'key' => 'limit', 'label' => 'Rows to show', 'type' => 'select',
             'options' => array_combine($options, array_map('strval', $options)), 'default' => $default,
@@ -91,11 +93,12 @@ class WidgetRegistry
                         'options' => ['mine' => 'Same as my Work Orders page', 'custom' => 'Choose columns for this widget']],
                     ['key' => 'columns', 'label' => 'Visible columns', 'type' => 'multiselect', 'default' => [],
                         'options' => WorkOrderColumns::options(), 'show_if' => ['columns_mode' => 'custom']],
+                    $autoHeight,
                 ]),
             ]],
             ['Work Orders', ['fabrication.work-orders.view'], '/dashboard/widgets/work-orders/schedule', [
                 ['key' => 'wo_week_schedule', 'title' => 'Work Queue: This Week', 'description' => 'Fab users down the side, job names in each day of the current work week (Mon-Fri), from the work queue schedule.', 'icon' => 'ti-calendar-week',
-                    'type' => 'weekgrid', 'settings_schema' => [],
+                    'type' => 'weekgrid', 'settings_schema' => [$autoHeight],
                     'default_size' => ['w' => 8, 'h' => 6], 'min_size' => ['w' => 5, 'h' => 3], 'refresh_seconds' => 300],
             ]],
             ['Work Orders', ['fabrication.work-orders.view'], '/dashboard/widgets/work-orders/stages', [
