@@ -234,3 +234,17 @@ Existing field databases are upgraded with `field-app/db/upgrades/006-shipment-w
 
 An elevation without a tag is published as `#<id>`. Partial-delivery notes are not published, only the flag. Submission payloads are unchanged: the phone reports against the shipment number, and ForgeDesk already holds that shipment's work orders and elevations. Shipments created from the phone have `[]`.
 
+
+## One checklist per shipment (no schema change)
+
+`pre_checklist` and `checklist` keep their JSON shape but now hold **one group**, `{"type_id":0,"type_name":"Checklist","items":[…]}`, or `[]` when nothing applies. Each question appears once. ForgeDesk builds the list from tagged criteria: every-shipment, the shipment's load categories, and each elevation's type plus build (assembled / kitted).
+
+Item `id`s are now `1000000 +` the ForgeDesk criterion id. Smaller ids belong to the retired per-category rows; ForgeDesk still accepts them and translates each to its replacement, so inspections saved on a phone before it picked up the new list are not lost. Where two old rows became one criterion, a `fail` wins and the comments and photos are combined.
+
+## Pre-Trip result on shipments (v8)
+
+Existing field databases are upgraded with `field-app/db/upgrades/007-shipment-pre-trip.sql`, run **before** deploying the matching field app release. As with v7, ForgeDesk checks for the column on each publish.
+
+`fa_shipments` gains `pre_trip text` (nullable, read-only for the field app): the latest pre-shipment inspection as `{"result":"passed|failed","by":"name","at":"ISO 8601","uuid":"submission uuid or null"}`. `failed` means a critical item failed and the shipment stays `draft`. Failed items, comments and photos are not published.
+
+The phone's shipment card runs the steps in order. `status` decides completion: Pre-Trip is complete once the status is `pre_check_done` or `shipped`, and Post-Trip opens only at `shipped`. A Pre-Trip sent from the phone shows as waiting until the status moves or `pre_trip.uuid` shows it failed.

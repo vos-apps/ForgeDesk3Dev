@@ -16,9 +16,12 @@
   const shResult = s => { const m = SH.RESULT[s] || [s, 'secondary']; return flBadge(m[0], m[1]); };
   const shPhotoUrl = (shipmentId, photoId) => `/api/v1/shipments/${shipmentId}/photos/${photoId}`;
 
-  /** New-shipment / edit-shipment modal. `S` = existing shipment detail (edit) or null (create); `preJob` pre-selects a job on create. */
-  async function shipmentForm(S = null, preJob = null) {
-    const onLoads = new Map((S ? S.loads : []).map(l => [l.shipment_type_id, l]));
+  /**
+   * New-shipment / edit-shipment modal. `S` = existing shipment detail (edit) or null (create); `preJob` pre-selects a job on create.
+   * `preset` creates from picked elevations: { jobs, work_orders: [{label, tags}], elevation_ids, load_type_ids, ship_date, destination }.
+   */
+  async function shipmentForm(S = null, preJob = null, preset = null) {
+    const onLoads = new Map((S ? S.loads : (preset?.load_type_ids || []).map(id => ({ shipment_type_id: id }))).map(l => [l.shipment_type_id, l]));
     const shTypes = (await flApi('/shipment-types')).filter(t => t.is_active || onLoads.has(t.id));
     const locs = await flApi('/shipments/locations');
     const place = {
@@ -95,7 +98,7 @@
       drawPlace(which);
     };
     setTimeout(() => { drawPlace('pickup'); drawPlace('dropoff'); }, 0);
-    const picked = new Map((S ? S.jobs : []).map(j => [j.id, j]));
+    const picked = new Map((S ? S.jobs : preset?.jobs || []).map(j => [j.id, j]));
     const customs = [...(S ? S.custom_jobs || [] : [])];
     let lastSearch = '';
     let jobs = await flApi('/shipments/job-options' + (preJob ? '?id=' + encodeURIComponent(preJob) : ''));
@@ -140,8 +143,10 @@
     const loadRow = list => list.map(t => `<div class="row g-2 align-items-center mb-1">
         <div class="col"><label class="form-check mb-0"><input type="checkbox" class="form-check-input load-cb" value="${t.id}" ${onLoads.has(t.id) ? 'checked' : ''}><span class="form-check-label">${esc(t.name)}</span></label></div>
         <div class="col-4"><input type="number" min="0" class="form-control form-control-sm" placeholder="Pieces" data-pieces="${t.id}" value="${onLoads.get(t.id)?.piece_count ?? ''}"></div></div>`).join('');
+    const presetHtml = preset ? `<div class="col-12"><div class="alert alert-info mb-0 d-block"><div class="fw-bold">${preset.elevation_ids.length} elevation${preset.elevation_ids.length === 1 ? '' : 's'} going on this shipment</div>
+        ${preset.work_orders.map(w => `<div class="small">${esc(w.label)}: ${esc(w.tags.join(', '))}</div>`).join('')}</div></div>` : '';
     const form = flModal(S ? 'Edit ' + S.shipment_number : 'New Shipment',
-      `<div class="col-12"><label class="form-label">Jobs <span class="text-muted small">(select one or more)</span></label>
+      presetHtml + `<div class="col-12"><label class="form-label">Jobs <span class="text-muted small">(select one or more)</span></label>
         <div id="jobPicked" class="mb-1"></div>
         <input type="text" id="jobSearchInput" class="form-control form-control-sm mb-1" placeholder="Search jobs, or type a name to add a custom one…" oninput="jobSearch(this.value)" autocomplete="off">
         <div id="jobList" class="list-group" style="max-height:11rem;overflow:auto"></div></div>` +
@@ -151,8 +156,8 @@
           <span class="text-muted small ms-1">(customer or another carrier collects it: no inspection, no pickup / drop-off legs or categories needed)</span></label>
           <div id="pickupBy" class="mt-2 ${S?.pickup_by_others ? '' : 'd-none'}"><label class="form-label">Picked up by <span class="text-muted small">(company / person, optional until it is collected)</span></label>
           <input type="text" class="form-control" name="picked_up_by" value="${esc(S?.picked_up_by || '')}" maxlength="255"></div></div>` +
-      flField('ship_date', 'Ship date', S ? String(S.ship_date || '').substring(0, 10) : '', 'date') + flField('carrier', 'Carrier / driver', S?.carrier || '') +
-      flField('destination', 'Destination', S?.destination || '', 'text', '', 'col-12') +
+      flField('ship_date', 'Ship date', S ? String(S.ship_date || '').substring(0, 10) : preset?.ship_date || '', 'date') + flField('carrier', 'Carrier / driver', S?.carrier || '') +
+      flField('destination', 'Destination', S?.destination || preset?.destination || '', 'text', '', 'col-12') +
       `<div class="col-12"><label class="form-label">What is on this shipment?</label>` + loadRow(main) +
       (rest.length ? `<div class="mb-1"><label class="form-check mb-0"><input type="checkbox" class="form-check-input" id="otherCb" ${restOn ? 'checked' : ''}
           onchange="document.getElementById('otherTypes').classList.toggle('d-none', !this.checked); if (!this.checked) document.querySelectorAll('#otherTypes .load-cb').forEach(c => c.checked = false)">
@@ -168,6 +173,7 @@
         if (!d.loads.length && !others) { showNotification('Pick at least one load type.', 'warning'); throw new Error('no loads'); }
         delete d.undefined;
         d.job_ids = [...picked.keys()];
+        if (preset) d.elevation_ids = preset.elevation_ids;
         d.custom_jobs = customs;
         d.save_site_to_job_id = place.dropoff.src === 'search' && place.dropoff.saveJob ? +place.dropoff.saveJob : null;
         for (const w of ['pickup', 'dropoff']) {

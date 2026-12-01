@@ -5,7 +5,7 @@ namespace Tests\Feature;
 use App\Models\BusinessJob;
 use App\Models\FieldSyncLog;
 use App\Models\Shipment;
-use App\Models\ShipmentCheckItem;
+use App\Models\ShipmentCriterion;
 use App\Models\ShipmentType;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -84,6 +84,7 @@ class ShipmentInspectionTest extends TestCase
                 $t->double("{$p}_lng")->nullable();
             }
             $t->text('work_orders')->nullable();
+            $t->text('pre_trip')->nullable();
             $t->boolean('is_active')->default(true);
             $t->string('synced_at')->nullable();
         });
@@ -139,32 +140,39 @@ class ShipmentInspectionTest extends TestCase
     private function passAll(Shipment $s, string $phase): array
     {
         $a = [];
-        foreach (app(\App\Services\Shipping\ShipmentInspectionService::class)->items($s, $phase) as $i) {
-            $a[$i->id] = ['value' => $i->input_type === 'number' ? '4' : 'pass'];
+        foreach (app(\App\Services\Shipping\ShipmentInspectionService::class)->items($s, $phase) as $id => $i) {
+            $a[$id] = ['value' => $i->input_type === 'number' ? '4' : 'pass'];
         }
 
         return $a;
     }
 
-    public function test_starter_types_are_seeded_with_both_phases(): void
+    private function criterion(string $label, string $phase): ShipmentCriterion
+    {
+        return ShipmentCriterion::where('label', $label)->where($phase === 'pre' ? 'ask_pre' : 'ask_post', true)->firstOrFail();
+    }
+
+    public function test_starter_types_are_seeded_with_criteria_for_both_phases(): void
     {
         foreach (['Metal', 'Glass', 'Doors'] as $n) {
-            $t = ShipmentType::where('name', $n)->firstOrFail();
-            $this->assertTrue($t->itemsFor('pre')->exists());
-            $this->assertTrue($t->itemsFor('post')->exists());
+            $s = $this->shipment('draft', [$n]);
+            $service = app(\App\Services\Shipping\ShipmentInspectionService::class);
+            $this->assertNotEmpty($service->items($s, 'pre'));
+            $this->assertNotEmpty($service->items($s, 'post'));
         }
     }
 
-    public function test_admin_can_add_a_type_with_items_and_it_drives_the_checklist(): void
+    public function test_admin_can_add_a_type_with_criteria_and_it_drives_the_checklist(): void
     {
         $this->as('admin');
         $type = $this->postJson('/api/v1/shipment-types', ['name' => 'Louvers'])->assertCreated()->json();
-        $this->postJson("/api/v1/shipment-types/{$type['id']}/items", ['phase' => 'pre', 'label' => 'Blade count', 'input_type' => 'number', 'unit' => 'ea'])->assertCreated();
-        $this->postJson("/api/v1/shipment-types/{$type['id']}/items", ['phase' => 'post', 'label' => 'Finish', 'input_type' => 'choice'])->assertStatus(422); // choice needs options
-        $this->postJson("/api/v1/shipment-types/{$type['id']}/items", ['phase' => 'post', 'label' => 'Finish', 'input_type' => 'choice', 'options' => ['Good', 'Scuffed']])->assertCreated();
+        $tag = ['load_type_ids' => [$type['id']]];
+        $this->postJson('/api/v1/shipment-criteria', $tag + ['label' => 'Blade count', 'input_type' => 'number', 'unit' => 'ea', 'ask_post' => false])->assertCreated();
+        $this->postJson('/api/v1/shipment-criteria', $tag + ['label' => 'Finish', 'input_type' => 'choice', 'ask_pre' => false])->assertStatus(422); // choice needs options
+        $this->postJson('/api/v1/shipment-criteria', $tag + ['label' => 'Finish', 'input_type' => 'choice', 'options' => ['Good', 'Scuffed'], 'ask_pre' => false])->assertCreated();
 
         $id = $this->postJson('/api/v1/shipments', $this->places() + ['loads' => [['shipment_type_id' => $type['id']]]])->assertCreated()
-            ->assertJsonPath('pre_checklist.0.type_name', 'Louvers')->assertJsonPath('pre_checklist.0.items.0.label', 'Blade count')
+            ->assertJsonPath('pre_checklist.0.items.0.label', 'Blade count')->assertJsonCount(1, 'pre_checklist.0.items')
             ->assertJsonPath('post_checklist.0.items.0.options.1', 'Scuffed')->json('id');
         $this->assertNotNull($id);
     }
@@ -208,12 +216,12 @@ class ShipmentInspectionTest extends TestCase
         $this->as('admin');
         $s = $this->shipment('draft', ['Glass']);
         $answers = $this->passAll($s, 'pre');
-        $damage = ShipmentCheckItem::where('label', 'No chips, cracks or edge damage')->where('phase', 'pre')->first();
-        $answers[$damage->id] = ['value' => 'fail'];   // photo_required, no photo
+        $damage = $this->criterion('No chips, cracks or edge damage', 'pre')->itemId();
+        $answers[$damage] = ['value' => 'fail'];   // photo_required, no photo
         $this->post("/api/v1/shipments/{$s->id}/pre-inspection", ['answers' => json_encode($answers)], ['Accept' => 'application/json'])
-            ->assertStatus(422)->assertJsonValidationErrors(["items.{$damage->id}"]);
+            ->assertStatus(422)->assertJsonValidationErrors(["items.{$damage}"]);
 
-        unset($answers[$damage->id]);
+        unset($answers[$damage]);
         $this->post("/api/v1/shipments/{$s->id}/pre-inspection", ['answers' => json_encode($answers)], ['Accept' => 'application/json'])
             ->assertStatus(422);  // required item missing
     }
@@ -223,8 +231,7 @@ class ShipmentInspectionTest extends TestCase
         $this->as('admin');
         $s = $this->shipment('draft', ['Glass']);
         $answers = $this->passAll($s, 'pre');
-        $damage = ShipmentCheckItem::where('label', 'No chips, cracks or edge damage')->where('phase', 'pre')->first();
-        $answers[$damage->id] = ['value' => 'fail', 'photos' => [0]];
+        $answers[$this->criterion('No chips, cracks or edge damage', 'pre')->itemId()] = ['value' => 'fail', 'photos' => [0]];
         $this->post("/api/v1/shipments/{$s->id}/pre-inspection", [
             'answers' => json_encode($answers), 'photos' => [UploadedFile::fake()->createWithContent('a.png', base64_decode(self::PNG))],
         ], ['Accept' => 'application/json'])->assertCreated()->assertJsonPath('status', 'draft');
@@ -264,7 +271,9 @@ class ShipmentInspectionTest extends TestCase
         $this->assertEquals(1, $row->is_active);
         $this->assertStringContainsString('Tower', $row->job_label);
         $list = json_decode($row->checklist, true);
-        $this->assertSame(['Metal', 'Glass'], array_column($list, 'type_name'));
+        $this->assertCount(1, $list);   // one flat list, however many categories are on the truck
+        $labels = array_column($list[0]['items'], 'label');
+        $this->assertSame($labels, array_unique($labels));
         $this->assertArrayNotHasKey('critical', $list[0]['items'][0]);   // criticality never leaves ForgeDesk
     }
 
@@ -315,6 +324,41 @@ class ShipmentInspectionTest extends TestCase
         $s->elevations()->detach();
         $this->artisan('fleet:sync-out')->assertSuccessful();
         $this->assertSame([], $published()[0]['elevations']);
+    }
+
+    public function test_the_latest_pre_trip_result_is_published_for_the_shipment_card(): void
+    {
+        $this->as('admin');
+        $s = $this->shipment('draft', ['Glass']);
+        $published = function () use ($s) {
+            $this->artisan('fleet:sync-out')->assertSuccessful();
+
+            return json_decode((string) DB::connection('fieldsync')->table('fa_shipments')->where('shipment_number', $s->shipment_number)->value('pre_trip'), true);
+        };
+        $this->assertNull($published());
+
+        $answers = $this->passAll($s, 'pre');
+        $answers[$this->criterion('No chips, cracks or edge damage', 'pre')->itemId()] = ['value' => 'fail', 'photos' => [0]];
+        $this->post("/api/v1/shipments/{$s->id}/pre-inspection", [
+            'answers' => json_encode($answers), 'photos' => [UploadedFile::fake()->createWithContent('a.png', base64_decode(self::PNG))],
+        ], ['Accept' => 'application/json'])->assertCreated();
+        $this->assertSame('failed', $published()['result']);
+
+        $this->post("/api/v1/shipments/{$s->id}/pre-inspection", ['answers' => json_encode($this->passAll($s, 'pre'))], ['Accept' => 'application/json'])->assertCreated();
+        $row = $published();
+        $this->assertSame('passed', $row['result']);
+        $this->assertNotEmpty($row['by']);
+        $this->assertNotEmpty($row['at']);
+    }
+
+    public function test_a_field_db_without_the_pre_trip_column_still_syncs(): void
+    {
+        DB::connection('fieldsync')->getSchemaBuilder()->table('fa_shipments', fn ($t) => $t->dropColumn('pre_trip'));
+        $s = $this->shipment('draft');
+
+        $this->artisan('fleet:sync-out')->assertSuccessful();
+
+        $this->assertSame(1, DB::connection('fieldsync')->table('fa_shipments')->where('shipment_number', $s->shipment_number)->count());
     }
 
     public function test_a_field_db_without_the_work_orders_column_still_syncs(): void
@@ -406,7 +450,7 @@ class ShipmentInspectionTest extends TestCase
         $u = $this->mobileUser('office_staff');
         $s = $this->shipment('draft', ['Glass']);
         $items = collect(app(\App\Services\Shipping\ShipmentInspectionService::class)->items($s, 'pre'))
-            ->map(fn ($i) => ['item_id' => $i->id, 'value' => $i->input_type === 'number' ? '4' : ($i->input_type === 'pass_fail' ? 'pass' : 'x')])->all();
+            ->map(fn ($i, $id) => ['item_id' => $id, 'value' => $i->input_type === 'number' ? '4' : ($i->input_type === 'pass_fail' ? 'pass' : 'x')])->values()->all();
 
         $move = $this->phoneSubmit('shipment_reschedule', $s->shipment_number, ['ship_date' => '2026-12-24'], $u->id);
         $this->artisan('fleet:sync-in')->assertSuccessful();
@@ -441,8 +485,8 @@ class ShipmentInspectionTest extends TestCase
     private function postItems(Shipment $s, string $result = 'pass'): array
     {
         $items = [];
-        foreach (app(\App\Services\Shipping\ShipmentInspectionService::class)->items($s, 'post') as $i) {
-            $items[] = ['item_id' => $i->id, 'value' => $i->input_type === 'number' ? '4' : $result];
+        foreach (app(\App\Services\Shipping\ShipmentInspectionService::class)->items($s, 'post') as $id => $i) {
+            $items[] = ['item_id' => $id, 'value' => $i->input_type === 'number' ? '4' : $result];
         }
 
         return $items;
@@ -491,8 +535,8 @@ class ShipmentInspectionTest extends TestCase
     {
         $s = $this->shipment('shipped', ['Glass']);
         $answers = $this->passAll($s, 'post');
-        $damage = ShipmentCheckItem::where('label', 'No broken or chipped lites')->where('phase', 'post')->first();
-        $answers[$damage->id] = ['value' => 'fail', 'comment' => 'Two lites cracked', 'photos' => [0]];
+        $damage = $this->criterion('No broken or chipped lites', 'post')->itemId();
+        $answers[$damage] = ['value' => 'fail', 'comment' => 'Two lites cracked', 'photos' => [0]];
 
         $this->as('viewer');
         $this->postJson("/api/v1/shipments/{$s->id}/post-inspection", ['answers' => json_encode($answers)])->assertForbidden();
@@ -512,9 +556,9 @@ class ShipmentInspectionTest extends TestCase
     {
         $s = $this->shipment('shipped', ['Glass']);
         $items = $this->postItems($s);
-        $damage = ShipmentCheckItem::where('label', 'No broken or chipped lites')->where('phase', 'post')->first();
+        $damage = $this->criterion('No broken or chipped lites', 'post')->itemId();
         foreach ($items as &$i) {
-            if ($i['item_id'] === $damage->id) {
+            if ($i['item_id'] === $damage) {
                 $i['value'] = 'fail';
             }
         }
@@ -637,7 +681,7 @@ class ShipmentInspectionTest extends TestCase
     {
         $this->as('admin');
         $metal = ShipmentType::where('name', 'Metal')->value('id');
-        $item = $this->postJson("/api/v1/shipment-types/{$metal}/items", ['phase' => 'pre', 'label' => 'Photo of loading dock', 'input_type' => 'photo', 'required' => true])
+        $item = ShipmentCriterion::ITEM_ID_BASE + $this->postJson('/api/v1/shipment-criteria', ['load_type_ids' => [$metal], 'ask_post' => false, 'label' => 'Photo of loading dock', 'input_type' => 'photo', 'required' => true])
             ->assertCreated()->json('id');
         $s = $this->shipment('draft', ['Metal']);
         $answers = $this->passAll($s, 'pre');
@@ -656,19 +700,14 @@ class ShipmentInspectionTest extends TestCase
         $this->assertSame(3, $row->photos()->count());
     }
 
-    public function test_items_can_be_reordered_within_a_phase(): void
+    public function test_criteria_can_be_reordered(): void
     {
         $this->as('admin');
-        $metal = ShipmentType::where('name', 'Metal')->value('id');
-        $ids = ShipmentCheckItem::where('shipment_type_id', $metal)->where('phase', 'pre')->orderBy('sort_order')->orderBy('id')->pluck('id')->all();
-        $this->assertGreaterThan(1, count($ids));
-        $rev = array_reverse($ids);
+        $rev = ShipmentCriterion::orderBy('sort_order')->orderBy('id')->pluck('id')->reverse()->values()->all();
 
-        $this->postJson("/api/v1/shipment-types/{$metal}/items/reorder", ['phase' => 'pre', 'ids' => $rev])->assertOk();
-        $this->assertSame($rev, ShipmentCheckItem::where('shipment_type_id', $metal)->where('phase', 'pre')->orderBy('sort_order')->pluck('id')->all());
-
-        $this->postJson("/api/v1/shipment-types/{$metal}/items/reorder", ['phase' => 'pre', 'ids' => array_slice($ids, 1)])->assertStatus(422); // stale list
-        $this->postJson("/api/v1/shipment-types/{$metal}/items/reorder", ['phase' => 'post', 'ids' => $ids])->assertStatus(422);               // wrong phase
+        $this->postJson('/api/v1/shipment-criteria/reorder', ['ids' => $rev])->assertOk()->assertJsonPath('0.id', $rev[0]);
+        $this->assertSame($rev, ShipmentCriterion::orderBy('sort_order')->pluck('id')->all());
+        $this->postJson('/api/v1/shipment-criteria/reorder', ['ids' => array_slice($rev, 1)])->assertStatus(422); // stale list
     }
 
     public function test_shipment_report_pdf_renders_with_signed_photo_links(): void
@@ -753,8 +792,7 @@ class ShipmentInspectionTest extends TestCase
     {
         $s = $this->shipment('shipped', ['Glass']);
         $answers = $this->passAll($s, 'post');
-        $damage = ShipmentCheckItem::where('label', 'No broken or chipped lites')->where('phase', 'post')->first();
-        $answers[$damage->id] = ['value' => 'fail', 'comment' => 'Cracked', 'photos' => [0]];
+        $answers[$this->criterion('No broken or chipped lites', 'post')->itemId()] = ['value' => 'fail', 'comment' => 'Cracked', 'photos' => [0]];
         $this->as('admin');
         $this->post("/api/v1/shipments/{$s->id}/post-inspection", [
             'answers' => json_encode($answers), 'photos' => [UploadedFile::fake()->createWithContent('d.png', base64_decode(self::PNG))],

@@ -634,6 +634,8 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::get('/shipments/{shipmentId}/photos/{photoId}', [$sh, 'photo'])->middleware('permission:shipments.view');
         $sc = \App\Http\Controllers\Api\ShipmentCriterionController::class;
         Route::get('/shipment-criteria', [$sc, 'index'])->middleware('permission:shipments.view');
+        Route::get('/shipment-criteria/tag-options', [$sc, 'tagOptions'])->middleware('permission:shipments.view');
+        Route::post('/shipment-criteria/reorder', [$sc, 'reorder'])->middleware('permission:shipments.types.manage');
         Route::post('/shipment-criteria', [$sc, 'store'])->middleware('permission:shipments.types.manage');
         Route::put('/shipment-criteria/{id}', [$sc, 'update'])->middleware('permission:shipments.types.manage');
         Route::delete('/shipment-criteria/{id}', [$sc, 'destroy'])->middleware('permission:shipments.types.manage');
@@ -641,10 +643,6 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::post('/shipment-types', [$st, 'store'])->middleware('permission:shipments.types.manage');
         Route::put('/shipment-types/{id}', [$st, 'update'])->middleware('permission:shipments.types.manage');
         Route::delete('/shipment-types/{id}', [$st, 'destroy'])->middleware('permission:shipments.types.manage');
-        Route::post('/shipment-types/{typeId}/items', [$st, 'storeItem'])->middleware('permission:shipments.types.manage');
-        Route::post('/shipment-types/{typeId}/items/reorder', [$st, 'reorderItems'])->middleware('permission:shipments.types.manage');
-        Route::put('/shipment-check-items/{id}', [$st, 'updateItem'])->middleware('permission:shipments.types.manage');
-        Route::delete('/shipment-check-items/{id}', [$st, 'destroyItem'])->middleware('permission:shipments.types.manage');
 
         // Field & Fleet Assets (vehicles, trailers, swing stages, gang boxes...). Separate from the
         // shop maintenance module above; field crews use the separate field app, synced via DB.

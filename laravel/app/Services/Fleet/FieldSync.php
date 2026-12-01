@@ -135,13 +135,19 @@ class FieldSync
     private function publishShipments(Connection $remote): int
     {
         $now = now()->toDateTimeString();
-        // A field DB that predates contract v7 has no work_orders column: publish everything else until it is upgraded.
-        $withWorkOrders = $remote->getSchemaBuilder()->hasColumn('fa_shipments', 'work_orders');
+        // A field DB that predates a column (work_orders: v7, pre_trip: v8) still gets everything else until it is upgraded.
+        $schema = $remote->getSchemaBuilder();
+        $withWorkOrders = $schema->hasColumn('fa_shipments', 'work_orders');
         if (! $withWorkOrders) {
             Log::warning('Field DB has no fa_shipments.work_orders column: run field-app/db/upgrades/006-shipment-work-orders.sql to show work orders on phones.');
         }
+        $withPreTrip = $schema->hasColumn('fa_shipments', 'pre_trip');
+        if (! $withPreTrip) {
+            Log::warning('Field DB has no fa_shipments.pre_trip column: run field-app/db/upgrades/007-shipment-pre-trip.sql to show Pre-Trip results on phones.');
+        }
         $rows = Shipment::with(['jobs:id,job_number,job_name', 'loads.type:id,name', 'pickupLocation:id,name', 'dropoffLocation:id,name',
-            'workOrder.businessJob:id,job_number', 'elevations.elevationType:id,name', 'elevations.workOrder.businessJob:id,job_number'])->whereIn('status', Shipment::OPEN_STATUSES)->where('pickup_by_others', false)->get()
+            'workOrder.businessJob:id,job_number', 'elevations.elevationType:id,name', 'elevations.workOrder.businessJob:id,job_number',
+            'inspections' => fn ($q) => $q->where('phase', 'pre')->orderByDesc('id'), 'inspections.performer:id,name'])->whereIn('status', Shipment::OPEN_STATUSES)->where('pickup_by_others', false)->get()
             ->map(fn (Shipment $s) => [
                 'shipment_number' => $s->shipment_number,
                 'job_label' => $s->jobLabel(),
@@ -162,11 +168,15 @@ class FieldSync
                 'checklist' => json_encode($this->shipments->checklist($s, 'post')),
                 'is_active' => true,
                 'synced_at' => $now,
-            ] + ($withWorkOrders ? ['work_orders' => json_encode($this->shipmentWorkOrders($s))] : []))->all();
+            ] + ($withWorkOrders ? ['work_orders' => json_encode($this->shipmentWorkOrders($s))] : [])
+              + ($withPreTrip ? ['pre_trip' => $this->preTripResult($s)] : []))->all();
 
         $updated = ['job_label', 'destination', 'carrier', 'pickup_name', 'pickup_address', 'pickup_lat', 'pickup_lng', 'dropoff_name', 'dropoff_address', 'dropoff_lat', 'dropoff_lng', 'ship_date', 'status', 'loads', 'pre_checklist', 'checklist', 'is_active', 'synced_at'];
         if ($withWorkOrders) {
             $updated[] = 'work_orders';
+        }
+        if ($withPreTrip) {
+            $updated[] = 'pre_trip';
         }
 
         $remote->transaction(function () use ($remote, $rows, $updated) {
@@ -177,6 +187,22 @@ class FieldSync
         });
 
         return count($rows);
+    }
+
+    /**
+     * The latest pre-trip as JSON, or null if none: whether it passed, who did it and when, and the phone's
+     * submission id so that phone knows its send has been dealt with. Failed items and notes stay in ForgeDesk.
+     */
+    private function preTripResult(Shipment $s): ?string
+    {
+        $last = $s->inspections->sortByDesc(fn ($i) => [$i->performed_at, $i->id])->first();
+
+        return $last ? json_encode([
+            'result' => $last->result === 'fail' ? 'failed' : 'passed',
+            'by' => $last->performer?->name ?? $last->submitted_by_external,
+            'at' => $last->performed_at->toIso8601String(),
+            'uuid' => $last->submission_uuid,
+        ]) : null;
     }
 
     /**

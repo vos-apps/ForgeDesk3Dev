@@ -22,7 +22,7 @@
     <div class="container-xl">
       <ul class="nav nav-tabs mb-3">
         <li class="nav-item"><a class="nav-link active" href="#shipments" data-tab="shipments">Shipments</a></li>
-        <li class="nav-item" data-permission="shipments.types.manage"><a class="nav-link" href="#types" data-tab="types">Categories &amp; checklists</a></li>
+        <li class="nav-item" data-permission="shipments.types.manage"><a class="nav-link" href="#types" data-tab="types">Checklist criteria</a></li>
       </ul>
 
       <div data-pane="shipments">
@@ -49,17 +49,20 @@
 
       <div data-pane="types" class="d-none">
         <div class="card mb-4">
-          <div class="card-header"><h3 class="card-title">Standard criteria</h3>
+          <div class="card-header"><h3 class="card-title">Inspection criteria</h3>
             <div class="card-actions"><button class="btn btn-sm btn-primary" onclick="criterionModal()"><i class="ti ti-plus me-1"></i>Add criterion</button></div></div>
-          <div class="card-body border-bottom py-2 small text-muted">Define each check once here, then add it to any category below. Editing a criterion&rsquo;s wording updates it in every category that uses it.</div>
+          <div class="card-body border-bottom py-2 small text-muted">One list for every shipment. A shipment is asked each criterion that matches <b>any</b> of its tags, once.
+            Elevation tags follow the elevations on the shipment (type, assembled or kitted). Load tags follow what the shipment is carrying. Drag to set the order crews see.</div>
           <div class="table-responsive"><table class="table card-table table-vcenter">
-            <thead><tr><th>Criterion</th><th>Answer</th><th>Used in</th><th></th></tr></thead><tbody id="critRows"></tbody></table></div>
+            <thead><tr><th class="w-1"></th><th>Criterion</th><th>Asked</th><th>Applies to</th><th></th></tr></thead>
+            <tbody id="critRows" ondragover="critDragOver(event)" ondrop="critDrop(event)"></tbody></table></div>
         </div>
-        <div class="d-flex mb-3">
-          <p class="text-muted mb-0"><b>Categories</b> (Metal, Glass, Doors…) are built from criteria: a checklist before shipping (<b>pre</b>, at the shop) and on arrival (<b>post</b>, in the field app). Add categories to a shipment when you create it.</p>
-          <button class="btn btn-primary ms-auto text-nowrap" onclick="addType()"><i class="ti ti-plus me-1"></i>Add category</button>
+        <div class="card">
+          <div class="card-header"><h3 class="card-title">Load categories</h3>
+            <div class="card-actions"><button class="btn btn-sm" onclick="addType()"><i class="ti ti-plus me-1"></i>Add category</button></div></div>
+          <div class="card-body border-bottom py-2 small text-muted">What a shipment is carrying (Metal, Glass, Swing Stage…). Picked on the shipment and used as tags above.</div>
+          <div class="list-group list-group-flush" id="typeRows"></div>
         </div>
-        <div id="typeCards"></div>
       </div>
     </div>
   </main>
@@ -130,62 +133,130 @@
   }
 
   // Elevations of open work orders that sit on no open shipment (not yet scheduled, or only partly delivered).
+  let unschedWos = [];
+  const unschedPicked = new Set();
+
   async function loadUnscheduled() {
     const box = document.getElementById('unschedBox');
     try {
-      const wos = await authenticatedFetch('/shipments/unscheduled');
+      const wos = unschedWos = await authenticatedFetch('/shipments/unscheduled');
+      unschedPicked.clear();
       if (!wos.length) { box.innerHTML = ''; return; }
       const total = wos.reduce((n, w) => n + w.elevations.length, 0);
       box.innerHTML = `<div class="card mb-3 border-warning"><div class="card-header"><h3 class="card-title"><i class="ti ti-alert-triangle text-warning me-1"></i>${total} elevation${total === 1 ? '' : 's'} not on a shipment</h3>
         <div class="card-actions"><a href="#" class="btn btn-sm" onclick="document.getElementById('unschedList').classList.toggle('d-none'); return false;">Show / hide</a></div></div>
-        <div class="list-group list-group-flush d-none" id="unschedList">${wos.map(w => `<div class="list-group-item"><div class="d-flex align-items-center">
+        <div class="d-none" id="unschedList">
+          <div class="card-body border-bottom py-2 d-flex flex-wrap align-items-center gap-2" data-permission="shipments.manage">
+            <span class="small text-muted" id="unschedCount">Pick elevations to put on a new shipment. They can come from more than one work order.</span>
+            <button class="btn btn-sm ms-auto d-none" id="unschedClear" onclick="unschedClear()">Clear</button>
+            <button class="btn btn-sm btn-primary" id="unschedCreate" onclick="shipmentFromPicked()" disabled><i class="ti ti-truck me-1"></i>Create shipment</button></div>
+          <div class="list-group list-group-flush" style="max-height:24rem;overflow:auto">${wos.map(w => `<div class="list-group-item"><div class="d-flex align-items-center flex-wrap gap-2">
           <div class="fw-bold">${esc(w.label)}${w.due_date ? ' <span class="text-muted fw-normal">due ' + flDate(w.due_date) + '</span>' : ''}</div>
+          <a href="#" class="small" data-permission="shipments.manage" onclick="unschedToggleWo(${w.work_order_id}); return false;">Select all</a>
           ${w.draft_shipment_id ? `<a class="btn btn-sm ms-auto" href="/shipments/${w.draft_shipment_id}#elevations">Open draft shipment</a>` : ''}</div>
-          <div class="mt-1">${w.elevations.map(e => flBadge(esc(e.tag || '#' + e.id) + (e.state === 'partial' ? ' (partial)' : ''), e.state === 'partial' ? 'warning' : 'secondary')).join(' ')}</div></div>`).join('')}</div></div>`;
+          <div class="mt-1 d-flex flex-wrap gap-1">${w.elevations.map(e => `<input type="checkbox" class="btn-check" id="unsched-${e.id}" data-unsched="${e.id}" autocomplete="off" onchange="unschedSet(${e.id}, this.checked)">
+            <label class="btn btn-sm ${e.state === 'partial' ? 'btn-outline-warning' : 'btn-outline-primary'}" for="unsched-${e.id}" title="${esc([e.type, e.quantity ? 'Qty ' + e.quantity : ''].filter(Boolean).join(' · '))}">${esc(e.tag || '#' + e.id)}${e.state === 'partial' ? ' (partial)' : ''}</label>`).join('')}</div></div>`).join('')}</div></div></div>`;
+      // Without the right to create shipments the pills are just a list.
+      if (typeof hasPermission === 'function' && !hasPermission('shipments.manage')) box.querySelectorAll('[data-unsched]').forEach(c => { c.disabled = true; });
+      if (typeof applyActionPermissions === 'function') applyActionPermissions();
     } catch (e) { box.innerHTML = ''; }
+  }
+
+  function unschedSet(id, on) {
+    if (on) unschedPicked.add(id); else unschedPicked.delete(id);
+    const n = unschedPicked.size;
+    document.getElementById('unschedCount').textContent = n ? `${n} elevation${n === 1 ? '' : 's'} selected` : 'Pick elevations to put on a new shipment. They can come from more than one work order.';
+    document.getElementById('unschedCreate').disabled = !n;
+    document.getElementById('unschedClear').classList.toggle('d-none', !n);
+  }
+  function unschedCheck(id, on) {
+    const box = document.querySelector(`[data-unsched="${id}"]`);
+    if (box.disabled) return;
+    box.checked = on; unschedSet(id, on);
+  }
+  /** Select every elevation of one work order, or clear them when all are already selected. */
+  function unschedToggleWo(workOrderId) {
+    const ids = unschedWos.find(w => w.work_order_id === workOrderId).elevations.map(e => e.id);
+    const on = !ids.every(id => unschedPicked.has(id));
+    ids.forEach(id => unschedCheck(id, on));
+  }
+  function unschedClear() { [...unschedPicked].forEach(id => unschedCheck(id, false)); }
+
+  /** Open the New Shipment form filled in from the picked elevations. */
+  function shipmentFromPicked() {
+    const from = unschedWos.map(w => ({ ...w, elevations: w.elevations.filter(e => unschedPicked.has(e.id)) })).filter(w => w.elevations.length);
+    if (!from.length) return;
+    const jobs = [...new Map(from.filter(w => w.job).map(w => [w.job.id, w.job])).values()];
+    shipmentForm(null, null, {
+      jobs,
+      work_orders: from.map(w => ({ label: w.label, tags: w.elevations.map(e => e.tag || '#' + e.id) })),
+      elevation_ids: from.flatMap(w => w.elevations.map(e => e.id)),
+      load_type_ids: [...new Set(from.flatMap(w => w.elevations.map(e => e.default_shipment_type_id)).filter(Boolean))],
+      // The soonest due date among the work orders; destination as an automatic draft would set it.
+      ship_date: from.map(w => w.due_date).filter(Boolean).sort()[0] || '',
+      destination: jobs.length === 1 ? (jobs[0].site_address || '') : '',
+    });
   }
 
   const newShipment = () => shipmentForm(null, new URLSearchParams(location.search).get('job'));
 
-  // ---- types & checklists ----
+  // ---- inspection criteria & load categories ----
+  let shElevTypes = [];
+  const BUILD_LABEL = { assemble: 'Assembled', kit: 'Kitted' };
+
   async function loadTypes() {
-    [shTypes, shCriteria] = await Promise.all([flApi('/shipment-types'), flApi('/shipment-criteria')]);
+    const [opts, criteria] = await Promise.all([flApi('/shipment-criteria/tag-options'), flApi('/shipment-criteria')]);
+    shTypes = opts.load_types; shElevTypes = opts.elevation_types; shCriteria = criteria;
     renderCriteria();
-    document.getElementById('typeCards').innerHTML = shTypes.map(t => `<div class="card mb-3">
-      <div class="card-header"><h3 class="card-title">${esc(t.name)} ${t.is_active ? '' : flBadge('Inactive', 'secondary')}</h3>
-        <div class="card-actions btn-list">
-          <button class="btn btn-sm" onclick="renameType(${t.id})">Rename</button>
-          <button class="btn btn-sm" onclick="toggleType(${t.id})">${t.is_active ? 'Deactivate' : 'Activate'}</button>
-          <button class="btn btn-sm btn-outline-danger" onclick="deleteType(${t.id})">Delete</button></div></div>
-      <div class="card-body"><div class="row">${['pre', 'post'].map(ph => `<div class="col-lg-6 mb-3">
-        <div class="d-flex align-items-center mb-2"><h4 class="mb-0">${ph === 'pre' ? 'Before shipping (shop)' : 'On delivery (field app)'}</h4>
-          <button class="btn btn-sm ms-auto" onclick="attachModal(${t.id}, '${ph}')"><i class="ti ti-plus me-1"></i>Add criterion</button></div>
-        <div class="list-group list-group-flush item-list" data-type="${t.id}" data-phase="${ph}" ondragover="itemDragOver(event)" ondrop="itemDrop(event)">${t.items.filter(i => i.phase === ph).map(i => `<div class="list-group-item px-0 d-flex align-items-center gap-2 ${i.is_active ? '' : 'opacity-50'}" data-id="${i.id}" draggable="true" ondragstart="itemDragStart(event)" ondragend="itemDragEnd(event)">
-          <i class="ti ti-grip-vertical text-muted" style="cursor:grab" title="Drag to reorder"></i>
-          <div class="flex-grow-1"><div>${esc(i.label)}</div><div class="small text-muted">${esc(SH.INPUTS[i.input_type])}${i.unit ? ' (' + esc(i.unit) + ')' : ''}
-            ${i.required ? ' · required' : ''}${i.photo_required && i.input_type !== 'photo' ? ' · photo' : ''}${i.critical ? ' · critical' : ''}</div></div>
-          <button class="btn btn-sm btn-icon" title="Edit" onclick="itemModal(${t.id}, '${ph}', ${i.id})"><i class="ti ti-pencil"></i></button>
-          <button class="btn btn-sm btn-icon text-danger" title="Delete" onclick="deleteItem(${i.id})"><i class="ti ti-trash"></i></button></div>`).join('') || '<div class="text-muted small">No criteria yet.</div>'}</div></div>`).join('')}
-      </div></div></div>`).join('') || '<div class="text-muted">No categories yet.</div>';
+    document.getElementById('typeRows').innerHTML = shTypes.map(t => `<div class="list-group-item d-flex align-items-center gap-2">
+        <div class="flex-grow-1">${esc(t.name)} ${t.is_active ? '' : flBadge('Inactive', 'secondary')}</div>
+        <button class="btn btn-sm" onclick="renameType(${t.id})">Rename</button>
+        <button class="btn btn-sm" onclick="toggleType(${t.id})">${t.is_active ? 'Deactivate' : 'Activate'}</button>
+        <button class="btn btn-sm btn-outline-danger" onclick="deleteType(${t.id})">Delete</button></div>`).join('')
+      || '<div class="list-group-item text-muted">No categories yet.</div>';
   }
 
-  // ---- drag-and-drop ordering of checklist items (within one type + phase) ----
+  /** Badges for a criterion's tags; both builds of one elevation type read as just the type. */
+  function appliesToHtml(c) {
+    if (c.every_shipment) return flBadge('Every shipment', 'green');
+    const badges = (c.load_type_ids || []).map(id => shTypes.find(t => t.id === id)).filter(Boolean).map(t => flBadge('Load: ' + t.name, 'azure'));
+    const builds = new Map();
+    (c.elevation_tags || []).forEach(t => { if (!builds.has(t.type_id)) builds.set(t.type_id, []); builds.get(t.type_id).push(t.build); });
+    builds.forEach((list, typeId) => {
+      const name = typeId === null ? 'Any elevation' : (shElevTypes.find(t => t.id === typeId) || {}).name;
+      if (name) badges.push(flBadge(name + (list.length > 1 ? '' : ' · ' + BUILD_LABEL[list[0]]), 'purple'));
+    });
+    return badges.join(' ') || '<span class="text-warning small"><i class="ti ti-alert-triangle me-1"></i>No tags: never asked</span>';
+  }
+
+  function renderCriteria() {
+    document.getElementById('critRows').innerHTML = shCriteria.map(c => `<tr class="${c.is_active ? '' : 'opacity-50'}" data-id="${c.id}" draggable="true" ondragstart="critDragStart(event)" ondragend="critDragEnd(event)">
+        <td><i class="ti ti-grip-vertical text-muted" style="cursor:grab" title="Drag to reorder"></i></td>
+        <td><div>${esc(c.label)} ${c.is_active ? '' : flBadge('Off', 'secondary')}</div><div class="small text-muted">${esc(SH.INPUTS[c.input_type])}${c.unit ? ' (' + esc(c.unit) + ')' : ''}
+          ${c.required ? ' · required' : ''}${c.photo_required && c.input_type !== 'photo' ? ' · photo' : ''}${c.critical ? ' · critical' : ''}</div></td>
+        <td class="text-nowrap">${c.ask_pre ? flBadge('Pre-Trip', 'secondary') : ''} ${c.ask_post ? flBadge('Post-Trip', 'orange') : ''}</td>
+        <td>${appliesToHtml(c)}</td>
+        <td class="text-end text-nowrap"><button class="btn btn-sm btn-icon" title="Edit" onclick="criterionModal(${c.id})"><i class="ti ti-pencil"></i></button>
+          <button class="btn btn-sm btn-icon text-danger" title="Delete" onclick="deleteCriterion(${c.id})"><i class="ti ti-trash"></i></button></td></tr>`).join('')
+      || '<tr><td colspan="5" class="text-center text-muted py-3">No criteria yet.</td></tr>';
+  }
+
+  // ---- drag-and-drop ordering of the criteria list ----
   let dragEl = null;
-  function itemDragStart(e) { dragEl = e.currentTarget; e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', dragEl.dataset.id); setTimeout(() => dragEl && dragEl.classList.add('opacity-50'), 0); }
-  function itemDragEnd() { if (dragEl) dragEl.classList.remove('opacity-50'); dragEl = null; }
-  function itemDragOver(e) {
-    const list = e.currentTarget;
-    if (!dragEl || dragEl.parentElement !== list) return;   // can't cross types/phases
+  function critDragStart(e) { dragEl = e.currentTarget; e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', dragEl.dataset.id); setTimeout(() => dragEl && dragEl.classList.add('opacity-50'), 0); }
+  function critDragEnd() { if (dragEl) dragEl.classList.remove('opacity-50'); dragEl = null; }
+  function critDragOver(e) {
+    if (!dragEl) return;
     e.preventDefault();
+    const list = e.currentTarget;
     const after = [...list.querySelectorAll('[data-id]')].find(el => el !== dragEl && e.clientY < el.getBoundingClientRect().top + el.offsetHeight / 2);
     if (after) list.insertBefore(dragEl, after); else list.appendChild(dragEl);
   }
-  async function itemDrop(e) {
+  async function critDrop(e) {
     e.preventDefault();
-    const list = e.currentTarget;
-    if (!dragEl || dragEl.parentElement !== list) return;
-    const ids = [...list.querySelectorAll('[data-id]')].map(el => +el.dataset.id);
-    try { await flApi(`/shipment-types/${list.dataset.type}/items/reorder`, 'POST', { phase: list.dataset.phase, ids }); }
+    if (!dragEl) return;
+    const ids = [...e.currentTarget.querySelectorAll('[data-id]')].map(el => +el.dataset.id);
+    try { await flApi('/shipment-criteria/reorder', 'POST', { ids }); }
     catch (err) { /* flApi already notified */ }
     loadTypes();
   }
@@ -205,76 +276,52 @@
     const t = shTypes.find(x => x.id === id);
     await flApi('/shipment-types/' + id, 'PUT', { is_active: !t.is_active }); loadTypes();
   }
-  function deleteType(id) { flConfirm('Delete this category and its checklist?', async () => { await flApi('/shipment-types/' + id, 'DELETE'); loadTypes(); }); }
-  function deleteItem(id) { flConfirm('Delete this checklist item? Past inspections keep their results.', async () => { await flApi('/shipment-check-items/' + id, 'DELETE'); loadTypes(); }); }
-
-  // ---- criteria library ----
-  function renderCriteria() {
-    document.getElementById('critRows').innerHTML = shCriteria.map(c => {
-      const used = [...new Set(c.check_items.map(i => (shTypes.find(t => t.id === i.shipment_type_id) || {}).name).filter(Boolean))];
-      return `<tr class="${c.is_active ? '' : 'opacity-50'}"><td>${esc(c.label)}</td>
-        <td class="text-muted">${esc(SH.INPUTS[c.input_type])}${c.unit ? ' (' + esc(c.unit) + ')' : ''}</td>
-        <td>${used.map(n => flBadge(n, 'azure')).join(' ') || '<span class="text-muted">—</span>'}</td>
-        <td class="text-end text-nowrap"><button class="btn btn-sm btn-icon" title="Edit" onclick="criterionModal(${c.id})"><i class="ti ti-pencil"></i></button>
-          <button class="btn btn-sm btn-icon text-danger" title="Delete" onclick="deleteCriterion(${c.id})"><i class="ti ti-trash"></i></button></td></tr>`;
-    }).join('') || '<tr><td colspan="4" class="text-center text-muted py-3">No criteria yet.</td></tr>';
-  }
+  function deleteType(id) { flConfirm('Delete this category? Criteria lose its tag.', async () => { await flApi('/shipment-types/' + id, 'DELETE'); loadTypes(); }); }
 
   function criterionModal(id = null) {
-    const c = id ? shCriteria.find(x => x.id === id) : { input_type: 'pass_fail', required: true, photo_required: false, critical: false, is_active: true, options: [] };
-    const chk = (n, l, v) => `<div class="col-6 col-md-3"><label class="form-check"><input type="checkbox" class="form-check-input" name="${n}" ${v ? 'checked' : ''}><span class="form-check-label">${l}</span></label></div>`;
-    flModal(id ? 'Edit criterion' : 'Add criterion',
+    const c = id ? shCriteria.find(x => x.id === id)
+      : { input_type: 'pass_fail', required: true, photo_required: false, critical: false, is_active: true, ask_pre: true, ask_post: true, every_shipment: false, options: [] };
+    const chk = (n, l, v, col = 'col-6 col-md-3') => `<div class="${col}"><label class="form-check mb-0"><input type="checkbox" class="form-check-input" name="${n}" ${v ? 'checked' : ''}><span class="form-check-label">${l}</span></label></div>`;
+    const loads = new Set(c.load_type_ids || []);
+    const elevs = new Set((c.elevation_tags || []).map(t => (t.type_id ?? '') + ':' + t.build));
+    // Inactive categories and elevation types are offered only while the criterion still carries their tag.
+    const loadChoices = shTypes.filter(t => t.is_active || loads.has(t.id));
+    const elevChoices = [{ id: '', name: 'Any elevation type' }, ...shElevTypes.filter(t => t.active || elevs.has(t.id + ':assemble') || elevs.has(t.id + ':kit'))];
+    const form = flModal(id ? 'Edit criterion' : 'Add criterion',
       flField('label', 'Check (what the crew confirms)', c.label || '', 'text', 'required', 'col-12') +
       flSelect('input_type', 'Answer type', flOpts(Object.entries(SH.INPUTS).map(([k, name]) => ({ id: k, name })), c.input_type)) +
       flField('unit', 'Unit (number type)', c.unit || '', 'text', 'maxlength="20"') +
       flText('options', 'Choices (one per line, for Choice list)', (c.options || []).join('\n'), 3) +
       chk('required', 'Required', c.required) + chk('photo_required', 'Photo needed', c.photo_required) + chk('critical', 'Critical', c.critical) + chk('is_active', 'Active', c.is_active) +
-      `<div class="col-12 small text-muted">Required / Photo needed / Critical are the defaults when the criterion is added to a category; each category can override them afterwards. Photos answer type: one or more pictures. Critical: a failure fails the whole inspection.${id ? ' Wording and answer type changes apply to every category using this criterion.' : ''}</div>`,
+      `<div class="col-12 small text-muted">Photos answer type: one or more pictures; Required means at least one. Photo needed: pass/fail items require a photo when they fail; other types always. Critical: a failure fails the whole inspection.</div>
+       <div class="col-12"><h4 class="mb-0">When it is asked</h4></div>` +
+      chk('ask_pre', 'Pre-Trip (before shipping)', c.ask_pre) + chk('ask_post', 'Post-Trip (on delivery)', c.ask_post) +
+      `<div class="col-12"><h4 class="mb-0">Applies to</h4></div>` +
+      chk('every_shipment', 'Every shipment', c.every_shipment, 'col-12') +
+      `<div class="col-12" id="critTags"><div class="row g-3">
+        <div class="col-md-6"><div class="form-label">Elevations on the shipment</div>
+          <table class="table table-sm table-vcenter mb-0"><thead><tr><th>Type</th><th class="text-center">Assembled</th><th class="text-center">Kitted</th></tr></thead>
+          <tbody>${elevChoices.map(t => `<tr><td>${esc(t.name)}</td>${['assemble', 'kit'].map(b => `<td class="text-center"><input type="checkbox" class="form-check-input m-0" aria-label="${esc(t.name)} ${BUILD_LABEL[b]}"
+            data-elev="${t.id}" data-build="${b}" ${elevs.has(t.id + ':' + b) ? 'checked' : ''}></td>`).join('')}</tr>`).join('')}</tbody></table></div>
+        <div class="col-md-6"><div class="form-label">Load categories</div>${loadChoices.map(t => `<label class="form-check"><input type="checkbox" class="form-check-input" data-load="${t.id}" ${loads.has(t.id) ? 'checked' : ''}><span class="form-check-label">${esc(t.name)}</span></label>`).join('') || '<div class="text-muted small">No categories yet.</div>'}</div>
+        <div class="col-12 small text-muted">Asked when any ticked box matches. For both builds of a type, tick Assembled and Kitted.</div></div></div>`,
       async f => {
-        const d = flFormData(f);
-        d.options = (d.options || '').split('\n').map(s => s.trim()).filter(Boolean);
-        if (d.input_type !== 'choice') d.options = [];
+        const val = n => f.elements[n].value.trim();
+        const on = n => f.elements[n].checked;
+        const d = { label: val('label'), input_type: val('input_type'), unit: val('unit') || null,
+          options: val('input_type') === 'choice' ? val('options').split('\n').map(x => x.trim()).filter(Boolean) : [] };
+        ['required', 'photo_required', 'critical', 'is_active', 'ask_pre', 'ask_post', 'every_shipment'].forEach(n => { d[n] = on(n); });
+        d.load_type_ids = [...f.querySelectorAll('[data-load]:checked')].map(x => +x.dataset.load);
+        d.elevation_tags = [...f.querySelectorAll('[data-elev]:checked')].map(x => ({ type_id: x.dataset.elev ? +x.dataset.elev : null, build: x.dataset.build }));
         if (id) await flApi('/shipment-criteria/' + id, 'PUT', d); else await flApi('/shipment-criteria', 'POST', d);
         loadTypes();
-      }, 'Save', 'modal-lg');
+      }, 'Save', 'modal-lg modal-dialog-scrollable');
+    // "Every shipment" makes the other tags moot.
+    const every = form.elements.every_shipment;
+    const sync = () => form.querySelector('#critTags').classList.toggle('d-none', every.checked);
+    every.addEventListener('change', sync); sync();
   }
-  function deleteCriterion(id) { flConfirm('Delete this criterion?', async () => { await flApi('/shipment-criteria/' + id, 'DELETE'); loadTypes(); }); }
-
-  // Add a library criterion to a category's checklist (the normal path), or define a new one inline.
-  function attachModal(typeId, phase) {
-    const t = shTypes.find(x => x.id === typeId);
-    const have = new Set(t.items.filter(i => i.phase === phase).map(i => i.criterion_id));
-    const avail = shCriteria.filter(c => c.is_active && !have.has(c.id));
-    flModal('Add criteria to ' + t.name + ' (' + (phase === 'pre' ? 'before shipping' : 'on delivery') + ')',
-      (avail.map(c => `<div class="col-12"><label class="form-check"><input type="checkbox" class="form-check-input" data-crit="${c.id}"><span class="form-check-label">${esc(c.label)} <span class="text-muted small">${esc(SH.INPUTS[c.input_type])}${c.critical ? ' · critical' : ''}</span></span></label></div>`).join('')
-        || '<div class="col-12 text-muted">Every active criterion is already on this checklist.</div>') +
-      `<div class="col-12"><a href="#" onclick="event.preventDefault(); flModalInst.hide(); itemModal(${typeId}, '${phase}'); return false;">Or create a brand-new criterion for this checklist…</a></div>`,
-      async f => {
-        for (const c of f.querySelectorAll('[data-crit]:checked')) await flApi(`/shipment-types/${typeId}/items`, 'POST', { criterion_id: +c.dataset.crit, phase });
-        loadTypes();
-      }, 'Add selected');
-  }
-
-  function itemModal(typeId, phase, itemId = null) {
-    const it = itemId ? shTypes.find(t => t.id === typeId).items.find(i => i.id === itemId) : { input_type: 'pass_fail', required: true, photo_required: false, critical: false, is_active: true, options: [] };
-    const chk = (n, l, v) => `<div class="col-6 col-md-3"><label class="form-check"><input type="checkbox" class="form-check-input" name="${n}" ${v ? 'checked' : ''}><span class="form-check-label">${l}</span></label></div>`;
-    const form = flModal(itemId ? 'Edit item' : 'Add item (' + phase + ')',
-      (it.criterion_id ? `<div class="col-12"><div class="fw-bold">${esc(it.label)}</div><div class="small text-muted">${esc(SH.INPUTS[it.input_type])}. Wording and answer type are edited under Standard criteria.</div></div>` :
-      flField('label', 'Data point', it.label || '', 'text', 'required', 'col-12') +
-      flSelect('input_type', 'Answer type', flOpts(Object.entries(SH.INPUTS).map(([id, name]) => ({ id, name })), it.input_type)) +
-      flField('unit', 'Unit (number type)', it.unit || '', 'text', 'maxlength="20"') +
-      flText('options', 'Choices (one per line, for Choice list)', (it.options || []).join('\n'), 3)) +
-      chk('required', 'Required', it.required) + chk('photo_required', 'Photo needed', it.photo_required) +
-      chk('critical', 'Critical', it.critical) + chk('is_active', 'Active', it.is_active) +
-      `<div class="col-12 small text-muted">Photos answer type: one or more pictures (e.g. of a certain item or area); Required means at least one. Photo needed: pass/fail items require a photo when they fail; other types always. Critical: a failure fails the whole inspection.</div>`,
-      async f => {
-        const d = flFormData(f);
-        if (!it.criterion_id) { d.options = (d.options || '').split('\n').map(s => s.trim()).filter(Boolean); if (d.input_type !== 'choice') d.options = []; }
-        if (itemId) await flApi('/shipment-check-items/' + itemId, 'PUT', d);
-        else await flApi(`/shipment-types/${typeId}/items`, 'POST', { ...d, phase });
-        loadTypes();
-      }, 'Save', 'modal-lg');
-  }
+  function deleteCriterion(id) { flConfirm('Delete this criterion? Past inspections keep their results.', async () => { await flApi('/shipment-criteria/' + id, 'DELETE'); loadTypes(); }); }
 
   document.addEventListener('DOMContentLoaded', () => {
     document.querySelectorAll('th.sortable').forEach(th => th.addEventListener('click', () => sortBy(th.dataset.sort)));

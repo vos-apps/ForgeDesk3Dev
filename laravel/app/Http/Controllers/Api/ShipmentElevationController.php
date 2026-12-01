@@ -156,7 +156,7 @@ class ShipmentElevationController extends Controller
     /** Elevations of open work orders that are on no open shipment (not yet scheduled, or short-delivered). */
     public function unscheduled()
     {
-        $wos = FdWorkOrder::with(['businessJob:id,job_number,job_name', 'elevations.elevationType:id,name,color'])
+        $wos = FdWorkOrder::with(['businessJob:id,job_number,job_name,site_address', 'elevations.elevationType:id,name,color,default_shipment_type_id'])
             ->where('archived', false)->whereIn('status', FdWorkOrder::OPEN_STATUSES)->get()
             ->filter(fn ($wo) => ! Svc::jobIsExempt($wo->businessJob) || $wo->shipments()->exists()
                 || DB::table('shipment_elevations')->whereIn('elevation_id', $wo->elevations->pluck('id'))->exists());
@@ -171,10 +171,12 @@ class ShipmentElevationController extends Controller
             $out[] = [
                 'work_order_id' => $wo->id, 'label' => trim(($wo->businessJob?->job_number ?? '').' '.($wo->businessJob?->job_name ?? '')).' · '.$wo->release_token,
                 'due_date' => $wo->due_date?->format('Y-m-d'),
+                // To prefill a shipment created from picked elevations.
+                'job' => $wo->businessJob?->only(['id', 'job_number', 'job_name', 'site_address']),
                 'draft_shipment_id' => $wo->shipments()->whereIn('status', ['draft', 'pre_check_done'])->orderBy('id')->value('id'),
                 'elevations' => $rows->map(fn ($e) => [
                     'id' => $e->id, 'tag' => $e->elevation_tag, 'type' => $e->elevationType?->name, 'quantity' => $e->quantity,
-                    'state' => $states[$e->id]['state'],
+                    'state' => $states[$e->id]['state'], 'default_shipment_type_id' => $e->elevationType?->default_shipment_type_id,
                 ])->values(),
             ];
         }

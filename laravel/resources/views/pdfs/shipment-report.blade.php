@@ -50,13 +50,13 @@
 </table>
 
 @forelse ($inspections as $n)
-    @php [$label, $cls] = $res($n->result); $byType = $n->items->groupBy(fn ($i) => $i->type_name ?: 'Other'); @endphp
+    @php [$label, $cls] = $res($n->result); $byType = $n->items->groupBy(fn ($i) => (string) $i->type_name); @endphp
     <div class="insp">
         <h2>{{ $n->phase === 'pre' ? 'Pre-shipment inspection' : 'Post-delivery inspection' }} <span class="b {{ $cls }}">{{ $label }}</span></h2>
         <div class="muted">{{ $n->performer?->name ?? $n->submitted_by_external ?? 'Unknown' }} · {{ $n->performed_at->format('M j, Y g:i A') }}{{ $n->source === 'field_app' ? ' · field app' : '' }}</div>
 
         @foreach ($byType as $typeName => $items)
-            <h3>{{ $typeName }}</h3>
+            @if ($typeName !== '')<h3>{{ $typeName }}</h3>@endif
             <table class="items">
                 <thead><tr><th style="width:38%">Item</th><th style="width:16%">Result</th><th>Comment / photos</th></tr></thead>
                 <tbody>

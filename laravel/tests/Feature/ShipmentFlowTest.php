@@ -11,7 +11,9 @@ use App\Models\ShipmentCheckItem;
 use App\Models\ShipmentCriterion;
 use App\Models\ShipmentType;
 use App\Models\User;
+use App\Services\Shipping\ShipmentInspectionService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
 use Laravel\Sanctum\Sanctum;
 use Tests\TestCase;
 
@@ -39,55 +41,145 @@ class ShipmentFlowTest extends TestCase
         return FdWoElevation::create(['work_order_id' => $wo->id, 'elevation_tag' => $tag, 'quantity' => 2, 'elevation_type_id' => $type?->id]);
     }
 
-    // ---- criteria library ----
+    // ---- tagged criteria ----
 
-    public function test_existing_checklist_items_were_backfilled_into_the_library(): void
+    /** Labels of the questions a shipment is asked before shipping. */
+    private function asked(Shipment $s, string $phase = 'pre'): array
     {
-        $this->assertTrue(ShipmentCheckItem::query()->exists());
-        $this->assertSame(0, ShipmentCheckItem::whereNull('criterion_id')->count());
-        $this->assertGreaterThan(0, ShipmentCriterion::count());
+        return app(ShipmentInspectionService::class)->items($s->fresh(), $phase)->pluck('label')->values()->all();
     }
 
-    public function test_attaching_a_criterion_and_editing_it_propagates(): void
+    private function criterion(string $label, array $tags = []): ShipmentCriterion
     {
-        $this->admin();
-        $type = ShipmentType::create(['name' => 'Louvers']);
-        $c = $this->postJson('/api/v1/shipment-criteria', ['label' => 'Blades straight', 'input_type' => 'pass_fail', 'critical' => true])->assertCreated()->json();
-        foreach (['pre', 'post'] as $phase) {
-            $this->postJson("/api/v1/shipment-types/{$type->id}/items", ['criterion_id' => $c['id'], 'phase' => $phase])->assertCreated();
+        return ShipmentCriterion::create($tags + ['label' => $label, 'input_type' => 'pass_fail'])->fresh();
+    }
+
+    private function onShipment(array $loads, array $elevations): Shipment
+    {
+        $s = Shipment::create(['shipment_number' => Shipment::nextNumber(), 'status' => 'draft']);
+        foreach ($loads as $type) {
+            $s->loads()->create(['shipment_type_id' => $type->id]);
         }
-        $this->postJson("/api/v1/shipment-types/{$type->id}/items", ['criterion_id' => $c['id'], 'phase' => 'pre'])->assertStatus(422);
-        $this->assertTrue($type->items()->where('phase', 'pre')->first()->critical);
+        $s->elevations()->attach(collect($elevations)->pluck('id')->all());
 
-        $other = ShipmentType::create(['name' => 'Panels']);
-        $this->postJson("/api/v1/shipment-types/{$other->id}/items", ['criterion_id' => $c['id'], 'phase' => 'pre', 'critical' => false])->assertCreated();
-
-        $this->putJson("/api/v1/shipment-criteria/{$c['id']}", ['label' => 'Blades straight and clean'])->assertOk();
-        $this->assertSame(3, ShipmentCheckItem::where('label', 'Blades straight and clean')->count());
-        // the per-category override survived
-        $this->assertFalse($other->items()->first()->critical);
-
-        $this->deleteJson("/api/v1/shipment-criteria/{$c['id']}")->assertStatus(422);
+        return $s;
     }
 
-    public function test_linked_item_label_is_edited_in_the_library_not_the_category(): void
+    public function test_criteria_follow_elevation_type_and_build_load_category_or_every_shipment(): void
     {
-        $this->admin();
-        $type = ShipmentType::create(['name' => 'Louvers']);
-        $c = ShipmentCriterion::create(['label' => 'Original', 'input_type' => 'pass_fail'])->fresh();
-        $item = $type->items()->create($c->itemDefaults() + ['phase' => 'pre', 'criterion_id' => $c->id]);
-        $this->putJson("/api/v1/shipment-check-items/{$item->id}", ['label' => 'Hacked', 'critical' => true])->assertOk();
-        $item->refresh();
-        $this->assertSame('Original', $item->label);
-        $this->assertTrue($item->critical);
+        ShipmentCriterion::query()->delete();
+        $cw = FdElevationType::create(['name' => 'CW test', 'sort_order' => 1]);
+        $sf = FdElevationType::create(['name' => 'SF test', 'sort_order' => 2]);
+        $glass = ShipmentType::create(['name' => 'Glass test']);
+        $this->criterion('Everywhere', ['every_shipment' => true]);
+        $this->criterion('CW kitted', ['elevation_tags' => [['type_id' => $cw->id, 'build' => 'kit']]]);
+        $this->criterion('SF either', ['elevation_tags' => [['type_id' => $sf->id, 'build' => 'assemble'], ['type_id' => $sf->id, 'build' => 'kit']]]);
+        $this->criterion('Any assembled', ['elevation_tags' => [['type_id' => null, 'build' => 'assemble']]]);
+        $this->criterion('Glass load', ['load_type_ids' => [$glass->id]]);
+        $this->criterion('Untagged');
+        $this->criterion('Switched off', ['every_shipment' => true, 'is_active' => false]);
+
+        $wo = $this->wo();
+        $assembledCw = $this->elev($wo, 'A', $cw);
+        $kittedSf = $this->elev($wo, 'B', $sf);
+        $kittedSf->update(['scope' => 'kit']);
+
+        // Type and build must fit the same elevation: an assembled CW plus a kitted SF is not a kitted CW.
+        $this->assertSame(['Everywhere', 'SF either', 'Any assembled'], $this->asked($this->onShipment([], [$assembledCw, $kittedSf])));
+        $kittedCw = $this->elev($wo, 'C', $cw);
+        $kittedCw->update(['scope' => 'kit']);
+        $this->assertSame(['Everywhere', 'CW kitted', 'Glass load'], $this->asked($this->onShipment([$glass], [$kittedCw])));
+        $this->assertSame(['Everywhere'], $this->asked($this->onShipment([], [])));
     }
 
-    public function test_inline_item_creation_also_joins_the_library(): void
+    public function test_a_criterion_matching_several_tags_is_asked_once(): void
+    {
+        ShipmentCriterion::query()->delete();
+        [$metal, $doors] = [ShipmentType::create(['name' => 'Metal test']), ShipmentType::create(['name' => 'Doors test'])];
+        $door = FdElevationType::create(['name' => 'Door test', 'sort_order' => 1]);
+        $this->criterion('No damage', ['load_type_ids' => [$metal->id, $doors->id], 'elevation_tags' => [['type_id' => $door->id, 'build' => 'assemble']], 'ask_post' => false]);
+        $wo = $this->wo();
+        $s = $this->onShipment([$metal, $doors], [$this->elev($wo, 'D1', $door), $this->elev($wo, 'D2', $door)]);
+
+        $this->assertSame(['No damage'], $this->asked($s));
+        $this->assertSame([], $this->asked($s, 'post'));
+        $this->assertSame([], app(ShipmentInspectionService::class)->checklist($s, 'post'));
+    }
+
+    public function test_criteria_tags_are_validated_and_saved_through_the_api(): void
     {
         $this->admin();
-        $type = ShipmentType::create(['name' => 'Louvers']);
-        $this->postJson("/api/v1/shipment-types/{$type->id}/items", ['phase' => 'pre', 'label' => 'Brand new', 'input_type' => 'text'])->assertCreated();
-        $this->assertTrue(ShipmentCriterion::where('label', 'Brand new')->exists());
+        $type = FdElevationType::create(['name' => 'CW test', 'sort_order' => 1]);
+        $tag = ['type_id' => $type->id, 'build' => 'kit'];
+        $id = $this->postJson('/api/v1/shipment-criteria', ['label' => 'Parts bagged', 'input_type' => 'pass_fail', 'elevation_tags' => [$tag, $tag]])
+            ->assertCreated()->assertJsonCount(1, 'elevation_tags')->json('id');
+        $this->putJson("/api/v1/shipment-criteria/{$id}", ['elevation_tags' => [['type_id' => $type->id, 'build' => 'welded']]])->assertStatus(422);
+        $this->putJson("/api/v1/shipment-criteria/{$id}", ['load_type_ids' => [999999]])->assertStatus(422);
+        $this->putJson("/api/v1/shipment-criteria/{$id}", ['ask_pre' => false, 'ask_post' => false])->assertStatus(422);
+        $this->putJson("/api/v1/shipment-criteria/{$id}", ['elevation_tags' => []])->assertOk()->assertJsonCount(0, 'elevation_tags');
+        $this->getJson('/api/v1/shipment-criteria/tag-options')->assertOk()->assertJsonFragment(['name' => 'CW test']);
+        $this->deleteJson("/api/v1/shipment-criteria/{$id}")->assertOk();
+    }
+
+    public function test_deleting_a_category_removes_its_tag(): void
+    {
+        $this->admin();
+        [$a, $b] = [ShipmentType::create(['name' => 'Louvers']), ShipmentType::create(['name' => 'Panels'])];
+        $c = $this->criterion('Straight', ['load_type_ids' => [$a->id, $b->id]]);
+        $this->deleteJson("/api/v1/shipment-types/{$a->id}")->assertOk();
+        $this->assertSame([$b->id], $c->fresh()->load_type_ids);
+    }
+
+    public function test_answers_keyed_by_retired_checklist_ids_still_apply(): void
+    {
+        ShipmentCriterion::query()->delete();
+        [$metal, $doors] = [ShipmentType::create(['name' => 'Metal test']), ShipmentType::create(['name' => 'Doors test'])];
+        $shared = $this->criterion('No damage', ['load_type_ids' => [$metal->id, $doors->id]]);
+        // The two per-category rows a phone saw before they became one criterion.
+        $old = collect([$metal, $doors])->map(fn ($t) => $t->items()->create(['criterion_id' => $shared->id, 'phase' => 'pre', 'label' => 'No damage', 'input_type' => 'pass_fail'])->id);
+        $s = $this->onShipment([$metal, $doors], []);
+
+        $inspection = app(ShipmentInspectionService::class)->record($s, 'pre', [
+            $old[0] => ['value' => 'pass', 'comment' => 'metal fine'],
+            $old[1] => ['value' => 'fail', 'comment' => 'door dented'],
+        ], [], ['source' => 'field_app', 'external' => 'Crew']);
+
+        $item = $inspection->items()->sole();
+        $this->assertSame('fail', $item->value);
+        $this->assertStringContainsString('metal fine', $item->comment);
+        $this->assertStringContainsString('door dented', $item->comment);
+        $this->assertNull($item->type_name);
+    }
+
+    public function test_migration_carries_category_checklists_over_as_load_tags(): void
+    {
+        $migration = require database_path('migrations/2026_12_01_000007_flatten_shipment_criteria.php');
+        $migration->down();
+        DB::table('shipment_check_items')->delete();
+        DB::table('shipment_criteria')->delete();
+
+        [$a, $b] = [ShipmentType::create(['name' => 'A test']), ShipmentType::create(['name' => 'B test'])];
+        $insert = fn (string $label) => DB::table('shipment_criteria')->insertGetId(['label' => $label, 'input_type' => 'pass_fail']);
+        $same = $insert('Same both phases');
+        $split = $insert('Differs by phase');
+        $unused = $insert('Never attached');
+        $row = fn (int $c, ShipmentType $t, string $phase, array $x = []) => ShipmentCheckItem::create($x + ['criterion_id' => $c, 'shipment_type_id' => $t->id, 'phase' => $phase, 'label' => 'x', 'input_type' => 'pass_fail'])->id;
+        $row($same, $a, 'pre');
+        $row($same, $a, 'post');
+        $row($split, $a, 'pre', ['critical' => false]);
+        $row($split, $b, 'pre', ['critical' => true]);
+        $postRow = $row($split, $b, 'post');
+
+        $migration->up();
+
+        $one = ShipmentCriterion::find($same);
+        $this->assertSame([[$a->id], true, true], [$one->load_type_ids, $one->ask_pre, $one->ask_post]);
+        $pre = ShipmentCriterion::find($split);
+        $this->assertSame([[$a->id, $b->id], true, false, true], [$pre->load_type_ids, $pre->ask_pre, $pre->ask_post, $pre->critical]);
+        $post = ShipmentCriterion::where('label', 'Differs by phase')->where('id', '!=', $split)->sole();
+        $this->assertSame([[$b->id], false, true, false], [$post->load_type_ids, $post->ask_pre, $post->ask_post, $post->critical]);
+        $this->assertSame($post->id, (int) ShipmentCheckItem::find($postRow)->criterion_id);
+        $this->assertNull(ShipmentCriterion::find($unused)->load_type_ids);
     }
 
     // ---- auto draft ----
@@ -204,6 +296,58 @@ class ShipmentFlowTest extends TestCase
         $this->putJson("/api/v1/shipments/{$n->id}/elevations", ['elevation_ids' => [$e1->id]])->assertOk();
         $this->assertSame('scheduled', $svc->states([$e1->id])[$e1->id]['state']);
         $this->assertTrue($svc->states([$e1->id])[$e1->id]['partial_history']);
+    }
+
+    // ---- new shipment from picked unscheduled elevations ----
+
+    private function newShipmentPayload(array $jobIds, array $elevationIds, ShipmentType $type): array
+    {
+        return [
+            'job_ids' => $jobIds, 'elevation_ids' => $elevationIds, 'loads' => [['shipment_type_id' => $type->id]],
+            'pickup_location_id' => \App\Models\ShipmentLocation::where('name', 'Vos - GR')->value('id'),
+            'dropoff_location_id' => \App\Models\ShipmentLocation::where('name', 'Vos - Lansing')->value('id'),
+        ];
+    }
+
+    public function test_a_shipment_can_be_created_from_unscheduled_elevations_across_work_orders(): void
+    {
+        $this->admin();
+        $glass = ShipmentType::create(['name' => 'Glass test']);
+        $metal = ShipmentType::create(['name' => 'Metal test']);
+        $type = FdElevationType::create(['name' => 'CW test', 'sort_order' => 1, 'default_shipment_type_id' => $metal->id]);
+        [$one, $two] = [$this->wo('2001'), $this->wo('2002')];
+        $a = $this->elev($one, 'A', $type);
+        $b = $this->elev($two, 'B');
+        $left = $this->elev($two, 'C');
+        DB::table('shipment_elevations')->delete();   // nothing is scheduled yet
+
+        $listed = collect($this->getJson('/api/v1/shipments/unscheduled')->assertOk()->json());
+        $this->assertSame('1 Main St', $listed->firstWhere('work_order_id', $one->id)['job']['site_address']);
+
+        $id = $this->postJson('/api/v1/shipments', $this->newShipmentPayload([$one->business_job_id, $two->business_job_id], [$a->id, $b->id], $glass))
+            ->assertCreated()->assertJsonCount(2, 'elevations')->json('id');
+
+        $s = Shipment::findOrFail($id);
+        $this->assertSame($one->id, $s->work_order_id);
+        $this->assertEqualsCanonicalizing([$glass->id, $metal->id], $s->loads()->pluck('shipment_type_id')->all());   // plus the type's default category
+        $this->assertSame([$left->id], collect($this->getJson('/api/v1/shipments/unscheduled')->json())->flatMap(fn ($w) => collect($w['elevations'])->pluck('id'))->all());
+    }
+
+    public function test_creating_from_elevations_refuses_stale_picks_and_dropped_jobs(): void
+    {
+        $this->admin();
+        $glass = ShipmentType::create(['name' => 'Glass test']);
+        $wo = $this->wo();
+        $e = $this->elev($wo, 'E1');   // joins the work order's automatic draft
+        $count = Shipment::count();
+
+        $this->postJson('/api/v1/shipments', $this->newShipmentPayload([$wo->business_job_id], [$e->id], $glass))
+            ->assertStatus(422)->assertJsonValidationErrors('elevation_ids');   // already scheduled
+        DB::table('shipment_elevations')->delete();
+        $this->postJson('/api/v1/shipments', $this->newShipmentPayload([], [$e->id], $glass))
+            ->assertStatus(422)->assertJsonValidationErrors('elevation_ids');   // its job was taken off the form
+        $this->postJson('/api/v1/shipments', $this->newShipmentPayload([$wo->business_job_id], [999999], $glass))->assertStatus(422);
+        $this->assertSame($count, Shipment::count());
     }
 
     // ---- follow-up for elevations left behind ----

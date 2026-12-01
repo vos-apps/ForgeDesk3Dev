@@ -3,31 +3,53 @@
 namespace App\Models;
 
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Support\Collection;
 
-/** A reusable, standard shipping check. Categories attach it per phase as a ShipmentCheckItem row. */
+/**
+ * One shipping check. There is a single list of these; tags decide which shipments are asked, and a shipment
+ * is asked each matching criterion once however many of its tags match.
+ */
 class ShipmentCriterion extends Model
 {
-    protected $fillable = ['label', 'input_type', 'unit', 'options', 'required', 'photo_required', 'critical', 'is_active'];
+    /**
+     * Checklist item ids sent to forms and phones are this plus the criterion id. Ids below it are the retired
+     * per-category checklist rows, which a phone may still be holding answers for.
+     */
+    public const ITEM_ID_BASE = 1000000;
 
-    protected $casts = ['options' => 'array', 'required' => 'boolean', 'photo_required' => 'boolean', 'critical' => 'boolean', 'is_active' => 'boolean'];
+    public const BUILDS = ['assemble', 'kit'];
 
-    public function checkItems()
+    protected $fillable = [
+        'label', 'input_type', 'unit', 'options', 'required', 'photo_required', 'critical', 'is_active',
+        'ask_pre', 'ask_post', 'every_shipment', 'load_type_ids', 'elevation_tags', 'sort_order',
+    ];
+
+    protected $casts = [
+        'options' => 'array', 'required' => 'boolean', 'photo_required' => 'boolean', 'critical' => 'boolean', 'is_active' => 'boolean',
+        'ask_pre' => 'boolean', 'ask_post' => 'boolean', 'every_shipment' => 'boolean',
+        'load_type_ids' => 'array', 'elevation_tags' => 'array', 'sort_order' => 'integer',
+    ];
+
+    public function itemId(): int
     {
-        return $this->hasMany(ShipmentCheckItem::class, 'criterion_id');
+        return self::ITEM_ID_BASE + $this->id;
     }
 
-    /** What a category row copies from the criterion at attach time (flags are then per-category overrides). */
-    public function itemDefaults(): array
+    /**
+     * Any one tag is enough. An elevation tag's type and build must both fit the same elevation.
+     *
+     * @param  int[]  $loadTypeIds  the shipment's load categories
+     * @param  Collection<int, FdWoElevation>  $elevations  the elevations on the shipment
+     */
+    public function appliesTo(array $loadTypeIds, Collection $elevations): bool
     {
-        return $this->only(['label', 'input_type', 'unit', 'options', 'required', 'photo_required', 'critical']);
-    }
+        if ($this->every_shipment || array_intersect($this->load_type_ids ?? [], $loadTypeIds)) {
+            return true;
+        }
 
-    /** Push identity fields (not the per-category flags) to every linked checklist row. */
-    public function propagate(): void
-    {
-        $this->checkItems()->update([
-            'label' => $this->label, 'input_type' => $this->input_type, 'unit' => $this->unit,
-            'options' => $this->options === null ? null : json_encode($this->options),
-        ]);
+        return collect($this->elevation_tags ?? [])->contains(fn ($tag) => $elevations->contains(
+            fn ($e) => ($e->scope ?: 'assemble') === $tag['build']
+                && (($tag['type_id'] ?? null) === null || (int) $e->elevation_type_id === (int) $tag['type_id'])
+        ));
     }
 }

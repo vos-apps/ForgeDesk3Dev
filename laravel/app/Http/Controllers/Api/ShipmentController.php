@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api;
 
 use App\Support\Search;
 use App\Http\Controllers\Controller;
+use App\Models\FdWoElevation;
 use App\Models\BusinessJob;
 use App\Models\Shipment;
 use App\Models\ShipmentDocument;
@@ -14,6 +15,7 @@ use App\Services\Shipping\ShipmentInspectionService;
 use Barryvdh\DomPDF\Facade\Pdf;
 use Carbon\Carbon;
 use Illuminate\Http\Request;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
@@ -271,20 +273,60 @@ class ShipmentController extends Controller
 
     public function store(Request $request)
     {
-        $data = $this->withLocations($this->validated($request, true), true);
+        $validated = $this->validated($request, true);
+        $picked = $request->validate(['elevation_ids' => 'nullable|array|max:2000', 'elevation_ids.*' => 'integer|distinct']);
+        // Checked first: resolving the locations and job site below can write.
+        $elevations = $this->unscheduledElevations($picked['elevation_ids'] ?? [], $validated['job_ids'] ?? []);
+        $data = $this->withLocations($validated, true);
         $this->saveJobSite($request, $data);
 
-        $shipment = DB::transaction(function () use ($data, $request) {
+        $shipment = DB::transaction(function () use ($data, $request, $elevations) {
             $s = Shipment::create([
                 'shipment_number' => Shipment::nextNumber(), 'status' => 'draft', 'created_by' => $request->user()->id,
+                // A load can carry several work orders; like a split trip, it belongs to the first of them.
+                'work_order_id' => $elevations->min('work_order_id'),
             ] + collect($data)->except('loads', 'job_ids', 'pickup_new_name', 'dropoff_new_name', 'save_site_to_job_id')->all());
             $s->jobs()->sync($data['job_ids'] ?? []);
             $s->loads()->createMany($data['loads'] ?? []);
+            if ($elevations->isNotEmpty()) {
+                $s->elevations()->attach($elevations->pluck('id')->all());
+                foreach ($elevations as $e) {
+                    app(\App\Services\Shipping\WorkOrderShipmentService::class)->ensureDefaultCategory($s, $e);
+                }
+            }
 
             return $s;
         });
 
         return response()->json($this->detail($shipment), 201);
+    }
+
+    /**
+     * The elevations a new shipment was created from. Each must still be waiting for a shipment (the list the
+     * user picked from may be stale) and its work order's job must be one of the shipment's jobs.
+     */
+    private function unscheduledElevations(array $ids, array $jobIds): Collection
+    {
+        if (! $ids) {
+            return collect();
+        }
+        $elevations = FdWoElevation::with(['elevationType', 'workOrder'])->whereIn('id', $ids)->get();
+        $fail = fn (string $message) => throw ValidationException::withMessages(['elevation_ids' => $message]);
+        if ($elevations->count() !== count($ids)) {
+            $fail('Some of those elevations no longer exist. Reload and pick again.');
+        }
+        $states = app(\App\Services\Shipping\WorkOrderShipmentService::class)->states($ids);
+        foreach ($elevations as $e) {
+            $name = $e->elevation_tag ?: '#'.$e->id;
+            if (! in_array($states[$e->id]['state'], ['unscheduled', 'partial'], true)) {
+                $fail("{$name} is already on a shipment or delivered. Reload and pick again.");
+            }
+            if ($e->workOrder?->business_job_id && ! in_array($e->workOrder->business_job_id, array_map('intval', $jobIds), true)) {
+                $fail("Keep {$name}'s job on the shipment, or leave that elevation off.");
+            }
+        }
+
+        return $elevations;
     }
 
     public function show(int $id)

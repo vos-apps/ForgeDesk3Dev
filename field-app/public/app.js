@@ -294,13 +294,15 @@ async function refreshNow(manual = false) {
 }
 
 /** Re-render only screens that have no inputs (lists, details), and only when nothing is focused. */
-const SOFT_ROUTES = new Set(['', 'pre', 'post', 'shipping', 'me', 'queue', 'asset']);
+const SOFT_ROUTES = new Set(['', 'pre', 'post', 'shipment', 'shipping', 'me', 'queue', 'asset']);
 function softRender() {
   if (state.needLogin || !state.user) return;
   const route = decodeURIComponent((location.hash || '#/').split('/')[1] ?? '');
   if (!SOFT_ROUTES.has(route)) return;
   if (document.getElementById('devSheet') || document.querySelector('.overlay')) return;
   if (/^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName || '')) return;
+  const date = document.getElementById('d');
+  if (route === 'shipment' && date && date.value !== date.defaultValue) return;   // an unsaved new ship date
   render();
 }
 
@@ -331,8 +333,8 @@ function routeView() {
     case 'defect': return viewDefect(arg);
     case 'delivery': return viewShipmentCheck(arg, 'post');
     case 'precheck': return viewShipmentCheck(arg, 'pre');
-    case 'pre': return viewPre();
-    case 'post': return viewPost();
+    case 'pre':                                  // old Pre-check tab, now part of Deliveries
+    case 'post': return viewDeliveries();
     case 'shipping': return viewShipping();
     case 'shipment': return viewShipment(arg);
     case 'trip': return viewTrip(arg);
@@ -354,8 +356,7 @@ function topbar(title, back, actions = '', sub = '') {
 /** Bottom navigation on the top-level screens. Sections the signed-in user can't use are left out. */
 function tabs(active) {
   const items = [['fleet', '#/', 'Fleet', 'truck', 0]];
-  if (canInspect()) items.push(['pre', '#/pre', 'Pre-check', 'clipboard', openPreChecks().length]);
-  items.push(['post', '#/post', 'Deliveries', 'box', openDeliveries().length]);
+  items.push(['post', '#/post', 'Deliveries', 'box', dueDeliveries().length]);
   if (canSeeQueue()) items.push(['shipping', '#/shipping', 'Shipping', 'calendar', 0]);
   items.push(['me', '#/me', 'Me', 'user', pendingCount() + failedCount()]);
   return `<nav class="tabs" aria-label="Sections">${items.map(([k, h, label, ico, n]) => `
@@ -477,19 +478,87 @@ const sentFor = (kind) => {
     if (!r.processed || !r.submitted_at) return false;
     return now - new Date(r.submitted_at).getTime() > SENT_GRACE_MS && kind.startsWith('shipment_');
   };
-  return new Set([...state.outbox, ...state.recent].filter((r) => r.kind === kind && !stale(r)).map((r) => r.asset_number));
+  return new Set([...state.outbox, ...state.recent].filter((r) => r.kind === kind && r.status !== 'failed' && !stale(r)).map((r) => r.asset_number));
 };
 
-/** Shipments on the road that this phone hasn't inspected yet. */
-function openDeliveries() {
-  const done = sentFor('shipment_inspection');
-  return state.shipments.filter((sh) => sh.status === 'shipped' && !done.has(sh.shipment_number));
+/** Today's deliveries plus anything past due, and everything on the road, until this phone sends the delivery inspection. */
+function dueDeliveries() {
+  const done = sentFor('shipment_inspection'), today = todayStr();
+  return state.shipments.filter((sh) => !done.has(sh.shipment_number) && (sh.status === 'shipped' || (sh.ship_date && sh.ship_date <= today)));
 }
 
-/** Drafts waiting for their pre-shipment check. */
-function openPreChecks() {
-  const done = sentFor('shipment_precheck');
-  return state.shipments.filter((sh) => sh.status === 'draft' && !done.has(sh.shipment_number));
+/** The only two badges under Deliveries: which inspection the trip is up to. */
+const tripChip = (s) => (s === 'shipped' ? '<span class="chip warn">Post-Trip</span>' : '<span class="chip">Pre-Trip</span>');
+
+/** Which list a shipment was opened from, so its card goes back there and keeps that list's badge. */
+const cameFromDeliveries = () => sessionStorage.getItem('shipList') === 'post';
+const listHash = () => (cameFromDeliveries() ? '#/post' : '#/shipping');
+
+// ---- trip steps -----------------------------------------------------------------------------
+// Pre-Trip then Post-Trip, in that order. ForgeDesk's published status decides what is complete; what this
+// phone has sent only shows as waiting until ForgeDesk confirms it.
+
+/** 'done' | 'waiting' (sent, not confirmed) | 'failed' (ForgeDesk holds the load) | 'todo' */
+function preTripState(sh) {
+  if (sh.status !== 'draft') return 'done';
+  const result = sh.pre_trip;                     // ForgeDesk's latest pre-trip result, when the field DB carries it
+  // Sends ForgeDesk has already answered with that result are no longer waiting.
+  const unanswered = [...state.outbox, ...state.recent].filter((r) => r.kind === 'shipment_precheck' && r.asset_number === sh.shipment_number
+    && r.submission_uuid !== result?.uuid);
+  const waiting = sentFor('shipment_precheck').has(sh.shipment_number) && unanswered.some((r) => r.status !== 'failed'
+    && !(result?.at && r.submitted_at && new Date(r.submitted_at) <= new Date(result.at)));
+  if (waiting) return 'waiting';
+  return result?.result === 'failed' ? 'failed' : 'todo';
+}
+
+/** 'done' (sent from this phone) | 'todo' | 'locked' (Pre-Trip or shipping comes first) */
+function postTripState(sh) {
+  if (sentFor('shipment_inspection').has(sh.shipment_number)) return 'done';
+  return sh.status === 'shipped' ? 'todo' : 'locked';
+}
+
+/** "by Sam · Dec 1, 7:42 AM" for the recorded pre-trip, or ''. */
+const preTripBy = (sh) => (sh.pre_trip ? [sh.pre_trip.by ? `by ${sh.pre_trip.by}` : '', sh.pre_trip.at
+  ? new Date(sh.pre_trip.at).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : ''].filter(Boolean).join(' · ') : '');
+
+/** The two steps on a shipment's card. */
+function tripStepsHtml(sh) {
+  const enc = encodeURIComponent(sh.shipment_number);
+  const pre = preTripState(sh), post = postTripState(sh);
+  const shipSent = sentFor('shipment_ship').has(sh.shipment_number);
+  const step = (title, chip, note, action) => `<div class="step"><div class="row"><h2 class="grow" style="margin:0">${title}</h2>${chip}</div>
+    ${note ? `<p class="small muted" style="margin:6px 0 0">${esc(note)}</p>` : ''}${action}</div>`;
+  const chip = (text, tone = '') => `<span class="chip ${tone}">${text}</span>`;
+  const button = (label, href, enabled = true) => `<button class="btn ${enabled ? 'primary' : ''}" type="button" style="margin-top:10px" ${enabled ? `data-go="${href}"` : 'disabled'}>${label}</button>`;
+  const noAccess = 'Someone with inspection access has to do this.';
+
+  let preHtml;
+  if (pre === 'done') {
+    const ready = sh.status === 'pre_check_done';
+    preHtml = step('Pre-Trip', chip('Complete', 'ok'), [preTripBy(sh), ready && shipSent ? 'Marked shipped. Waiting for the office system to confirm.' : ''].filter(Boolean).join('. '),
+      ready && !shipSent && canManage() ? '<button class="btn primary" type="button" style="margin-top:10px" id="ship">Mark shipped</button>' : '');
+  } else if (pre === 'waiting') {
+    preHtml = step('Pre-Trip', chip('Sent', 'warn'), 'Waiting for the office system to confirm. This card updates on its own.', '');
+  } else if (!sh.pre_checklist?.length) {
+    preHtml = step('Pre-Trip', chip('Not set up', 'warn'), 'No Pre-Trip questions apply to this shipment. Contact the office.', '');
+  } else {
+    preHtml = step('Pre-Trip', pre === 'failed' ? chip('Failed', 'bad') : chip('To do'),
+      pre === 'failed' ? `A critical item failed${preTripBy(sh) ? ` (${preTripBy(sh)})` : ''}. Fix it, then do the Pre-Trip again.` : (canInspect() ? '' : noAccess),
+      canInspect() ? button(pre === 'failed' ? 'Redo Pre-Trip' : 'Start Pre-Trip', `#/precheck/${enc}`) : '');
+  }
+
+  let postHtml;
+  if (post === 'done') {
+    postHtml = step('Post-Trip', chip('Complete', 'ok'), 'Sent. The office will verify the delivery.', '');
+  } else if (post === 'locked') {
+    postHtml = step('Post-Trip', chip('Locked'), pre === 'done' ? 'Available once the shipment is marked shipped.' : 'Available after the Pre-Trip is complete.',
+      button('Start Post-Trip', '', false));
+  } else if (!sh.checklist?.length) {
+    postHtml = step('Post-Trip', chip('Not set up', 'warn'), 'No Post-Trip questions apply to this shipment. Contact the office.', '');
+  } else {
+    postHtml = step('Post-Trip', chip('To do'), '', button('Start Post-Trip', `#/delivery/${enc}`));
+  }
+  return `<div class="card steps">${preHtml}${postHtml}</div>`;
 }
 
 // ---- map links ----------------------------------------------------------------------------
@@ -543,7 +612,6 @@ function viewTrip(number) {
 
 // ---- work orders and elevations on a shipment ---------------------------------------------
 // A snapshot saved before this release has no work_orders, hence the fallbacks.
-const woTags = (sh) => (sh.work_orders || []).map((w) => w.tag).join(', ');
 
 function workOrdersHtml(sh) {
   const list = sh.work_orders || [];
@@ -554,7 +622,14 @@ function workOrdersHtml(sh) {
       || '<li><div class="item muted small">No elevations listed for this shipment.</div></li>'}</ul></div>`).join('');
 }
 
-function shipRow(sh, href, chipHtml) {
+/** One line per work order naming every elevation on the load, for the list cards. */
+const elevationLines = (sh) => (sh.work_orders || []).map((w) => {
+  const tags = w.elevations.map((e) => `${e.tag}${e.quantity > 1 ? ` ×${e.quantity}` : ''}${e.partial ? ' (partial)' : ''}`).join(', ');
+  return `<div class="small"><strong>${esc(w.tag || w.job_number || '')}</strong>${tags ? `: ${esc(tags)}` : ''}</div>`;
+}).join('');
+
+function shipRow(sh, chipHtml) {
+  const href = `#/shipment/${encodeURIComponent(sh.shipment_number)}`;
   const late = sh.ship_date && sh.ship_date < todayStr() && sh.status !== 'shipped';
   const tone = late ? 'bad' : sh.status === 'shipped' ? 'warn' : sh.status === 'pre_check_done' ? 'ok' : '';
   return `<li><a href="${href}" data-go="${href}">
@@ -562,32 +637,31 @@ function shipRow(sh, href, chipHtml) {
     <div class="grow">
     <div><span class="num">${esc(sh.shipment_number)}</span> ${esc(sh.job_label || 'No job')}</div>
     <div class="small muted">${esc([sh.ship_date ? prettyDate(sh.ship_date) : 'No date', sh.destination, sh.loads].filter(Boolean).join(' · '))}</div>
-    ${woTags(sh) ? `<div class="small"><strong>${esc(woTags(sh))}</strong></div>` : ''}</div>
+    ${elevationLines(sh)}</div>
     ${chipHtml ?? shipChip(sh.status)}</a></li>`;
 }
 
 const newShipmentButton = () => (canManage() ? `<button class="btn small primary" data-go="#/newshipment">${icon('plus')} New</button>` : '');
 const emptyState = (ico, text) => `<li class="empty">${icon(ico)}${esc(text)}</li>`;
 
-function viewPre() {
-  if (!canInspect()) return go('#/');
-  const list = openPreChecks();
+function viewDeliveries() {
+  sessionStorage.setItem('shipList', 'post');
+  const today = todayStr();
+  const list = dueDeliveries();             // already oldest ship date first
+  const late = list.filter((sh) => sh.ship_date && sh.ship_date < today);
+  const current = list.filter((sh) => !late.includes(sh));
+  const section = (title, rows, cls = '') => (rows.length ? `<div class="card flush"><h2 class="${cls}" style="padding-top:12px;margin:0">${title}</h2><ul class="list">${rows.map((sh) => shipRow(sh, tripChip(sh.status))).join('')}</ul></div>` : '');
   $app.innerHTML = `
-    ${topbar('Pre-shipment checks', '', newShipmentButton(), list.length ? `${list.length} waiting` : '')}${statusBanner()}
-    <div class="card flush"><ul class="list">${list.map((sh) => shipRow(sh, `#/precheck/${encodeURIComponent(sh.shipment_number)}`, '<span class="chip warn">Check</span>')).join('')
-      || emptyState('clipboard', 'Nothing is waiting for a pre-shipment check.')}</ul></div>${tabs('pre')}`;
-}
-
-function viewPost() {
-  const list = openDeliveries();
-  $app.innerHTML = `
-    ${topbar('Deliveries', '', '', list.length ? `${list.length} to inspect` : '')}${statusBanner()}
-    <div class="card flush"><ul class="list">${list.map((sh) => shipRow(sh, `#/delivery/${encodeURIComponent(sh.shipment_number)}`, '<span class="chip warn">Inspect</span>')).join('')
-      || emptyState('box', 'No deliveries are waiting for inspection.')}</ul></div>${tabs('post')}`;
+    ${topbar('Deliveries', '', newShipmentButton(), list.length ? `${list.length} open` : '')}${statusBanner()}
+    ${section('Past due', late, 'late')}
+    ${section('Today', current)}
+    ${list.length ? '' : `<div class="card flush"><ul class="list">${emptyState('box', 'No deliveries due today or past due.')}</ul></div>`}
+    ${tabs('post')}`;
 }
 
 function viewShipping() {
   if (!canSeeQueue()) return go('#/');
+  sessionStorage.setItem('shipList', 'shipping');
   const today = todayStr();
   const late = [], unscheduled = [], byDate = new Map();
   for (const sh of state.shipments) {
@@ -595,7 +669,7 @@ function viewShipping() {
     else if (sh.ship_date < today && sh.status !== 'shipped') late.push(sh);
     else { if (!byDate.has(sh.ship_date)) byDate.set(sh.ship_date, []); byDate.get(sh.ship_date).push(sh); }
   }
-  const section = (title, list, cls = '') => (list.length ? `<div class="card flush"><h2 class="${cls}" style="padding-top:12px;margin:0">${esc(title)}</h2><ul class="list">${list.map((sh) => shipRow(sh, `#/shipment/${encodeURIComponent(sh.shipment_number)}`)).join('')}</ul></div>` : '');
+  const section = (title, list, cls = '') => (list.length ? `<div class="card flush"><h2 class="${cls}" style="padding-top:12px;margin:0">${esc(title)}</h2><ul class="list">${list.map((sh) => shipRow(sh)).join('')}</ul></div>` : '');
   const unsent = state.outbox.filter((r) => r.kind === 'shipment_create');
   const todayN = (byDate.get(today) || []).length;
   const ready = state.shipments.filter((s) => s.status === 'pre_check_done').length;
@@ -871,14 +945,15 @@ function deliveryItemHtml(i) {
 function viewShipmentCheck(number, phase) {
   const pre = phase === 'pre';
   const sh = findShipment(number);
-  const back = pre ? '#/pre' : '#/post';
-  if (!sh || (pre ? !['draft', 'pre_check_done'].includes(sh.status) : sh.status !== 'shipped')) { toast(pre ? 'That shipment is no longer open for a pre-check.' : 'That delivery is no longer open.'); return go(back); }
-  if (pre && !canInspect()) { toast('You don’t have access to pre-shipment checks.'); return go('#/'); }
+  const card = `#/shipment/${encodeURIComponent(number)}`;
+  if (!sh) { toast('That shipment is no longer open.'); return go(listHash()); }
+  if (pre ? !['todo', 'failed'].includes(preTripState(sh)) : postTripState(sh) !== 'todo') return go(card);
+  if (pre && !canInspect()) { toast('You don’t have access to the Pre-Trip.'); return go(card); }
   const groups = (pre ? sh.pre_checklist : sh.checklist) || [];
   const items = groups.flatMap((g) => g.items);
-  if (!items.length) { toast('This shipment has no checklist for that step.'); return go(back); }
+  if (!items.length) { toast('No questions apply to that step.'); return go(card); }
   $app.innerHTML = `
-    ${topbar(pre ? 'Pre-shipment check' : 'Delivery inspection', back, '', `${sh.shipment_number} · ${sh.job_label || ''}`)}${statusBanner()}
+    ${topbar(pre ? 'Pre-Trip' : 'Post-Trip', card, '', `${sh.shipment_number} · ${sh.job_label || ''}`)}${statusBanner()}
     ${sh.destination ? `<p class="muted small" style="margin-top:0">${esc(sh.destination)}</p>` : ''}
     ${workOrdersHtml(sh)}
     <form id="f" novalidate>
@@ -887,7 +962,7 @@ function viewShipmentCheck(number, phase) {
       <div class="card"><label for="n" style="margin-top:0">Notes</label><textarea id="n" maxlength="5000"></textarea>
         <label>${pre ? 'Photos of the load' : 'Photos of the delivery'}</label><div id="ph"></div></div>
       <p id="err" class="err" role="alert"></p>
-      <div class="sticky-submit"><button class="btn primary" type="submit">${pre ? 'Submit pre-check' : 'Submit inspection'}</button></div>
+      <div class="sticky-submit"><button class="btn primary" type="submit">${pre ? 'Submit Pre-Trip' : 'Submit Post-Trip'}</button></div>
     </form>`;
   const form = document.getElementById('f');
   const pickers = {};
@@ -934,8 +1009,8 @@ function viewShipmentCheck(number, phase) {
     await enqueue(pre ? 'shipment_precheck' : 'shipment_inspection', sh.shipment_number, { items: answers, ...(notes && { notes }) }, photos);
     await clearDraft();
     await sleep(150);
-    toast(`${failed ? `${pre ? 'Pre-check' : 'Inspection'} saved with problems. The office will be notified.` : (pre ? 'Pre-check saved. The load will be marked as shipped.' : 'Delivery saved. The office will verify it.')}${state.online ? '' : ' It will send when you’re online.'}`);
-    go(back);
+    toast(`${pre ? 'Pre-Trip' : 'Post-Trip'} saved${failed ? ' with problems. The office will be notified.' : '.'}${state.online ? '' : ' It will send when you’re online.'}`);
+    go(card);
   });
 }
 
@@ -943,15 +1018,14 @@ function viewShipmentCheck(number, phase) {
 
 function viewShipment(number) {
   const sh = findShipment(number);
-  if (!sh) { toast('That shipment is no longer open.'); return go('#/shipping'); }
+  if (!sh) { toast('That shipment is no longer open.'); return go(listHash()); }
+  const chip = cameFromDeliveries() ? tripChip(sh.status) : shipChip(sh.status);
   const enc = encodeURIComponent(sh.shipment_number);
-  const preDone = sentFor('shipment_precheck').has(sh.shipment_number), postDone = sentFor('shipment_inspection').has(sh.shipment_number);
   const movable = ['draft', 'pre_check_done'].includes(sh.status);
-  const shipSent = sentFor('shipment_ship').has(sh.shipment_number);
   $app.innerHTML = `
-    ${topbar(sh.shipment_number, '#/shipping', '', sh.job_label || '')}${statusBanner()}
+    ${topbar(sh.shipment_number, listHash(), '', sh.job_label || '')}${statusBanner()}
     <div class="card">
-      <div class="row"><div class="grow"><strong>${esc(sh.job_label || 'No job')}</strong><div class="muted">${esc(sh.loads || '')}</div></div>${shipChip(sh.status)}</div>
+      <div class="row"><div class="grow"><strong>${esc(sh.job_label || 'No job')}</strong><div class="muted">${esc(sh.loads || '')}</div></div>${chip}</div>
       <p class="small" style="margin:10px 0 0">Ship date: <strong>${sh.ship_date ? esc(prettyDate(sh.ship_date)) : 'not scheduled'}</strong></p>
       ${sh.destination ? `<p class="small" style="margin:6px 0 0">Destination: ${esc(sh.destination)}</p>` : ''}
       ${stopHtml('Pickup', sh.pickup_name, sh.pickup_address)}
@@ -960,26 +1034,19 @@ function viewShipment(number) {
       ${sh.carrier ? `<p class="small" style="margin:6px 0 0">Carrier / driver: ${esc(sh.carrier)}</p>` : ''}
     </div>
     ${workOrdersHtml(sh)}
-    <div class="actions">
-      ${movable && canInspect() && !preDone && sh.pre_checklist?.length ? `<button class="btn primary" data-go="#/precheck/${enc}">Start pre-shipment check</button>` : ''}
-      ${movable && preDone ? '<div class="banner ok">Pre-shipment check sent.</div>' : ''}
-      ${sh.status === 'pre_check_done' && !shipSent ? `<div class="banner ok">Pre-check passed. Ready to go.</div>${canManage() ? '<button class="btn primary" id="ship">Mark shipped</button>' : ''}` : ''}
-      ${sh.status === 'pre_check_done' && shipSent ? '<div class="banner ok">Marked shipped. Waiting for the office system to confirm.</div>' : ''}
-      ${sh.status === 'shipped' && !postDone ? `<button class="btn primary" data-go="#/delivery/${enc}">Start delivery inspection</button>` : ''}
-      ${sh.status === 'shipped' && postDone ? '<div class="banner ok">Delivery inspection sent.</div>' : ''}
-    </div>
+    ${tripStepsHtml(sh)}
     ${movable && canManage() ? `<form id="resched" class="card" style="margin-top:12px"><h2>Reschedule</h2>
       <label for="d" style="margin-top:0">Ship date</label><input id="d" type="date" value="${esc(sh.ship_date || '')}">
       <button class="btn" style="margin-top:10px" type="submit">Save date</button></form>` : ''}`;
   document.getElementById('ship')?.addEventListener('click', async (e) => {
-    if (!(await confirmSheet(`Mark ${sh.shipment_number} as shipped?`, 'It will then show up under Deliveries.', 'Mark shipped'))) return;
+    if (!(await confirmSheet(`Mark ${sh.shipment_number} as shipped?`, 'It will then be ready for its delivery inspection.', 'Mark shipped'))) return;
     e.target.disabled = true;
     await enqueue('shipment_ship', sh.shipment_number, {}, []);
     sh.status = 'shipped';               // show it right away; the next sync confirms it
     sh.ship_date = sh.ship_date || todayStr();
     await saveSnapshot();
     toast(`Marked shipped.${state.online ? '' : ' It will send when you’re online.'}`);
-    go('#/shipping');
+    render();
   });
   document.getElementById('resched')?.addEventListener('submit', async (e) => {
     e.preventDefault();
@@ -989,7 +1056,7 @@ function viewShipment(number) {
     sh.ship_date = date;                 // show it right away; the next sync confirms it
     await saveSnapshot();
     toast(`Date saved.${state.online ? '' : ' It will send when you’re online.'}`);
-    go('#/shipping');
+    go(listHash());
   });
 }
 
@@ -1157,7 +1224,7 @@ function loadScript(src) {
 
 // ----- queue / history
 
-const KIND = { inspection: 'Inspection', meter: 'Meter reading', defect: 'Problem report', shipment_inspection: 'Delivery inspection', shipment_precheck: 'Pre-shipment check', shipment_create: 'New shipment', shipment_reschedule: 'Reschedule', shipment_ship: 'Marked shipped', dev_report: 'Dev report' };
+const KIND = { inspection: 'Inspection', meter: 'Meter reading', defect: 'Problem report', shipment_inspection: 'Post-Trip', shipment_precheck: 'Pre-Trip', shipment_create: 'New shipment', shipment_reschedule: 'Reschedule', shipment_ship: 'Marked shipped', dev_report: 'Dev report' };
 
 function viewMe() {
   const q = state.outbox;

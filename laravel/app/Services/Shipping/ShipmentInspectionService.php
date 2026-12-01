@@ -3,7 +3,7 @@
 namespace App\Services\Shipping;
 
 use App\Models\Shipment;
-use App\Models\ShipmentCheckItem;
+use App\Models\ShipmentCriterion;
 use App\Models\ShipmentInspection;
 use App\Models\SystemNotification;
 use App\Services\ImageSanitizer;
@@ -25,29 +25,72 @@ class ShipmentInspectionService
 {
     public const MAX_PHOTOS = 30;
 
-    /** Active checklist items for the shipment's load types, in display order. */
+    /** The criteria this shipment is asked in a phase, each once, in the list's order. Keyed by checklist item id. */
     public function items(Shipment $shipment, string $phase): Collection
     {
-        $typeIds = $shipment->loads()->pluck('shipment_type_id');
+        $loadTypeIds = $shipment->loads()->pluck('shipment_type_id')->map(fn ($id) => (int) $id)->all();
+        $elevations = $shipment->elevations()->get();
 
-        return ShipmentCheckItem::with('type:id,name,sort_order')
-            ->whereIn('shipment_type_id', $typeIds)
-            ->where('phase', $phase)->where('is_active', true)
+        return ShipmentCriterion::where('is_active', true)->where($phase === 'pre' ? 'ask_pre' : 'ask_post', true)
             ->orderBy('sort_order')->orderBy('id')->get()
-            ->sortBy(fn ($i) => [$i->type->sort_order, $i->type->id, $i->sort_order, $i->id])->values();
+            ->filter(fn (ShipmentCriterion $c) => $c->appliesTo($loadTypeIds, $elevations))
+            ->keyBy(fn (ShipmentCriterion $c) => $c->itemId());
     }
 
-    /** Checklist grouped per type, as sent to forms and to the field app. */
+    /**
+     * The checklist as sent to forms and to the field app: a single group holding every question, in the
+     * grouped shape the field-app contract uses. Empty when nothing applies.
+     */
     public function checklist(Shipment $shipment, string $phase): array
     {
-        return $this->items($shipment, $phase)->groupBy('shipment_type_id')->map(fn ($items) => [
-            'type_id' => $items->first()->type->id,
-            'type_name' => $items->first()->type->name,
-            'items' => $items->map(fn ($i) => [
-                'id' => $i->id, 'label' => $i->label, 'input_type' => $i->input_type, 'unit' => $i->unit,
-                'options' => $i->options, 'required' => $i->required, 'photo_required' => $i->photo_required,
+        $items = $this->items($shipment, $phase);
+
+        return $items->isEmpty() ? [] : [[
+            'type_id' => 0,
+            'type_name' => 'Checklist',
+            'items' => $items->map(fn (ShipmentCriterion $c, int $itemId) => [
+                'id' => $itemId, 'label' => $c->label, 'input_type' => $c->input_type, 'unit' => $c->unit,
+                'options' => $c->options, 'required' => $c->required, 'photo_required' => $c->photo_required,
             ])->values()->all(),
-        ])->values()->all();
+        ]];
+    }
+
+    /**
+     * Answers keyed by a retired per-category row id (sent by a phone before it picked up the single list) move
+     * to the criterion that replaced the row. Where two rows became one criterion, a fail wins and nothing is lost.
+     */
+    private function translateRetiredIds(array $answers): array
+    {
+        $retired = array_filter(array_keys($answers), fn ($id) => (int) $id < ShipmentCriterion::ITEM_ID_BASE);
+        if (! $retired) {
+            return $answers;
+        }
+        $map = DB::table('shipment_check_items')->whereIn('id', $retired)->whereNotNull('criterion_id')->pluck('criterion_id', 'id');
+
+        $out = [];
+        foreach ($answers as $id => $answer) {
+            $key = isset($map[$id]) ? ShipmentCriterion::ITEM_ID_BASE + (int) $map[$id] : $id;
+            $out[$key] = isset($out[$key]) ? $this->mergeAnswers((array) $out[$key], (array) $answer) : $answer;
+        }
+
+        return $out;
+    }
+
+    private function mergeAnswers(array $a, array $b): array
+    {
+        $first = trim((string) ($a['value'] ?? ''));
+        $second = trim((string) ($b['value'] ?? ''));
+        $value = $second === 'fail' || $first === '' ? $second : $first;
+        $other = $value === $second ? $first : $second;
+        $comments = array_filter([
+            trim((string) ($a['comment'] ?? '')), trim((string) ($b['comment'] ?? '')),
+            $other !== '' && $other !== $value ? "Also answered: {$other}" : '',
+        ]);
+
+        return [
+            'value' => $value, 'comment' => implode(' / ', array_unique($comments)) ?: null,
+            'photos' => array_values(array_unique(array_merge((array) ($a['photos'] ?? []), (array) ($b['photos'] ?? [])))),
+        ];
     }
 
     /**
@@ -62,10 +105,11 @@ class ShipmentInspectionService
      */
     public function record(Shipment $shipment, string $phase, array $answers, array $photos, array $meta = []): ShipmentInspection
     {
-        $defs = $this->items($shipment, $phase)->keyBy('id');
+        $defs = $this->items($shipment, $phase);
         if ($defs->isEmpty()) {
-            throw ValidationException::withMessages(['items' => 'This shipment has no '.$phase.'-inspection checklist. Add a load type first.']);
+            throw ValidationException::withMessages(['items' => 'No '.$phase.'-inspection criteria apply to this shipment.']);
         }
+        $answers = $this->translateRetiredIds($answers);
         if (count($photos) > self::MAX_PHOTOS) {
             throw ValidationException::withMessages(['photos' => 'At most '.self::MAX_PHOTOS.' photos per inspection.']);
         }
@@ -87,7 +131,7 @@ class ShipmentInspectionService
                 $given = $mine || (! empty($meta['lenient_photos']) && $claimed);
                 if ($given) {
                     $rows[$id] = [
-                        'shipment_type_id' => $def->shipment_type_id, 'type_name' => $def->type->name, 'label' => $def->label,
+                        'label' => $def->label,
                         'input_type' => 'photo', 'unit' => null, 'value' => (string) count($mine), 'result' => 'pass', 'critical' => false,
                         'comment' => Str::limit(trim((string) ($a['comment'] ?? '')), 1000, '') ?: null, '_photos' => $mine,
                     ];
@@ -115,7 +159,7 @@ class ShipmentInspectionService
                 $errors["items.$id"] = "\"{$def->label}\" needs a photo.";
             }
             $rows[$id] = [
-                'shipment_type_id' => $def->shipment_type_id, 'type_name' => $def->type->name, 'label' => $def->label,
+                'label' => $def->label,
                 'input_type' => $def->input_type, 'unit' => $def->unit, 'value' => Str::limit($value, 255, ''),
                 'result' => $result, 'critical' => (bool) $def->critical,
                 'comment' => Str::limit(trim((string) ($a['comment'] ?? '')), 1000, '') ?: null, '_photos' => $mine,
@@ -160,7 +204,7 @@ class ShipmentInspectionService
     }
 
     /** @return array{0: string, 1: string, 2: ?string} value, result (pass|fail|na), error */
-    private function normalise(ShipmentCheckItem $def, string $raw): array
+    private function normalise(ShipmentCriterion $def, string $raw): array
     {
         return match ($def->input_type) {
             'pass_fail' => in_array($raw, ['pass', 'fail', 'na'], true)

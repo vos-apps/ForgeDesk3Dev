@@ -79,6 +79,7 @@ class FleetFieldSyncTest extends TestCase
             $t->string('loads')->nullable();
             $t->text('pre_checklist')->nullable();
             $t->text('work_orders')->nullable();
+            $t->text('pre_trip')->nullable();
             $t->boolean('is_active')->default(true);
             $t->string('synced_at')->nullable();
         });

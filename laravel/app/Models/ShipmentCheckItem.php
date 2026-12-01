@@ -4,6 +4,10 @@ namespace App\Models;
 
 use Illuminate\Database\Eloquent\Model;
 
+/**
+ * Retired per-category checklist rows, replaced by tags on ShipmentCriterion. Nothing edits or asks these any
+ * more; `criterion_id` translates answers keyed by their ids, and older migrations still seed through this model.
+ */
 class ShipmentCheckItem extends Model
 {
     public const PHASES = ['pre', 'post'];

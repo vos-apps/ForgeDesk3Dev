@@ -87,11 +87,11 @@
     if (!open) { el.innerHTML = ''; return; }
     const checklist = S[phase + '_checklist'];
     const label = phase === 'pre' ? 'Pre-shipment' : 'Delivery';
-    if (!checklist.length) { el.innerHTML = `<div class="alert alert-warning">None of this shipment\'s types has a ${phase === 'pre' ? 'pre-shipment' : 'post-delivery'} checklist yet.</div>`; return; }
+    if (!checklist.length) { el.innerHTML = `<div class="alert alert-warning">No ${phase === 'pre' ? 'pre-shipment' : 'post-delivery'} criteria apply to this shipment yet. Check what it is carrying, its elevations, and the criteria tags under Shipments &rarr; Checklist criteria.</div>`; return; }
     preFiles = [];
     el.innerHTML = `<form class="card mb-3" id="${phase}Form" data-permission="shipments.inspect" novalidate>
       <div class="card-header"><h3 class="card-title">${phase === 'pre' ? 'Pre-shipment inspection' : 'Record delivery — condition on arrival'}</h3></div>
-      <div class="card-body">${checklist.map(g => `<h4 class="mt-2">${esc(g.type_name)}</h4>` + g.items.map(itemHtml).join('')).join('')}
+      <div class="card-body">${checklist.flatMap(g => g.items).map(itemHtml).join('')}
         <div class="mt-3"><label class="form-label">${phase === 'pre' ? 'Other photos (whole load, strapping, labels…)' : 'Delivery photos (load as delivered, any damage, signed paperwork…)'}</label>${photoBtn(null)}<div class="d-flex flex-wrap gap-2 mt-2" id="thumbs-general"></div></div>
         <div class="mt-3"><label class="form-label">Notes</label><textarea class="form-control" name="notes" rows="2"></textarea></div>
       </div>
@@ -472,10 +472,10 @@
 
   function inspectionCard(n) {
     const byItem = {};
-    n.items.forEach(i => { (byItem[i.type_name || 'Other'] ||= []).push(i); });
+    n.items.forEach(i => { (byItem[i.type_name || ''] ||= []).push(i); });   // only older inspections have category headings
     return `<div class="card mb-3"><div class="card-header"><h3 class="card-title">${n.phase === 'pre' ? 'Pre-shipment' : 'Post-delivery'} inspection ${shResult(n.result)}</h3>
       <div class="card-actions text-muted small">${esc(n.performer?.name || n.submitted_by_external || '')} · ${esc(String(n.performed_at).replace('T', ' ').substring(0, 16))}${n.source === 'field_app' ? ' · ' + flBadge('Field app', 'purple') : ''}</div></div>
-      <div class="card-body">${Object.entries(byItem).map(([tn, items]) => `<h4>${esc(tn)}</h4><div class="table-responsive"><table class="table table-sm table-vcenter"><tbody>${items.map(i => `<tr>
+      <div class="card-body">${Object.entries(byItem).map(([tn, items]) => `${tn ? `<h4>${esc(tn)}</h4>` : ''}<div class="table-responsive"><table class="table table-sm table-vcenter"><tbody>${items.map(i => `<tr>
         <td style="width:40%">${esc(i.label)}${i.critical ? ' <span class="badge bg-red-lt">critical</span>' : ''}</td>
         <td>${valueCell(i)}</td><td class="text-muted">${esc(i.comment || '')}</td>
         <td class="text-end text-muted small text-nowrap">${i.photos.length ? `<i class="ti ti-camera"></i> ${i.photos.length}` : ''}</td></tr>`).join('')}</tbody></table></div>`).join('')}
