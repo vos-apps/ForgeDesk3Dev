@@ -470,7 +470,7 @@
               <button class="btn btn-sm btn-icon btn-ghost-primary" onclick="viewTransaction(${trans.id})" title="View Details">
                 <i class="ti ti-eye"></i>
               </button>
-              ${isAdmin() ? `
+              ${canChangeTransactions() ? `
               <button class="btn btn-sm btn-icon btn-ghost-secondary" onclick="editTransaction(${trans.id})" title="Edit">
                 <i class="ti ti-pencil"></i>
               </button>
@@ -640,8 +640,10 @@
       return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
     }
 
+    const canChangeTransactions = () => isAdmin() || hasPermission('inventory.transactions.manage');
+
     async function editTransaction(transactionId) {
-      if (!isAdmin()) return;
+      if (!canChangeTransactions()) return;
       try {
         const trans = await authenticatedFetch(`/transactions/${transactionId}`);
 
@@ -662,7 +664,7 @@
     }
 
     async function deleteTransaction(transactionId) {
-      if (!isAdmin()) return;
+      if (!canChangeTransactions()) return;
       if (!confirm('Delete this transaction? Its effect on inventory will be reversed. This action cannot be undone.')) return;
 
       try {
@@ -1064,7 +1066,7 @@
 
     document.getElementById('editTransactionForm').addEventListener('submit', async (e) => {
       e.preventDefault();
-      if (!isAdmin()) return;
+      if (!canChangeTransactions()) return;
 
       const id = document.getElementById('editTransactionId').value;
       const formData = new FormData(e.target);

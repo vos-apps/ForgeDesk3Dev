@@ -7,6 +7,7 @@ use App\Models\Order;
 use App\Models\Product;
 use App\Models\Supplier;
 use App\Services\InventoryDeductor;
+use App\Support\Pricing;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Validator;
@@ -42,23 +43,27 @@ class ImportExportController extends Controller
             'Content-Disposition' => "attachment; filename=\"{$filename}\"",
         ];
 
-        $callback = function () use ($products, $committedByProduct) {
+        $headings = [
+            'Part Number',
+            'Finish',
+            'Description',
+            'Unit Cost',
+            'Net Cost',
+            'Pack Size',
+            'Qty On Hand',
+            'Qty Committed',
+            'Qty Available',
+            'Unit of Measure',
+            'Available Value (List)',
+            'Available Value (Net)',
+        ];
+        // Decided now, while the user is known; the callback runs as the response is streamed.
+        $hidden = Pricing::hiddenColumns($headings);
+
+        $callback = function () use ($products, $committedByProduct, $headings, $hidden) {
             $file = fopen('php://output', 'w');
 
-            fputcsv($file, [
-                'Part Number',
-                'Finish',
-                'Description',
-                'Unit Cost',
-                'Net Cost',
-                'Pack Size',
-                'Qty On Hand',
-                'Qty Committed',
-                'Qty Available',
-                'Unit of Measure',
-                'Available Value (List)',
-                'Available Value (Net)',
-            ]);
+            fputcsv($file, Pricing::columns($headings, $hidden));
 
             foreach ($products as $product) {
                 $committedQty = $committedByProduct[$product->id] ?? 0;
@@ -78,7 +83,7 @@ class ImportExportController extends Controller
                 $availableValueList = $product->unit_cost * $availableQty;
                 $availableValueNet = ($product->net_cost ?? 0) * $availableQty;
 
-                fputcsv($file, [
+                fputcsv($file, Pricing::columns([
                     $product->part_number ?? '',
                     $product->finish ?? '',
                     $product->description,
@@ -91,7 +96,7 @@ class ImportExportController extends Controller
                     $product->unit_of_measure,
                     number_format($availableValueList, 2, '.', ''),
                     number_format($availableValueNet, 2, '.', ''),
-                ]);
+                ], $hidden));
             }
 
             fclose($file);

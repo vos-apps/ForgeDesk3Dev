@@ -30,7 +30,7 @@
             </div>
           </div>
         </div>
-        <div class="col-md-4">
+        <div class="price-only col-md-4">
           <div class="card card-sm">
             <div class="card-body">
               <div class="text-muted">Total Order Value</div>
@@ -60,7 +60,7 @@
                 <th class="text-end sortable-report" data-sort="reorder_point" data-report="reorder" style="cursor: pointer;">Reorder Point <span class="sort-icon"></span></th>
                 <th class="text-end sortable-report" data-sort="shortage" data-report="reorder" style="cursor: pointer;">Shortage <span class="sort-icon"></span></th>
                 <th class="text-end sortable-report" data-sort="recommended_order_qty" data-report="reorder" style="cursor: pointer;">Recommended Qty <span class="sort-icon"></span></th>
-                <th class="text-end sortable-report" data-sort="recommended_order_value" data-report="reorder" style="cursor: pointer;">Est. Cost <span class="sort-icon"></span></th>
+                <th class="price-only text-end sortable-report" data-sort="recommended_order_value" data-report="reorder" style="cursor: pointer;">Est. Cost <span class="sort-icon"></span></th>
                 <th class="sortable-report" data-sort="status" data-report="reorder" style="cursor: pointer;">Status <span class="sort-icon"></span></th>
               </tr>
             </thead>
@@ -123,7 +123,7 @@ function renderReorderTable(page = 1) {
         <td class="text-end">${item.reorder_point ?? '-'}</td>
         <td class="text-end text-danger">${item.shortage}</td>
         <td class="text-end"><strong>${item.recommended_order_qty}</strong></td>
-        <td class="text-end">${formatCurrency(item.recommended_order_value)}</td>
+        <td class="price-only text-end">${formatCurrency(item.recommended_order_value)}</td>
         <td>${getStatusBadge(item.status)}</td>
       </tr>
     `).join('');

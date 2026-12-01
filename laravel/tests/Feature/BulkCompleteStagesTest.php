@@ -7,6 +7,7 @@ use App\Models\FdUser;
 use App\Models\FdWoElevation;
 use App\Models\FdWorkOrder;
 use App\Models\FdWoStage;
+use App\Models\Role;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Laravel\Sanctum\Sanctum;
@@ -160,6 +161,7 @@ class BulkCompleteStagesTest extends TestCase
 
     public function test_non_manager_cannot_credit_a_fabricator(): void
     {
+        Role::withTrashed()->where('name', 'fabricator')->restore();   // retired by default; here it's just a limited role
         Sanctum::actingAs(User::factory()->create(['role' => 'fabricator', 'is_active' => true]), ['*']);
         $fab = FdUser::create(['name' => 'Fabby', 'initials' => 'FB', 'role' => 'worker', 'active' => true]);
 

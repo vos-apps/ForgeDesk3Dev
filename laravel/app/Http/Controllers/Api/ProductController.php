@@ -7,6 +7,7 @@ use App\Http\Controllers\Controller;
 use App\Models\InventoryTransaction;
 use App\Models\Product;
 use App\Services\InventoryDeductor;
+use App\Support\Pricing;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
@@ -59,6 +60,8 @@ class ProductController extends Controller
 
     public function store(Request $request)
     {
+        $this->keepPrice($request);
+
         $validated = $request->validate([
             // Basic info
             'sku' => 'nullable|unique:products|max:255',
@@ -270,6 +273,8 @@ class ProductController extends Controller
 
     public function update(Request $request, Product $product)
     {
+        $this->keepPrice($request, $product);
+
         $validated = $request->validate([
             // Basic info
             'sku' => ['nullable', 'max:255', Rule::unique('products')->ignore($product->id)],
@@ -657,5 +662,16 @@ class ProductController extends Controller
             'refreshed' => $count,
             'message' => "Status recalculated for {$count} products.",
         ]);
+    }
+
+    /**
+     * Without `pricing.view` the form has no price to send back, so the stored one is kept (zero for a new
+     * product) and whatever was sent is ignored.
+     */
+    private function keepPrice(Request $request, ?Product $product = null): void
+    {
+        if (! Pricing::visible($request->user())) {
+            $request->merge(['unit_cost' => $product?->unit_cost ?? 0]);
+        }
     }
 }

@@ -40,6 +40,7 @@ return Application::configure(basePath: dirname(__DIR__))
         // so every authenticated call 500s.
         $middleware->api(append: [
             \App\Http\Middleware\NormalizeApiErrorResponse::class,
+            \App\Http\Middleware\RedactPricing::class,
         ]);
 
         // Public, pre-authentication endpoints: the caller has no session or

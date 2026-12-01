@@ -37,7 +37,7 @@
                 </div>
               </div>
             </div>
-            <div class="col-sm-6 col-lg-3">
+            <div class="price-only col-sm-6 col-lg-3">
               <div class="card">
                 <div class="card-body">
                   <div class="subheader">Total Value at Risk</div>
@@ -55,7 +55,7 @@
                 </div>
               </div>
             </div>
-            <div class="col-sm-6 col-lg-3">
+            <div class="price-only col-sm-6 col-lg-3">
               <div class="card">
                 <div class="card-body">
                   <div class="subheader">Suggested PO Value</div>

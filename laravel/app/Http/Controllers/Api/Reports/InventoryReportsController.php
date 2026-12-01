@@ -8,6 +8,7 @@ use App\Models\InventoryTransaction;
 use App\Models\Product;
 use App\Models\StorageLocation;
 use Carbon\Carbon;
+use App\Support\Pricing;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 
@@ -1152,24 +1153,28 @@ class InventoryReportsController extends Controller
             'Content-Disposition' => "attachment; filename=\"{$filename}\"",
         ];
 
-        $callback = function () use ($products, $committedByProduct) {
+        $headings = [
+            'Part Number',
+            'Finish',
+            'Description',
+            'Unit Cost',
+            'Net Cost',
+            'Pack Size',
+            'Qty On Hand',
+            'Qty Committed',
+            'Qty Available',
+            'Unit of Measure',
+            'Available Value (List)',
+            'Available Value (Net)',
+            'Boneyard',
+        ];
+        // Decided now, while the user is known; the callback runs as the response is streamed.
+        $hidden = Pricing::hiddenColumns($headings);
+
+        $callback = function () use ($products, $committedByProduct, $headings, $hidden) {
             $file = fopen('php://output', 'w');
 
-            fputcsv($file, [
-                'Part Number',
-                'Finish',
-                'Description',
-                'Unit Cost',
-                'Net Cost',
-                'Pack Size',
-                'Qty On Hand',
-                'Qty Committed',
-                'Qty Available',
-                'Unit of Measure',
-                'Available Value (List)',
-                'Available Value (Net)',
-                'Boneyard',
-            ]);
+            fputcsv($file, Pricing::columns($headings, $hidden));
 
             foreach ($products as $product) {
                 $committedQty = $committedByProduct[$product->id] ?? 0;
@@ -1189,7 +1194,7 @@ class InventoryReportsController extends Controller
                 $availableValueList = $product->unit_cost * $availableQty;
                 $availableValueNet = ($product->net_cost ?? 0) * $availableQty;
 
-                fputcsv($file, [
+                fputcsv($file, Pricing::columns([
                     $product->part_number ?? '',
                     $product->finish ?? '',
                     $product->description,
@@ -1203,7 +1208,7 @@ class InventoryReportsController extends Controller
                     number_format($availableValueList, 2, '.', ''),
                     number_format($availableValueNet, 2, '.', ''),
                     $product->nonsof ? 'Y' : 'N',
-                ]);
+                ], $hidden));
             }
 
             fclose($file);

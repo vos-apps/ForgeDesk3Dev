@@ -147,8 +147,8 @@ Route::prefix('v1')->group(function () {
         Route::get('/job-reservations/search-product', [JobReservationController::class, 'searchProduct'])->middleware('permission:jobs.view');
         Route::get('/job-reservations/search-products', [JobReservationController::class, 'searchProducts'])->middleware('permission:jobs.view');
         Route::get('/job-reservations/status-labels', [JobReservationController::class, 'statusLabels'])->middleware('permission:jobs.view');
-        Route::get('/job-reservations/{id}/cost', [JobReservationController::class, 'cost'])->middleware(['permission:jobs.view', 'permission:reservations.cost.view']);
-        Route::get('/job-reservations/{id}/cost/export', [JobReservationController::class, 'exportCost'])->middleware(['permission:jobs.view', 'permission:reservations.cost.view']);
+        Route::get('/job-reservations/{id}/cost', [JobReservationController::class, 'cost'])->middleware(['permission:jobs.view', 'permission:reservations.cost.view', 'permission:pricing.view']);
+        Route::get('/job-reservations/{id}/cost/export', [JobReservationController::class, 'exportCost'])->middleware(['permission:jobs.view', 'permission:reservations.cost.view', 'permission:pricing.view']);
         Route::get('/job-reservations/{id}', [JobReservationController::class, 'show'])->middleware('permission:jobs.view');
         Route::put('/job-reservations/{id}', [JobReservationController::class, 'updateReservation'])->middleware('permission:jobs.manage-reservations');
         Route::post('/job-reservations/{id}/status', [JobReservationController::class, 'updateStatus'])->middleware('permission:jobs.manage-reservations');
@@ -222,14 +222,15 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::put('/user/jobs-column-prefs', [\App\Http\Controllers\Api\UserController::class, 'updateJobsColumnPrefs']);
         Route::put('/user/quality-report-prefs', [\App\Http\Controllers\Api\UserController::class, 'updateQualityReportPrefs']);
 
-        // Role & Permission Management
+        // Role & Permission Management. Only administrators change roles: anyone who could would be able to grant
+        // themselves anything.
         Route::get('/roles', [\App\Http\Controllers\Api\RoleController::class, 'index'])->middleware('permission:roles.view');
         Route::get('/roles/{role}', [\App\Http\Controllers\Api\RoleController::class, 'show'])->middleware('permission:roles.view');
-        Route::post('/roles', [\App\Http\Controllers\Api\RoleController::class, 'store'])->middleware('permission:roles.create');
-        Route::put('/roles/{role}', [\App\Http\Controllers\Api\RoleController::class, 'update'])->middleware('permission:roles.edit');
-        Route::delete('/roles/{role}', [\App\Http\Controllers\Api\RoleController::class, 'destroy'])->middleware('permission:roles.delete');
+        Route::post('/roles', [\App\Http\Controllers\Api\RoleController::class, 'store'])->middleware('admin');
+        Route::put('/roles/{role}', [\App\Http\Controllers\Api\RoleController::class, 'update'])->middleware('admin');
+        Route::delete('/roles/{role}', [\App\Http\Controllers\Api\RoleController::class, 'destroy'])->middleware('admin');
         Route::get('/permissions', [\App\Http\Controllers\Api\RoleController::class, 'permissions'])->middleware('permission:roles.view');
-        Route::post('/roles/{role}/permissions', [\App\Http\Controllers\Api\RoleController::class, 'assignPermissions'])->middleware('permission:roles.edit');
+        Route::post('/roles/{role}/permissions', [\App\Http\Controllers\Api\RoleController::class, 'assignPermissions'])->middleware('admin');
 
         // System Status
         Route::get('/status', [StatusController::class, 'index']);
@@ -434,8 +435,8 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::get('/transactions', [InventoryTransactionController::class, 'index'])->middleware('permission:inventory.view');
         Route::post('/transactions/manual', [InventoryTransactionController::class, 'createManual'])->middleware('permission:inventory.create');
         Route::get('/transactions/{transaction}', [InventoryTransactionController::class, 'show'])->middleware('permission:inventory.view');
-        Route::match(['put', 'patch'], '/transactions/{transaction}', [InventoryTransactionController::class, 'update'])->middleware('permission:inventory.adjust');
-        Route::delete('/transactions/{transaction}', [InventoryTransactionController::class, 'destroy'])->middleware('permission:inventory.adjust');
+        Route::match(['put', 'patch'], '/transactions/{transaction}', [InventoryTransactionController::class, 'update'])->middleware('permission:inventory.transactions.manage');
+        Route::delete('/transactions/{transaction}', [InventoryTransactionController::class, 'destroy'])->middleware('permission:inventory.transactions.manage');
         Route::get('/transactions-statistics', [InventoryTransactionController::class, 'statistics'])->middleware('permission:inventory.view');
         Route::get('/transactions-types', [InventoryTransactionController::class, 'types'])->middleware('permission:inventory.view');
         Route::get('/transactions-export', [InventoryTransactionController::class, 'export'])->middleware('permission:reports.export');
@@ -476,19 +477,19 @@ Route::middleware('auth:sanctum')->group(function () {
         // Purchase Orders
         Route::apiResource('purchase-orders', PurchaseOrderController::class)
             ->middlewareFor(['index', 'show'], 'permission:orders.view')
-            ->middlewareFor('store', 'permission:orders.create')
-            ->middlewareFor('update', 'permission:orders.edit')
+            ->middlewareFor('store', ['permission:orders.create', 'permission:pricing.view'])
+            ->middlewareFor('update', ['permission:orders.edit', 'permission:pricing.view'])
             ->middlewareFor('destroy', 'permission:orders.delete');
         Route::post('/purchase-orders/{purchaseOrder}/submit', [PurchaseOrderController::class, 'submit'])->middleware('permission:orders.submit');
         Route::post('/purchase-orders/{purchaseOrder}/approve', [PurchaseOrderController::class, 'approve'])->middleware('permission:orders.approve');
         Route::post('/purchase-orders/{purchaseOrder}/receive', [PurchaseOrderController::class, 'receive'])->middleware('permission:orders.receive');
         Route::post('/purchase-orders/{purchaseOrder}/cancel', [PurchaseOrderController::class, 'cancel'])->middleware('permission:orders.edit');
         Route::patch('/purchase-orders/{purchaseOrder}/job', [PurchaseOrderController::class, 'updateJob'])->middleware('permission:orders.edit');
-        Route::post('/purchase-orders/{purchaseOrder}/items', [PurchaseOrderController::class, 'addItem'])->middleware('permission:orders.edit');
-        Route::patch('/purchase-orders/{purchaseOrder}/items/{item}', [PurchaseOrderController::class, 'updateItem'])->middleware('permission:orders.edit');
+        Route::post('/purchase-orders/{purchaseOrder}/items', [PurchaseOrderController::class, 'addItem'])->middleware(['permission:orders.edit', 'permission:pricing.view']);
+        Route::patch('/purchase-orders/{purchaseOrder}/items/{item}', [PurchaseOrderController::class, 'updateItem'])->middleware(['permission:orders.edit', 'permission:pricing.view']);
         Route::delete('/purchase-orders/{purchaseOrder}/items/{item}', [PurchaseOrderController::class, 'removeItem'])->middleware('permission:orders.edit');
-        Route::get('/purchase-orders/{purchaseOrder}/ez-estimate-export', [PurchaseOrderController::class, 'exportEzEstimate'])->middleware('permission:orders.view');
-        Route::get('/purchase-orders/{purchaseOrder}/pdf', [PurchaseOrderController::class, 'exportPdf'])->middleware('permission:orders.view');
+        Route::get('/purchase-orders/{purchaseOrder}/ez-estimate-export', [PurchaseOrderController::class, 'exportEzEstimate'])->middleware(['permission:orders.view', 'permission:pricing.view']);
+        Route::get('/purchase-orders/{purchaseOrder}/pdf', [PurchaseOrderController::class, 'exportPdf'])->middleware(['permission:orders.view', 'permission:pricing.view']);
         Route::get('/purchase-orders-open', [PurchaseOrderController::class, 'open'])->middleware('permission:orders.view');
         Route::get('/purchase-orders-statistics', [PurchaseOrderController::class, 'statistics'])->middleware('permission:orders.view');
         Route::get('/purchase-orders-eligible-approvers', [PurchaseOrderController::class, 'eligibleApprovers'])->middleware('permission:orders.edit');
@@ -518,7 +519,7 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::post('/orders/{order}/ship', [OrderController::class, 'shipOrder'])->middleware('permission:orders.edit');
 
         // Import/Export
-        Route::post('/import/products', [ImportExportController::class, 'importProducts'])->middleware('permission:inventory.create');
+        Route::post('/import/products', [ImportExportController::class, 'importProducts'])->middleware(['permission:inventory.create', 'permission:pricing.view']);
         Route::get('/export/products', [ImportExportController::class, 'exportProducts'])->middleware('permission:reports.export');
         Route::get('/export/template', [ImportExportController::class, 'downloadTemplate'])->middleware('permission:inventory.create');
 
@@ -913,7 +914,7 @@ Route::middleware('auth:sanctum')->group(function () {
             Route::delete('/work-orders/{id}', [\App\Http\Controllers\Api\WorkOrderController::class, 'destroy'])->middleware('permission:fabrication.work-orders.delete');
             Route::put('/work-orders/{id}/assignments', [\App\Http\Controllers\Api\WorkOrderController::class, 'updateAssignments'])->middleware('permission:fabrication.work-orders.edit');
             Route::patch('/work-orders/{id}/status', [\App\Http\Controllers\Api\WorkOrderController::class, 'updateStatus'])->middleware('permission:fabrication.work-orders.edit');
-            Route::post('/work-orders/{id}/completion-email', [\App\Http\Controllers\Api\WorkOrderController::class, 'sendCompletionEmail'])->middleware('permission:fabrication.work-orders.edit');
+            Route::post('/work-orders/{id}/completion-email', [\App\Http\Controllers\Api\WorkOrderController::class, 'sendCompletionEmail'])->middleware(['permission:fabrication.work-orders.edit', 'permission:fabrication.work-orders.completion-email']);
             Route::post('/work-orders/{id}/cutlist-upload', [\App\Http\Controllers\Api\WorkOrderController::class, 'uploadCutlist'])->middleware('permission:fabrication.work-orders.edit');
 
             // Cut lists (CutFlow cut_jobs/parts) — edit while uncut, view once cut

@@ -30,7 +30,7 @@
             </div>
           </div>
         </div>
-        <div class="col-md-3">
+        <div class="price-only col-md-3">
           <div class="card card-sm">
             <div class="card-body">
               <div class="text-muted">Value (List)</div>
@@ -38,7 +38,7 @@
             </div>
           </div>
         </div>
-        <div class="col-md-3">
+        <div class="price-only col-md-3">
           <div class="card card-sm">
             <div class="card-body">
               <div class="text-muted">Value (Net)</div>
@@ -61,15 +61,15 @@
                 <th class="sortable-report" data-report="inventory" data-sort="part_number" style="cursor: pointer;">Part # <span class="sort-icon"></span></th>
                 <th class="sortable-report" data-report="inventory" data-sort="finish" style="cursor: pointer;">Finish <span class="sort-icon"></span></th>
                 <th class="sortable-report" data-report="inventory" data-sort="description" style="cursor: pointer;">Description <span class="sort-icon"></span></th>
-                <th class="text-end sortable-report" data-report="inventory" data-sort="unit_cost" style="cursor: pointer;">List Price <span class="sort-icon"></span></th>
-                <th class="text-end sortable-report" data-report="inventory" data-sort="net_cost" style="cursor: pointer;">Net Price <span class="sort-icon"></span></th>
+                <th class="price-only text-end sortable-report" data-report="inventory" data-sort="unit_cost" style="cursor: pointer;">List Price <span class="sort-icon"></span></th>
+                <th class="price-only text-end sortable-report" data-report="inventory" data-sort="net_cost" style="cursor: pointer;">Net Price <span class="sort-icon"></span></th>
                 <th class="text-end sortable-report" data-report="inventory" data-sort="pack_size" style="cursor: pointer;">Pack <span class="sort-icon"></span></th>
                 <th class="text-end sortable-report" data-report="inventory" data-sort="on_hand" style="cursor: pointer;">On Hand <span class="sort-icon"></span></th>
                 <th class="text-end sortable-report" data-report="inventory" data-sort="committed" style="cursor: pointer;">Commit <span class="sort-icon"></span></th>
                 <th class="text-end sortable-report" data-report="inventory" data-sort="available" style="cursor: pointer;">Avail <span class="sort-icon"></span></th>
                 <th>UOM</th>
-                <th class="text-end sortable-report" data-report="inventory" data-sort="available_value_list" style="cursor: pointer;">Val (List) <span class="sort-icon"></span></th>
-                <th class="text-end sortable-report" data-report="inventory" data-sort="available_value_net" style="cursor: pointer;">Val (Net) <span class="sort-icon"></span></th>
+                <th class="price-only text-end sortable-report" data-report="inventory" data-sort="available_value_list" style="cursor: pointer;">Val (List) <span class="sort-icon"></span></th>
+                <th class="price-only text-end sortable-report" data-report="inventory" data-sort="available_value_net" style="cursor: pointer;">Val (Net) <span class="sort-icon"></span></th>
               </tr>
             </thead>
             <tbody id="inventoryTableBody"></tbody>
@@ -129,15 +129,15 @@ function renderInventoryTable(page = 1) {
         <td><strong>${escapeHtml(item.part_number || '')}</strong></td>
         <td>${escapeHtml(item.finish || '')}</td>
         <td>${escapeHtml(item.description)}</td>
-        <td class="text-end">${formatCurrency(item.unit_cost)}</td>
-        <td class="text-end">${formatCurrency(item.net_cost)}</td>
+        <td class="price-only text-end">${formatCurrency(item.unit_cost)}</td>
+        <td class="price-only text-end">${formatCurrency(item.net_cost)}</td>
         <td class="text-end">${item.pack_size}</td>
         <td class="text-end">${item.on_hand.toLocaleString()}</td>
         <td class="text-end">${item.committed.toLocaleString()}</td>
         <td class="text-end">${item.available.toLocaleString()}</td>
         <td>${escapeHtml(item.unit_of_measure || '')}</td>
-        <td class="text-end">${formatCurrency(item.available_value_list)}</td>
-        <td class="text-end">${formatCurrency(item.available_value_net)}</td>
+        <td class="price-only text-end">${formatCurrency(item.available_value_list)}</td>
+        <td class="price-only text-end">${formatCurrency(item.available_value_net)}</td>
       </tr>
     `).join('');
 

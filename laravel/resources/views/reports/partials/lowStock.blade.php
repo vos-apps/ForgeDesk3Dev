@@ -38,7 +38,7 @@
             </div>
           </div>
         </div>
-        <div class="col-md-3">
+        <div class="price-only col-md-3">
           <div class="card card-sm">
             <div class="card-body">
               <div class="text-muted">Value at Risk</div>
@@ -68,7 +68,7 @@
                 <th class="text-end sortable-report" data-sort="available" data-report="lowStock" style="cursor: pointer;">Available <span class="sort-icon"></span></th>
                 <th class="text-end sortable-report" data-sort="minimum" data-report="lowStock" style="cursor: pointer;">Minimum <span class="sort-icon"></span></th>
                 <th class="sortable-report" data-sort="status" data-report="lowStock" style="cursor: pointer;">Status <span class="sort-icon"></span></th>
-                <th class="text-end sortable-report" data-sort="total_value" data-report="lowStock" style="cursor: pointer;">Value <span class="sort-icon"></span></th>
+                <th class="price-only text-end sortable-report" data-sort="total_value" data-report="lowStock" style="cursor: pointer;">Value <span class="sort-icon"></span></th>
               </tr>
             </thead>
             <tbody id="lowStockTableBody"></tbody>
@@ -132,7 +132,7 @@ function renderLowStockTable(page = 1) {
         <td class="text-end">${item.available}</td>
         <td class="text-end">${item.minimum}</td>
         <td>${getStatusBadge(item.status)}</td>
-        <td class="text-end">${formatCurrency(item.total_value)}</td>
+        <td class="price-only text-end">${formatCurrency(item.total_value)}</td>
       </tr>
     `).join('');
 

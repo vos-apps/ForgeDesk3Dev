@@ -35,7 +35,7 @@
             </div>
           </div>
         </div>
-        <div class="col-md-4">
+        <div class="price-only col-md-4">
           <div class="card card-sm">
             <div class="card-body">
               <div class="text-muted">Value at Risk</div>
@@ -62,8 +62,8 @@
                 <th class="sortable-report" data-sort="description" data-report="obsolete" style="cursor: pointer;">Description <span class="sort-icon"></span></th>
                 <th class="sortable-report" data-sort="category" data-report="obsolete" style="cursor: pointer;">Category <span class="sort-icon"></span></th>
                 <th class="text-end sortable-report" data-sort="on_hand" data-report="obsolete" style="cursor: pointer;">On Hand <span class="sort-icon"></span></th>
-                <th class="text-end sortable-report" data-sort="unit_cost" data-report="obsolete" style="cursor: pointer;">List Price <span class="sort-icon"></span></th>
-                <th class="text-end sortable-report" data-sort="total_value" data-report="obsolete" style="cursor: pointer;">Total Value <span class="sort-icon"></span></th>
+                <th class="price-only text-end sortable-report" data-sort="unit_cost" data-report="obsolete" style="cursor: pointer;">List Price <span class="sort-icon"></span></th>
+                <th class="price-only text-end sortable-report" data-sort="total_value" data-report="obsolete" style="cursor: pointer;">Total Value <span class="sort-icon"></span></th>
                 <th class="sortable-report" data-sort="last_shipment_date" data-report="obsolete" style="cursor: pointer;">Last Used <span class="sort-icon"></span></th>
                 <th class="text-end sortable-report" data-sort="days_since_last_use" data-report="obsolete" style="cursor: pointer;">Days Inactive <span class="sort-icon"></span></th>
                 <th class="sortable-report" data-sort="is_used_in_bom" data-report="obsolete" style="cursor: pointer;">In BOM <span class="sort-icon"></span></th>
@@ -126,8 +126,8 @@ function renderObsoleteTable(page = 1) {
         <td>${escapeHtml(item.description)}</td>
         <td>${item.category || '-'}</td>
         <td class="text-end">${item.on_hand}</td>
-        <td class="text-end">${formatCurrency(item.unit_cost)}</td>
-        <td class="text-end">${formatCurrency(item.total_value)}</td>
+        <td class="price-only text-end">${formatCurrency(item.unit_cost)}</td>
+        <td class="price-only text-end">${formatCurrency(item.total_value)}</td>
         <td>${item.last_shipment_date || 'Never'}</td>
         <td class="text-end">${item.days_since_last_use}</td>
         <td>${item.is_used_in_bom ? '<span class="badge text-bg-info">Yes</span>' : '-'}</td>

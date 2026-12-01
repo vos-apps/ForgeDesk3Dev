@@ -88,6 +88,7 @@
     </style>
 </head>
 <body>
+    @php $showPrices = \App\Support\Pricing::visible(); @endphp
     <!-- Header -->
     <div class="header">
         <h1>COMMITTED PARTS REPORT</h1>
@@ -106,10 +107,12 @@
                     <div class="stat-label">TOTAL COMMITTED</div>
                     <div class="stat-value">{{ number_format($summary['total_committed_quantity']) }}</div>
                 </td>
+                @if($showPrices)
                 <td>
                     <div class="stat-label">TOTAL VALUE</div>
                     <div class="stat-value">${{ number_format($summary['total_committed_value'], 2) }}</div>
                 </td>
+                @endif
                 <td>
                     <div class="stat-label">ACTIVE JOBS</div>
                     <div class="stat-value">{{ $summary['active_jobs'] }}</div>
@@ -128,8 +131,8 @@
                 <th style="width: 8%;" class="text-right">On Hand</th>
                 <th style="width: 8%;" class="text-right">Committed</th>
                 <th style="width: 8%;" class="text-right">Available</th>
-                <th style="width: 8%;" class="text-right">List Price</th>
-                <th style="width: 10%;" class="text-right">Total Value</th>
+                @if($showPrices) <th style="width: 8%;" class="text-right">List Price</th> @endif
+                @if($showPrices) <th style="width: 10%;" class="text-right">Total Value</th> @endif
             </tr>
         </thead>
         <tbody>
@@ -141,8 +144,8 @@
                     <td class="text-right">{{ number_format($product['on_hand']) }}</td>
                     <td class="text-right">{{ number_format($product['committed']) }}</td>
                     <td class="text-right">{{ number_format($product['available']) }}</td>
-                    <td class="text-right">${{ number_format($product['display_cost'], 2) }}</td>
-                    <td class="text-right">${{ number_format($product['committed_display'] * $product['display_cost'], 2) }}</td>
+                    @if($showPrices) <td class="text-right">${{ number_format($product['display_cost'], 2) }}</td> @endif
+                    @if($showPrices) <td class="text-right">${{ number_format($product['committed_display'] * $product['display_cost'], 2) }}</td> @endif
                 </tr>
             @empty
                 <tr>

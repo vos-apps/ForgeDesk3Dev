@@ -122,10 +122,10 @@ class WorkOrderStageController extends Controller
      * be pushed past with `override`).
      *
      * Body: { stage_name?, fab_user_id?, completed_at?, override? }
-     * `fab_user_id` credits a fabricator with the work and is honoured only for
-     * manager / admin app users — everyone else completes without a credit.
-     * `completed_at` lets a manager / admin backdate the completion; everyone
-     * else completes with the current timestamp.
+     * `fab_user_id` credits a fabricator with the work. `completed_at` backdates
+     * the completion. Both are honoured only with
+     * fabrication.work-orders.record-for-others; otherwise there is no credit
+     * and the completion is stamped now.
      */
     public function bulkComplete(Request $request, int $id)
     {
@@ -138,9 +138,9 @@ class WorkOrderStageController extends Controller
 
         $wo = FdWorkOrder::with('elevations.stages')->findOrFail($id);
 
-        $isManager = in_array($request->user()?->role, ['admin', 'manager'], true);
-        $fabUserId = $isManager ? ($data['fab_user_id'] ?? null) : null;
-        $completedAt = ($isManager && ! empty($data['completed_at']))
+        $forOthers = (bool) $request->user()?->hasPermission('fabrication.work-orders.record-for-others');
+        $fabUserId = $forOthers ? ($data['fab_user_id'] ?? null) : null;
+        $completedAt = ($forOthers && ! empty($data['completed_at']))
             ? \Carbon\Carbon::parse($data['completed_at'])
             : now();
         $resolution = $this->overrides->resolve($request);

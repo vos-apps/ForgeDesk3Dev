@@ -852,18 +852,18 @@
           <!-- Details grid -->
           <div class="row g-3">
             <!-- Pricing -->
-            <div class="col-md-6">
+            <div class="price-only col-md-6">
               <div class="card card-sm h-100">
                 <div class="card-header py-2"><strong>Pricing</strong></div>
                 <div class="card-body py-2">
                   <div class="row g-2">
                     <div class="col-6">
                       <div class="text-muted small">List Price</div>
-                      <div><span class="${canViewPricing() ? 'price-visible' : 'price-masked'}" ${!canViewPricing() && product.unit_cost ? `data-actual-value="${product.unit_cost}"` : ''} aria-label="${canViewPricing() ? '' : 'Price hidden'}">${formatPrice(product.unit_cost)}</span></div>
+                      <div><span class="${canViewPricing() ? 'price-visible' : 'price-masked'}" aria-label="${canViewPricing() ? '' : 'Price hidden'}">${formatPrice(product.unit_cost)}</span></div>
                     </div>
                     <div class="col-6">
                       <div class="text-muted small">Net Price</div>
-                      <div><span class="${canViewPricing() ? 'price-visible' : 'price-masked'}" ${!canViewPricing() && product.net_cost ? `data-actual-value="${product.net_cost}"` : ''} aria-label="${canViewPricing() ? '' : 'Price hidden'}">${product.net_cost ? formatPrice(product.net_cost) : (canViewPricing() ? 'Not set' : formatPrice(null))}</span></div>
+                      <div><span class="${canViewPricing() ? 'price-visible' : 'price-masked'}" aria-label="${canViewPricing() ? '' : 'Price hidden'}">${product.net_cost ? formatPrice(product.net_cost) : (canViewPricing() ? 'Not set' : formatPrice(null))}</span></div>
                     </div>
                   </div>
                 </div>
@@ -1171,7 +1171,7 @@
           <!-- Details grid — mirrors view layout -->
           <div class="row g-3">
             <!-- Pricing -->
-            <div class="col-md-6">
+            <div class="price-only col-md-6">
               <div class="card card-sm">
                 <div class="card-header py-2"><strong>Pricing</strong></div>
                 <div class="card-body py-2">

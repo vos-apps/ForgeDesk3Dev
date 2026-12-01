@@ -173,26 +173,38 @@ class RoleController extends Controller
     }
 
     /**
-     * Get all available permissions
+     * Get all available permissions, grouped, named and ordered as config/permissions.php lays them out.
      */
     public function permissions()
     {
-        $permissions = Permission::orderBy('category')->orderBy('name')->get();
+        $unlisted = Permission::orderBy('name')->get()->keyBy('name');
+        $row = fn (Permission $p, ?string $label = null, ?string $description = null) => [
+            'id' => $p->id,
+            'name' => $p->name,
+            'display_name' => $label ?? $p->display_name,
+            'description' => $description ?? $p->description,
+        ];
 
-        // Group permissions by category
-        $grouped = $permissions->groupBy('category')->map(function ($permissions, $category) {
+        $grouped = collect(config('permissions'))->map(function (array $sections, string $group) use ($unlisted, $row) {
             return [
-                'category' => $category,
-                'permissions' => $permissions->map(function ($permission) {
-                    return [
-                        'id' => $permission->id,
-                        'name' => $permission->name,
-                        'display_name' => $permission->display_name,
-                        'description' => $permission->description,
-                    ];
-                }),
+                'category' => $group,
+                'sections' => collect($sections)->map(fn (array $entries, string $title) => [
+                    'title' => $title,
+                    'permissions' => collect($entries)->map(function (array $text, string $name) use ($unlisted, $row) {
+                        $permission = $unlisted->pull($name);
+
+                        return $permission ? $row($permission, ...$text) : null;
+                    })->filter()->values(),
+                ])->filter(fn (array $section) => $section['permissions']->isNotEmpty())->values(),
             ];
-        })->values();
+        })->filter(fn (array $group) => $group['sections']->isNotEmpty())->values();
+
+        // Anything the catalog doesn't know yet must still be grantable.
+        if ($unlisted->isNotEmpty()) {
+            $grouped->push(['category' => 'Other', 'sections' => [
+                ['title' => '', 'permissions' => $unlisted->values()->map(fn (Permission $p) => $row($p))],
+            ]]);
+        }
 
         return response()->json($grouped);
     }

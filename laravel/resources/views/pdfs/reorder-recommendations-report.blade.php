@@ -109,6 +109,7 @@
     </style>
 </head>
 <body>
+    @php $showPrices = \App\Support\Pricing::visible(); @endphp
     <!-- Header -->
     <div class="header">
         <h1>REORDER RECOMMENDATIONS REPORT</h1>
@@ -131,10 +132,12 @@
                     <div class="stat-label">MEDIUM PRIORITY</div>
                     <div class="stat-value">{{ $summary['medium_priority'] }}</div>
                 </td>
+                @if($showPrices)
                 <td>
                     <div class="stat-label">ESTIMATED VALUE</div>
                     <div class="stat-value">${{ number_format($summary['total_estimated_value'], 2) }}</div>
                 </td>
+                @endif
             </tr>
         </table>
     </div>
@@ -150,8 +153,8 @@
                 <th style="width: 7%;" class="text-right">Reorder Pt</th>
                 <th style="width: 7%;" class="text-right">Target</th>
                 <th style="width: 7%;" class="text-right">Suggested</th>
-                <th style="width: 7%;" class="text-right">List Price</th>
-                <th style="width: 8%;" class="text-right">Est. Value</th>
+                @if($showPrices) <th style="width: 7%;" class="text-right">List Price</th> @endif
+                @if($showPrices) <th style="width: 8%;" class="text-right">Est. Value</th> @endif
                 <th style="width: 7%;" class="text-center">Priority</th>
             </tr>
         </thead>
@@ -178,8 +181,8 @@
                     <td class="text-right">{{ number_format($rec['reorder_point_display']) }} {{ $rec['counting_unit'] ?? 'ea' }}</td>
                     <td class="text-right">{{ number_format($rec['target_display']) }} {{ $rec['counting_unit'] ?? 'ea' }}</td>
                     <td class="text-right">{{ number_format($rec['recommended_order_qty_display']) }} {{ $rec['counting_unit'] ?? 'ea' }}</td>
-                    <td class="text-right">${{ number_format($rec['display_cost'], 2) }}</td>
-                    <td class="text-right">${{ number_format($rec['recommended_order_value'], 2) }}</td>
+                    @if($showPrices) <td class="text-right">${{ number_format($rec['display_cost'], 2) }}</td> @endif
+                    @if($showPrices) <td class="text-right">${{ number_format($rec['recommended_order_value'], 2) }}</td> @endif
                     <td class="text-center">
                         @if($priority === 'high')
                             <span class="priority-high">{{ $priorityLabel }}</span>

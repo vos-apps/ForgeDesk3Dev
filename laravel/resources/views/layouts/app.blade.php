@@ -5,7 +5,7 @@
   // to these <html> attributes whenever nothing is stored for a key, so there is no flash.
   $themeAppDefaults = ['navbar-position' => 'vertical', 'layout' => 'fluid', 'theme-primary' => 'red'];
 @endphp
-<html lang="en" @foreach ($themeAppDefaults as $k => $v) data-bs-{{ $k }}="{{ $v }}" @endforeach>
+<html lang="en" @unless (\App\Support\Pricing::visible()) class="no-pricing" @endunless @foreach ($themeAppDefaults as $k => $v) data-bs-{{ $k }}="{{ $v }}" @endforeach>
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -125,6 +125,9 @@
     .badge.bg-green { color: var(--tblr-green-fg); }
     .badge.bg-teal { color: var(--tblr-teal-fg); }
     .badge.bg-cyan { color: var(--tblr-cyan-fg); }
+
+    /* Without pricing.view (see App\Support\Pricing): price columns and cards aren't shown at all. */
+    html.no-pricing .price-only { display: none !important; }
 
     @yield('styles')
   </style>

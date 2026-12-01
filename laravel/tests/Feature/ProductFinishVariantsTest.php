@@ -122,7 +122,7 @@ class ProductFinishVariantsTest extends TestCase
             $this->assertStringContainsString($needle, $html);
         }
         // Compact layout: Pricing, Supplier and Initial Stock share a row; Stock Management sits beside Unit of Measure.
-        $this->assertStringContainsString('<div class="col-lg-3">', $html);
+        $this->assertStringContainsString('<div class="price-only col-lg-3">', $html);
         $this->assertStringContainsString('<div class="col-lg-5">', $html);
         $this->assertStringContainsString('<div class="col-lg-8">', $html);
         $this->assertStringContainsString('finish_variants = variantFinishes', $html);

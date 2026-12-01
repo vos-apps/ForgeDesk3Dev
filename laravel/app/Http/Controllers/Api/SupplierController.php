@@ -6,6 +6,7 @@ use App\Support\Search;
 use App\Http\Controllers\Controller;
 use App\Models\Product;
 use App\Models\Supplier;
+use App\Support\Pricing;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Validator;
@@ -154,7 +155,8 @@ class SupplierController extends Controller
             ], 422);
         }
 
-        $supplier->update($request->all());
+        // Without `pricing.view` the form can't show this amount, so it comes back empty: keep the stored one.
+        $supplier->update(Pricing::visible($request->user()) ? $request->all() : $request->except('minimum_order_amount'));
         $supplier->loadCount('products');
 
         return response()->json([

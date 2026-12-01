@@ -88,6 +88,7 @@
     </style>
 </head>
 <body>
+    @php $showPrices = \App\Support\Pricing::visible(); @endphp
     <!-- Header -->
     <div class="header">
         <h1>OBSOLETE INVENTORY REPORT</h1>
@@ -106,10 +107,12 @@
                     <div class="stat-label">TOTAL QUANTITY</div>
                     <div class="stat-value">{{ number_format($summary['total_quantity']) }}</div>
                 </td>
+                @if($showPrices)
                 <td>
                     <div class="stat-label">TOTAL VALUE</div>
                     <div class="stat-value">${{ number_format($summary['total_value'], 2) }}</div>
                 </td>
+                @endif
                 <td>
                     <div class="stat-label">AVG DAYS INACTIVE</div>
                     <div class="stat-value">{{ number_format($summary['average_days_inactive']) }}</div>
@@ -126,8 +129,8 @@
                 <th style="width: 28%;">Description</th>
                 <th style="width: 12%;">Category</th>
                 <th style="width: 8%;" class="text-right">On Hand</th>
-                <th style="width: 8%;" class="text-right">List Price</th>
-                <th style="width: 10%;" class="text-right">Total Value</th>
+                @if($showPrices) <th style="width: 8%;" class="text-right">List Price</th> @endif
+                @if($showPrices) <th style="width: 10%;" class="text-right">Total Value</th> @endif
                 <th style="width: 12%;">Last Activity</th>
                 <th style="width: 8%;" class="text-right">Days Inactive</th>
             </tr>
@@ -139,8 +142,8 @@
                     <td>{{ $candidate['description'] }}</td>
                     <td>{{ $candidate['category'] ?? '-' }}</td>
                     <td class="text-right">{{ number_format($candidate['on_hand']) }}</td>
-                    <td class="text-right">${{ number_format($candidate['unit_cost'], 2) }}</td>
-                    <td class="text-right">${{ number_format($candidate['total_value'], 2) }}</td>
+                    @if($showPrices) <td class="text-right">${{ number_format($candidate['unit_cost'], 2) }}</td> @endif
+                    @if($showPrices) <td class="text-right">${{ number_format($candidate['total_value'], 2) }}</td> @endif
                     <td>
                         @if($candidate['last_activity_date'])
                             {{ \Carbon\Carbon::parse($candidate['last_activity_date'])->format('M d, Y') }}

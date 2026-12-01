@@ -99,6 +99,7 @@
     </style>
 </head>
 <body>
+    @php $showPrices = \App\Support\Pricing::visible(); @endphp
     <!-- Header -->
     <div class="header">
         <h1>MONTHLY INVENTORY STATEMENT</h1>
@@ -113,20 +114,26 @@
                     <div class="stat-label">PRODUCTS</div>
                     <div class="stat-value">{{ $summary['products_count'] }}</div>
                 </td>
+                @if($showPrices)
                 <td>
                     <div class="stat-label">BEGINNING VALUE</div>
                     <div class="stat-value">${{ number_format($summary['total_beginning_value'], 2) }}</div>
                 </td>
+                @endif
+                @if($showPrices)
                 <td>
                     <div class="stat-label">ENDING VALUE</div>
                     <div class="stat-value">${{ number_format($summary['total_ending_value'], 2) }}</div>
                 </td>
+                @endif
+                @if($showPrices)
                 <td>
                     <div class="stat-label">VALUE CHANGE</div>
                     <div class="stat-value {{ $summary['total_value_change'] >= 0 ? 'positive' : 'negative' }}">
                         {{ $summary['total_value_change'] >= 0 ? '+' : '' }}${{ number_format($summary['total_value_change'], 2) }}
                     </div>
                 </td>
+                @endif
             </tr>
             <tr>
                 <td>
@@ -163,7 +170,7 @@
                 <th style="width: 4%;" class="text-right">Total Ded</th>
                 <th style="width: 5%;" class="text-right">Ending</th>
                 <th style="width: 4%;" class="text-right">Change</th>
-                <th style="width: 5%;" class="text-right">End Value</th>
+                @if($showPrices) <th style="width: 5%;" class="text-right">End Value</th> @endif
             </tr>
             <tr>
                 <th></th>
@@ -182,7 +189,7 @@
                 <th></th>
                 <th></th>
                 <th></th>
-                <th></th>
+                @if($showPrices) <th></th> @endif
             </tr>
         </thead>
         <tbody>
@@ -206,7 +213,7 @@
                     <td class="text-right {{ $item['net_change_display'] >= 0 ? 'positive' : 'negative' }}">
                         {{ $item['net_change_display'] >= 0 ? '+' : '' }}{{ number_format($item['net_change_display']) }}
                     </td>
-                    <td class="text-right">${{ number_format($item['ending_value'], 2) }}</td>
+                    @if($showPrices) <td class="text-right">${{ number_format($item['ending_value'], 2) }}</td> @endif
                 </tr>
             @empty
                 <tr>

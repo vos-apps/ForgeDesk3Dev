@@ -30,7 +30,7 @@
             </div>
           </div>
         </div>
-        <div class="col-md-4">
+        <div class="price-only col-md-4">
           <div class="card card-sm">
             <div class="card-body">
               <div class="text-muted">Value Committed</div>

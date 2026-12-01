@@ -346,11 +346,6 @@
       span.className = 'price-masked';
       span.setAttribute('aria-label', 'Price hidden');
       span.textContent = formatPrice(value, options);
-
-      // Store actual value in data attribute (hidden but accessible in inspector)
-      if (value !== null && value !== undefined) {
-        span.setAttribute('data-actual-value', value);
-      }
     } else {
       span.className = 'price-visible';
       span.textContent = formatPrice(value, options);

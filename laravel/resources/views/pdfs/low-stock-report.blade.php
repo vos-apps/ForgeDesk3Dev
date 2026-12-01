@@ -102,6 +102,7 @@
     </style>
 </head>
 <body>
+    @php $showPrices = \App\Support\Pricing::visible(); @endphp
     <!-- Header -->
     <div class="header">
         <h1>LOW STOCK REPORT</h1>
@@ -124,10 +125,12 @@
                     <div class="stat-label">TOTAL ITEMS</div>
                     <div class="stat-value">{{ $summary['total_items'] }}</div>
                 </td>
+                @if($showPrices)
                 <td>
                     <div class="stat-label">TOTAL VALUE</div>
                     <div class="stat-value">${{ number_format($summary['total_value'], 2) }}</div>
                 </td>
+                @endif
             </tr>
         </table>
     </div>
@@ -143,7 +146,7 @@
                 <th style="width: 8%;" class="text-right">Available</th>
                 <th style="width: 8%;" class="text-right">Min Level</th>
                 <th style="width: 8%;" class="text-right">Reorder</th>
-                <th style="width: 8%;" class="text-right">List Price</th>
+                @if($showPrices) <th style="width: 8%;" class="text-right">List Price</th> @endif
                 <th style="width: 7%;" class="text-center">Status</th>
             </tr>
         </thead>
@@ -157,7 +160,7 @@
                     <td class="text-right">{{ number_format($product['available']) }}</td>
                     <td class="text-right">{{ number_format($product['minimum'] ?? 0) }}</td>
                     <td class="text-right">{{ number_format($product['reorder_point'] ?? 0) }}</td>
-                    <td class="text-right">${{ number_format($product['unit_cost'], 2) }}</td>
+                    @if($showPrices) <td class="text-right">${{ number_format($product['unit_cost'], 2) }}</td> @endif
                     <td class="text-center">
                         @if(($product['status'] ?? '') === 'critical')
                             <span class="status-critical">CRITICAL</span>

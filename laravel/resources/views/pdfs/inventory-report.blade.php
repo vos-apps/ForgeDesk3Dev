@@ -88,6 +88,7 @@
     </style>
 </head>
 <body>
+    @php $showPrices = \App\Support\Pricing::visible(); @endphp
     <!-- Header -->
     <div class="header">
         <h1>INVENTORY REPORT</h1>
@@ -106,14 +107,18 @@
                     <div class="stat-label">TOTAL AVAILABLE QTY</div>
                     <div class="stat-value">{{ number_format($summary['total_available_qty']) }}</div>
                 </td>
+                @if($showPrices)
                 <td>
                     <div class="stat-label">VALUE (LIST)</div>
                     <div class="stat-value">${{ number_format($summary['total_value_list'], 2) }}</div>
                 </td>
+                @endif
+                @if($showPrices)
                 <td>
                     <div class="stat-label">VALUE (NET)</div>
                     <div class="stat-value">${{ number_format($summary['total_value_net'], 2) }}</div>
                 </td>
+                @endif
             </tr>
         </table>
     </div>
@@ -125,15 +130,15 @@
                 <th style="width: 8%;">Part #</th>
                 <th style="width: 5%;">Finish</th>
                 <th style="width: 18%;">Description</th>
-                <th style="width: 6%;" class="text-right">List Price</th>
-                <th style="width: 6%;" class="text-right">Net Price</th>
+                @if($showPrices) <th style="width: 6%;" class="text-right">List Price</th> @endif
+                @if($showPrices) <th style="width: 6%;" class="text-right">Net Price</th> @endif
                 <th style="width: 5%;" class="text-right">Pack</th>
                 <th style="width: 6%;" class="text-right">On Hand</th>
                 <th style="width: 6%;" class="text-right">Commit</th>
                 <th style="width: 6%;" class="text-right">Avail</th>
                 <th style="width: 5%;">UOM</th>
-                <th style="width: 7%;" class="text-right">Val (List)</th>
-                <th style="width: 7%;" class="text-right">Val (Net)</th>
+                @if($showPrices) <th style="width: 7%;" class="text-right">Val (List)</th> @endif
+                @if($showPrices) <th style="width: 7%;" class="text-right">Val (Net)</th> @endif
                 <th style="width: 5%;" class="text-center">Boneyard</th>
             </tr>
         </thead>
@@ -143,15 +148,15 @@
                     <td>{{ $product['part_number'] }}</td>
                     <td>{{ $product['finish'] }}</td>
                     <td>{{ $product['description'] }}</td>
-                    <td class="text-right">${{ number_format($product['unit_cost'], 2) }}</td>
-                    <td class="text-right">${{ number_format($product['net_cost'], 2) }}</td>
+                    @if($showPrices) <td class="text-right">${{ number_format($product['unit_cost'], 2) }}</td> @endif
+                    @if($showPrices) <td class="text-right">${{ number_format($product['net_cost'], 2) }}</td> @endif
                     <td class="text-right">{{ $product['pack_size'] }}</td>
                     <td class="text-right">{{ number_format($product['on_hand']) }}</td>
                     <td class="text-right">{{ number_format($product['committed']) }}</td>
                     <td class="text-right">{{ number_format($product['available']) }}</td>
                     <td>{{ $product['unit_of_measure'] }}</td>
-                    <td class="text-right">${{ number_format($product['available_value_list'], 2) }}</td>
-                    <td class="text-right">${{ number_format($product['available_value_net'], 2) }}</td>
+                    @if($showPrices) <td class="text-right">${{ number_format($product['available_value_list'], 2) }}</td> @endif
+                    @if($showPrices) <td class="text-right">${{ number_format($product['available_value_net'], 2) }}</td> @endif
                     <td class="text-center">{{ $product['nonsof'] ? 'Y' : 'N' }}</td>
                 </tr>
             @empty

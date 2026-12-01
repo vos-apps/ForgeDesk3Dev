@@ -199,7 +199,7 @@
 
             <!-- Row 1: Pricing + Supplier + Initial Stock -->
             <div class="row g-3 mb-3">
-              <div class="col-lg-3">
+              <div class="price-only col-lg-3">
                 <div class="card card-sm h-100">
                   <div class="card-header py-2"><strong>Pricing</strong></div>
                   <div class="card-body py-2">
@@ -208,7 +208,7 @@
                         <label class="form-label small text-muted mb-1">List Price <span class="text-danger">*</span></label>
                         <div class="input-group input-group-sm">
                           <span class="input-group-text">$</span>
-                          <input type="number" class="form-control" name="unit_cost" id="productUnitCost" placeholder="0.00" step="0.01" min="0" required>
+                          <input type="number" class="form-control" name="unit_cost" id="productUnitCost" placeholder="0.00" step="0.01" min="0" {{ \App\Support\Pricing::visible() ? 'required' : 'disabled' }}>
                         </div>
                       </div>
                       <div class="col-6 col-lg-12">

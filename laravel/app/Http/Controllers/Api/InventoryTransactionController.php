@@ -527,12 +527,6 @@ class InventoryTransactionController extends Controller
      */
     public function update(Request $request, InventoryTransaction $transaction)
     {
-        if (! $request->user()?->isAdmin()) {
-            return response()->json([
-                'message' => 'You do not have permission to perform this action.',
-            ], 403);
-        }
-
         $validated = $request->validate([
             'type' => 'required|in:issue,return,receipt,adjustment,transfer,cycle_count,shipment,job_issue,job_material_transfer',
             'transaction_date' => 'required|date',
@@ -593,19 +587,13 @@ class InventoryTransactionController extends Controller
     }
 
     /**
-     * Delete a transaction record (admin only).
+     * Delete a transaction record.
      *
      * The transaction's signed quantity effect is reversed out of inventory
      * before the row is removed so on-hand totals stay consistent with the ledger.
      */
     public function destroy(Request $request, InventoryTransaction $transaction)
     {
-        if (! $request->user()?->isAdmin()) {
-            return response()->json([
-                'message' => 'You do not have permission to perform this action.',
-            ], 403);
-        }
-
         DB::beginTransaction();
         try {
             $product = $transaction->product;

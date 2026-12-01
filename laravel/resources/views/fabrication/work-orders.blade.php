@@ -2337,9 +2337,9 @@ function renderWoStatusBar(wo) {
     }
     extra.textContent = msg;
 
-    // Manager/admin escape hatch: offer the completion email while the WO is
+    // Escape hatch for those who may send it: offer the completion email while the WO is
     // complete and the notice hasn't gone out yet.
-    emailBtn.style.display = (wo.status === 'complete' && !wo.completion_email_sent_at && isManagerOrAbove())
+    emailBtn.style.display = (wo.status === 'complete' && !wo.completion_email_sent_at && canSendCompletionEmail())
         ? '' : 'none';
 
     logBtn.style.display = (wo.status_log && wo.status_log.length) ? '' : 'none';
@@ -2450,14 +2450,14 @@ async function confirmWoComplete() {
     document.getElementById('wo-complete-prompt').style.display = 'none';
     if (!ok) { document.getElementById('d-wo-status').value = currentWO?.status || 'active'; return; }
 
-    if (isManagerOrAbove()) {
+    if (canSendCompletionEmail()) {
         openWoCompletionEmail(note);
     } else {
-        fabToast('Work order marked complete. A manager or admin can send the completion email.', 'success');
+        fabToast('Work order marked complete.', 'success');
     }
 }
 
-// ── Completion email prompt (manager/admin) ──
+// ── Completion email prompt ──
 function openWoCompletionEmail(prefillNote) {
     document.getElementById('wo-email-note').value = prefillNote || '';
     document.getElementById('wo-completion-email-prompt').style.display = 'flex';
@@ -3212,12 +3212,9 @@ function restoreExpandedElevations(ids) {
 // Bulk complete — stage (across a WO) and elevation (all stages)
 // ============================================================
 
-// True when the signed-in app user is a manager or admin. Only they may credit
-// a specific fabricator with bulk-completed work.
-function isManagerOrAbove() {
-    return typeof currentUser !== 'undefined' && !!currentUser
-        && ['admin', 'manager'].includes(currentUser.role);
-}
+// Crediting a specific fabricator with bulk-completed work, or backdating it.
+const canRecordForOthers = () => isAdmin() || hasPermission('fabrication.work-orders.record-for-others');
+const canSendCompletionEmail = () => isAdmin() || hasPermission('fabrication.work-orders.completion-email');
 
 // Reload the open WO detail, preserving which elevation stage rows are expanded.
 async function reloadWODetailKeepExpanded() {
@@ -3321,7 +3318,7 @@ async function openBulkCompleteStage() {
     const res = await openBulkCompletePrompt({
         title: 'Bulk Complete Stage',
         message: 'Mark the selected stage complete on every elevation of this work order. Stages on hold or blocked are left untouched.',
-        allowUser: isManagerOrAbove(),
+        allowUser: canRecordForOthers(),
         stageNames: names,
     });
     if (!res || !res.stageName) return;
@@ -3353,7 +3350,7 @@ async function openBulkCompleteWO() {
     const res = await openBulkCompletePrompt({
         title: 'Bulk Complete Work Order',
         message: `Complete all ${open} open stage${open !== 1 ? 's' : ''} across every elevation of this work order? Stages on hold or blocked are left untouched.`,
-        allowUser: isManagerOrAbove(),
+        allowUser: canRecordForOthers(),
     });
     if (!res) return;
 
@@ -3381,7 +3378,7 @@ async function bulkCompleteElevation(elevId) {
     const res = await openBulkCompletePrompt({
         title: 'Complete Elevation',
         message: `Complete all ${open} open stage${open !== 1 ? 's' : ''} on “${elev.elevation_tag}” and close the line?`,
-        allowUser: isManagerOrAbove(),
+        allowUser: canRecordForOthers(),
     });
     if (!res) return;
 

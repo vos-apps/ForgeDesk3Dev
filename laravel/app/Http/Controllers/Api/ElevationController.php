@@ -381,10 +381,10 @@ class ElevationController extends Controller
      * they are; a lingering gate can be pushed past with `override`.
      *
      * Body: { fab_user_id?, completed_at?, override? }
-     * `fab_user_id` is credited on both the stages and the elevation, and is
-     * honoured only for manager / admin app users.
-     * `completed_at` lets a manager / admin backdate the completion; everyone
-     * else completes with the current timestamp.
+     * `fab_user_id` is credited on both the stages and the elevation.
+     * `completed_at` backdates the completion. Both are honoured only with
+     * fabrication.work-orders.record-for-others; otherwise there is no credit
+     * and the completion is stamped now.
      */
     public function completeAllStages(Request $request, int $id)
     {
@@ -395,9 +395,9 @@ class ElevationController extends Controller
         ]);
 
         $elevation = FdWoElevation::with('stages')->findOrFail($id);
-        $isManager = in_array($request->user()?->role, ['admin', 'manager'], true);
-        $fabUserId = $isManager ? ($data['fab_user_id'] ?? null) : null;
-        $completedAt = ($isManager && ! empty($data['completed_at']))
+        $forOthers = (bool) $request->user()?->hasPermission('fabrication.work-orders.record-for-others');
+        $fabUserId = $forOthers ? ($data['fab_user_id'] ?? null) : null;
+        $completedAt = ($forOthers && ! empty($data['completed_at']))
             ? \Carbon\Carbon::parse($data['completed_at'])
             : now();
         $resolution = $this->overrides->resolve($request);

@@ -636,10 +636,10 @@
               <h6 class="text-muted mb-2">Business Terms & Statistics</h6>
               <table class="table table-sm">
                 <tr><th>Lead Time:</th><td>${supplier.default_lead_time_days ? supplier.default_lead_time_days + ' days' : '-'}</td></tr>
-                <tr><th>Min Order:</th><td>${supplier.minimum_order_amount ? '$' + parseFloat(supplier.minimum_order_amount).toFixed(2) : '-'}</td></tr>
+                <tr class="price-only"><th>Min Order:</th><td>${supplier.minimum_order_amount ? '$' + parseFloat(supplier.minimum_order_amount).toFixed(2) : '-'}</td></tr>
                 <tr><th>Total Products:</th><td>${stats.total_products}</td></tr>
                 <tr><th>Active Products:</th><td>${stats.active_products}</td></tr>
-                <tr><th>Inventory Value:</th><td>$${parseFloat(stats.total_inventory_value || 0).toLocaleString(undefined, {minimumFractionDigits: 2, maximumFractionDigits: 2})}</td></tr>
+                <tr class="price-only"><th>Inventory Value:</th><td>$${parseFloat(stats.total_inventory_value || 0).toLocaleString(undefined, {minimumFractionDigits: 2, maximumFractionDigits: 2})}</td></tr>
                 <tr><th>Low Stock Items:</th><td>${stats.low_stock_items}</td></tr>
               </table>
             </div>

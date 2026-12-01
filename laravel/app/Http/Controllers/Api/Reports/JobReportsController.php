@@ -170,7 +170,7 @@ class JobReportsController extends Controller
      */
     private function sofSavingsData(Request $request, bool $readUnread = true): array
     {
-        abort_unless($request->user()->hasPermission('reservations.cost.view'), 403, 'You do not have access to cost figures.');
+        abort_unless($request->user()->hasPermission('reservations.cost.view') && $request->user()->hasPermission('pricing.view'), 403, 'You do not have access to cost figures.');
 
         $reader = app(EzEstimateSummaryReader::class);
         $docs = JobDocument::where('doc_type', 'ez_estimate')->active()->whereNotNull('job_reservation_id')

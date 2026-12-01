@@ -35,7 +35,7 @@
             <div class="col-6 col-lg-3"><div class="card card-sm"><div class="card-body">
               <div class="subheader">Units Stored</div><div class="h1 mb-0" id="statUnits">-</div>
             </div></div></div>
-            <div class="col-6 col-lg-3"><div class="card card-sm"><div class="card-body">
+            <div class="price-only col-6 col-lg-3"><div class="card card-sm"><div class="card-body">
               <div class="subheader">Inventory Value</div><div class="h1 mb-0" id="statValue">-</div>
             </div></div></div>
           </div>
@@ -120,7 +120,7 @@
                         <thead><tr>
                           <th>SKU</th><th>Description</th><th id="locColHeader" style="display:none">Location</th>
                           <th class="text-end">Qty</th><th class="text-end">Committed</th>
-                          <th class="text-end">Available</th><th class="text-end">Value</th><th></th><th></th>
+                          <th class="text-end">Available</th><th class="text-end price-only">Value</th><th></th><th></th>
                         </tr></thead>
                         <tbody id="locationProductsTableBody"></tbody>
                       </table>
@@ -538,7 +538,7 @@
         tile('Products', num(st.products_count)) +
         tile('Units', num(st.total_quantity_eaches)) +
         tile('Available', num(st.total_available_eaches), 'text-success') +
-        tile('Value', money(st.total_value, 0));
+        (canViewPricing() ? tile('Value', money(st.total_value, 0)) : '');
 
       const addr = [['Aisle', location.aisle], ['Bay', location.bay], ['Level', location.level], ['Position', location.position]].filter(a => a[1]);
       document.getElementById('detailAddress').innerHTML = addr.length
@@ -582,7 +582,7 @@
             <td class="text-end">${num(qty)}</td>
             <td class="text-end">${num(committed)}</td>
             <td class="text-end text-success">${num(qty - committed)}</td>
-            <td class="text-end">${money(value)}</td>
+            <td class="price-only text-end">${money(value)}</td>
             <td>${item.is_primary ? '<span class="badge bg-primary-lt">Primary</span>' : ''}</td>
             <td class="text-end"><button type="button" class="btn btn-sm" data-permission="inventory.adjust" ${qty - committed > 0 ? '' : 'disabled'}
                 onclick="openTransfer(${item.id})"><i class="ti ti-arrows-transfer-down me-1"></i>Move</button></td>
@@ -929,10 +929,11 @@
     }
 
     function exportLocations() {
-      const headers = ['Path', 'Name', 'Code', 'Type', 'Aisle', 'Bay', 'Level', 'Position', 'Products Stored', 'Total Quantity', 'Total Value', 'Status'];
+      const priced = canViewPricing();
+      const headers = ['Path', 'Name', 'Code', 'Type', 'Aisle', 'Bay', 'Level', 'Position', 'Products Stored', 'Total Quantity', ...(priced ? ['Total Value'] : []), 'Status'];
       const rows = currentLocations.map(l => [
         l.full_path || l.name, l.name, l.code || '', l.type, l.aisle || '', l.bay || '', l.level || '', l.position || '',
-        l.stats.products_count, l.stats.total_quantity_eaches, Number(l.stats.total_value).toFixed(2), l.is_active ? 'Active' : 'Inactive'
+        l.stats.products_count, l.stats.total_quantity_eaches, ...(priced ? [Number(l.stats.total_value).toFixed(2)] : []), l.is_active ? 'Active' : 'Inactive'
       ]);
       const csv = [headers, ...rows].map(r => r.map(c => `"${String(c).replace(/"/g, '""')}"`).join(',')).join('\n');
       const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv' }));

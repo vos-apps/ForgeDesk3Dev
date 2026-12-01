@@ -6,6 +6,7 @@ use App\Models\JobReservation;
 use App\Models\JobReservationItem;
 use App\Models\Product;
 use App\Models\Supplier;
+use App\Models\Role;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Laravel\Sanctum\Sanctum;
@@ -43,6 +44,8 @@ class ReservationCostSummaryTest extends TestCase
     public function test_cost_and_export_are_limited_to_office_staff_managers_and_admins(): void
     {
         $res = $this->reservation();
+        // Costs need View Pricing too. Migrations only give it to admin and manager; Office Staff is ticked by hand.
+        Role::where('name', 'office_staff')->firstOrFail()->assignPermission('pricing.view');
 
         foreach (['admin', 'manager', 'office_staff'] as $role) {
             Sanctum::actingAs(User::factory()->create(['role' => $role, 'is_active' => true]), ['*']);

@@ -33,7 +33,7 @@
             </div>
           </div>
         </div>
-        <div class="col-md-3">
+        <div class="price-only col-md-3">
           <div class="card card-sm">
             <div class="card-body">
               <div class="text-muted">Beginning Value</div>
@@ -41,7 +41,7 @@
             </div>
           </div>
         </div>
-        <div class="col-md-3">
+        <div class="price-only col-md-3">
           <div class="card card-sm">
             <div class="card-body">
               <div class="text-muted">Ending Value</div>
@@ -49,7 +49,7 @@
             </div>
           </div>
         </div>
-        <div class="col-md-3">
+        <div class="price-only col-md-3">
           <div class="card card-sm">
             <div class="card-body">
               <div class="text-muted">Value Change</div>
@@ -77,7 +77,7 @@
                 <th class="text-end">Deductions</th>
                 <th class="text-end">Ending</th>
                 <th class="text-end">Change</th>
-                <th class="text-end">End Value</th>
+                <th class="price-only text-end">End Value</th>
               </tr>
             </thead>
             <tbody id="statementBody"></tbody>
@@ -164,7 +164,7 @@ async function loadMonthlyStatementReport() {
             <td class="text-end text-danger">${statementQty(item.total_deductions_display)}</td>
             <td class="text-end">${statementQty(item.ending_inventory_display)}</td>
             <td class="text-end ${changeClass}">${(netChange >= 0 ? '+' : '')}${statementQty(netChange)}</td>
-            <td class="text-end">$${parseFloat(item.ending_value).toFixed(2)}</td>
+            <td class="price-only text-end">$${parseFloat(item.ending_value).toFixed(2)}</td>
           </tr>
         `;
       }).join('');

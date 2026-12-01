@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use App\Models\BusinessJob;
 use App\Models\JobReservation;
+use App\Models\Role;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Laravel\Sanctum\Sanctum;
@@ -27,6 +28,7 @@ class JobEditCoreTest extends TestCase
 
     public function test_jobs_edit_only_user_can_touch_status_and_notes_but_not_identity(): void
     {
+        Role::withTrashed()->where('name', 'fabricator')->restore();   // retired by default; here it's just a limited role
         Sanctum::actingAs(User::factory()->create(['role' => 'fabricator', 'is_active' => true, 'welcome_email_sent_at' => now()]), ['*']);
         $job = $this->job();
 
@@ -93,6 +95,7 @@ class JobEditCoreTest extends TestCase
         $manager = User::factory()->create(['role' => 'manager', 'is_active' => true]);
         $this->assertTrue($manager->hasPermission('jobs.edit-core'));
 
+        Role::withTrashed()->where('name', 'fabricator')->restore();   // retired by default; here it's just a limited role
         $fab = User::factory()->create(['role' => 'fabricator', 'is_active' => true]);
         $this->assertFalse($fab->hasPermission('jobs.edit-core'));
         $this->assertTrue($fab->hasPermission('jobs.edit'));

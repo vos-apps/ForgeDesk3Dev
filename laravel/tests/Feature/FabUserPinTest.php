@@ -83,7 +83,7 @@ class FabUserPinTest extends TestCase
         $this->as('admin');
         $groups = $this->getJson('/api/v1/permissions')->assertOk()->json();
         $roles = $this->getJson('/api/v1/roles')->assertOk()->json();
-        $names = collect($groups)->flatMap(fn ($g) => collect($g['permissions'])->pluck('name'));
+        $names = collect($groups)->flatMap(fn ($g) => $g['sections'])->flatMap(fn ($s) => collect($s['permissions'])->pluck('name'));
         $this->assertGreaterThan(50, $names->count());
         $admin = collect($roles)->firstWhere('name', 'admin');
         $this->assertNotNull($admin);

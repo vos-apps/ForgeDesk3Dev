@@ -394,15 +394,12 @@ class WorkOrderController extends Controller
 
     /**
      * Send the "work order completed" notice to the job's project manager and
-     * the admins. Manager / admin app users only — this is the escape hatch for
-     * when a non-manager confirmed the completion. Body: { note?: string }.
+     * the admins. Needs fabrication.work-orders.completion-email (see routes) —
+     * the escape hatch for when someone without it confirmed the completion.
+     * Body: { note?: string }.
      */
     public function sendCompletionEmail(Request $request, int $id, WorkOrderCompletionService $completion)
     {
-        if (! in_array($request->user()?->role, ['admin', 'manager'], true)) {
-            return response()->json(['error' => 'Only a manager or admin can send the completion email.'], 403);
-        }
-
         $data = $request->validate(['note' => ['nullable', 'string', 'max:2000']]);
         $note = trim((string) ($data['note'] ?? '')) ?: null;
 

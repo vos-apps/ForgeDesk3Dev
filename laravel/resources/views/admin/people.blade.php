@@ -66,9 +66,11 @@
                           <button class="btn" onclick="showPermChart()" data-permission="roles.view">
                             <i class="ti ti-table me-1"></i>Permissions chart
                           </button>
-                          <button class="btn btn-primary" onclick="showAddRoleModal()" data-permission="roles.create">
+                          @if (Auth::user()?->isAdmin())
+                          <button class="btn btn-primary" onclick="showAddRoleModal()">
                             <i class="ti ti-plus me-1"></i>Add Role
                           </button>
+                          @endif
                         </div>
                       </div>
 
@@ -645,43 +647,24 @@
           return;
         }
 
-        permissions.forEach(group => {
-          const categoryDiv = document.createElement('div');
-          categoryDiv.className = 'mb-3';
-
-          const categoryTitle = document.createElement('h4');
-          categoryTitle.className = 'text-muted mb-2';
-          categoryTitle.style.fontSize = '0.875rem';
-          categoryTitle.style.textTransform = 'capitalize';
-          categoryTitle.textContent = group.category;
-          categoryDiv.appendChild(categoryTitle);
-
-          const row = document.createElement('div');
-          row.className = 'row';
-
-          group.permissions.forEach((permission, index) => {
-            const col = document.createElement('div');
-            col.className = 'col-md-6';
-
-            const isChecked = checkedPermissions.includes(permission.name);
-
-            const label = document.createElement('label');
-            label.className = 'form-check';
-            label.innerHTML = `
-              <input class="form-check-input" type="checkbox" value="${escapeHtml(permission.name)}" ${isChecked ? 'checked' : ''}>
+        const option = permission => `
+          <div class="col-md-6">
+            <label class="form-check">
+              <input class="form-check-input" type="checkbox" value="${escapeHtml(permission.name)}" ${checkedPermissions.includes(permission.name) ? 'checked' : ''}>
               <span class="form-check-label">
                 ${escapeHtml(permission.display_name)}
                 ${permission.description ? `<br><small class="text-muted">${escapeHtml(permission.description)}</small>` : ''}
               </span>
-            `;
+            </label>
+          </div>`;
 
-            col.appendChild(label);
-            row.appendChild(col);
-          });
-
-          categoryDiv.appendChild(row);
-          container.appendChild(categoryDiv);
-        });
+        container.innerHTML = permissions.map(group => `
+          <div class="mb-4">
+            <h4 class="border-bottom pb-1 mb-2">${escapeHtml(group.category)}</h4>
+            ${group.sections.map(section => `
+              ${section.title ? `<div class="subheader mt-2 mb-1">${escapeHtml(section.title)}</div>` : ''}
+              <div class="row">${section.permissions.map(option).join('')}</div>`).join('')}
+          </div>`).join('');
       }
 
       // Data Loading Functions
@@ -731,7 +714,6 @@
         const roleBadges = {
           admin: '<span class="badge bg-red-lt">Admin</span>',
           manager: '<span class="badge bg-blue-lt">Manager</span>',
-          fabricator: '<span class="badge bg-green-lt">Fabricator</span>',
           viewer: '<span class="badge bg-secondary-lt">Viewer</span>'
         };
 
@@ -853,19 +835,21 @@
         return { groups, roles: rl };
       }
 
-      function permChartHtml({ groups, roles }, forPrint = false) {
-        const cat = c => String(c || 'other').replace(/[-_]/g, ' ').replace(/\b\w/g, m => m.toUpperCase());
+      function permChartHtml({ groups, roles }) {
         const sets = roles.map(r => new Set(r.permissions || []));
         const head = `<tr><th class="perm-name">Permission</th>${roles.map(r => `<th class="perm-role"><div>${escapeHtml(r.display_name || r.name)}</div>
           <div class="perm-sub">${r.user_count ?? 0} user${(r.user_count ?? 0) === 1 ? '' : 's'}</div></th>`).join('')}</tr>`;
-        const body = groups.map(g => `<tr class="perm-cat"><td colspan="${roles.length + 1}">${escapeHtml(cat(g.category))}
-            <span class="perm-sub">(${g.permissions.length})</span></td></tr>` + g.permissions.map(p => `<tr>
+        const banner = (cls, text) => `<tr class="${cls}"><td colspan="${roles.length + 1}">${text}</td></tr>`;
+        const row = p => `<tr>
           <td class="perm-name">${escapeHtml(p.display_name || p.name)} <span class="perm-code">${escapeHtml(p.name)}</span>
             ${p.description ? `<div class="perm-sub">${escapeHtml(p.description)}</div>` : ''}</td>
-          ${sets.map(s => `<td class="perm-yes">${s.has(p.name) ? '&#9679;' : ''}</td>`).join('')}</tr>`).join('')).join('');
-        const total = groups.reduce((n, g) => n + g.permissions.length, 0);
+          ${sets.map(s => `<td class="perm-yes">${s.has(p.name) ? '&#9679;' : ''}</td>`).join('')}</tr>`;
+        const count = g => g.sections.reduce((n, s) => n + s.permissions.length, 0);
+        const body = groups.map(g => banner('perm-cat', `${escapeHtml(g.category)} <span class="perm-sub">(${count(g)})</span>`) +
+          g.sections.map(s => (s.title ? banner('perm-section', escapeHtml(s.title)) : '') + s.permissions.map(row).join('')).join('')).join('');
+        const total = groups.reduce((n, g) => n + count(g), 0);
         const counts = `<tr class="perm-total"><td class="perm-name">Total granted (of ${total})</td>${sets.map(s => `<td class="perm-yes">${s.size}</td>`).join('')}</tr>`;
-        return `<table class="perm-table">${forPrint ? '' : ''}<thead>${head}</thead><tbody>${body}${counts}</tbody></table>`;
+        return `<table class="perm-table"><thead>${head}</thead><tbody>${body}${counts}</tbody></table>`;
       }
 
       const PERM_CHART_CSS = `
@@ -875,9 +859,10 @@
         .perm-table .perm-name { text-align: left; }
         .perm-table .perm-role { min-width: 88px; }
         .perm-table .perm-cat td { background: #e9ecef; font-weight: 700; letter-spacing: .03em; }
+        .perm-table .perm-section td { font-weight: 600; padding-left: 16px; color: #495057; }
         .perm-table .perm-yes { text-align: center; width: 88px; }
         .perm-table .perm-total td { font-weight: 700; background: #f8f9fa; }
-        .perm-table tbody tr:nth-child(even):not(.perm-cat):not(.perm-total) { background: #fafbfc; }
+        .perm-table tbody tr:nth-child(even):not(.perm-cat):not(.perm-section):not(.perm-total) { background: #fafbfc; }
         .perm-sub { color: #6c757d; font-weight: 400; font-size: 11px; }
         .perm-code { color: #6c757d; font-family: monospace; font-size: 11px; margin-left: 6px; }`;
 
@@ -908,7 +893,7 @@
             thead { display: table-header-group; } tr { page-break-inside: avoid; } .perm-table thead th { position: static; }
             ${PERM_CHART_CSS}</style></head><body>
           <h1>ForgeDesk permissions by role</h1><div class="meta">Generated ${escapeHtml(when)} &middot; ${d.roles.length} roles &middot; ● = granted</div>
-          ${permChartHtml(d, true)}</body></html>`);
+          ${permChartHtml(d)}</body></html>`);
         w.document.close();
         w.focus();
         setTimeout(() => w.print(), 250);
@@ -939,7 +924,7 @@
           const systemBadge = role.is_system ? '<span class="badge bg-info-lt ms-2">System</span>' : '';
           const deleteOption = role.is_system
             ? ''
-            : `<a class="dropdown-item text-danger" href="#" onclick="deleteRole(${role.id}); return false;" data-permission="roles.delete">
+            : `<a class="dropdown-item text-danger" href="#" onclick="deleteRole(${role.id}); return false;">
                  <i class="ti ti-trash me-2"></i>Delete
                </a>`;
 
@@ -952,17 +937,17 @@
                       <h3 class="card-title mb-1">${escapeHtml(role.display_name)}${systemBadge}</h3>
                       <div class="text-muted">${role.description || 'No description'}</div>
                     </div>
-                    <div class="dropdown">
+                    ${isAdmin() ? `<div class="dropdown">
                       <button class="btn btn-icon btn-sm" type="button" data-bs-toggle="dropdown">
                         <i class="ti ti-dots-vertical"></i>
                       </button>
                       <div class="dropdown-menu dropdown-menu-end">
-                        <a class="dropdown-item" href="#" onclick="editRole(${role.id}); return false;" data-permission="roles.edit">
+                        <a class="dropdown-item" href="#" onclick="editRole(${role.id}); return false;">
                           <i class="ti ti-edit me-2"></i>Edit
                         </a>
                         ${deleteOption}
                       </div>
-                    </div>
+                    </div>` : ''}
                   </div>
                   <div class="mt-3">
                     <div class="d-flex align-items-center justify-content-between">
