@@ -11,9 +11,9 @@ class ShellAndThemeTest extends TestCase
 {
     use RefreshDatabase;
 
-    public function test_shell_renders_both_navigations_with_every_permission_key_twice(): void
+    public function test_shell_renders_both_navigations_with_every_usable_section_twice(): void
     {
-        $html = $this->get('/')->assertOk()->getContent();
+        $html = $this->actingAs(User::factory()->create(['role' => 'admin', 'is_active' => true]))->get('/')->assertOk()->getContent();
 
         $this->assertStringContainsString('navbar-vertical', $html);
         $this->assertStringContainsString('id="navbar-menu"', $html);
@@ -23,20 +23,7 @@ class ShellAndThemeTest extends TestCase
         foreach (['new' => 'navigation', 'classic' => 'navigation_classic'] as $set => $configKey) {
             preg_match_all('#<div data-nav-set="'.$set.'">.*?</ul>#s', $html, $blocks);
             $this->assertCount(2, $blocks[0], "the {$set} menu renders in the top bar and the sidebar");
-            $joined = implode("\n", $blocks[0]);
-
-            // Admin-only sections (Development) are not rendered for this non-admin user.
-            $visible = array_filter(config($configKey), fn ($s) => empty($s['admin_only']));
-            $sharing = array_count_values(array_map(fn ($s) => implode(' ', (array) $s['permission']), $visible));
-            foreach ($visible as $section) {
-                $attr = preg_quote(implode(' ', (array) $section['permission']), '/');
-                // Sections may share a permission (Quality keeps Fabrication's); each still renders twice.
-                $this->assertSame(
-                    2 * $sharing[implode(' ', (array) $section['permission'])],
-                    preg_match_all('/<li class="nav-item[^"]*" data-nav-permission="'.$attr.'"/', $joined),
-                    "{$section['label']} ({$set}) should render once in the top bar and once in the sidebar"
-                );
-            }
+            $this->assertSame(2 * count(config($configKey)), preg_match_all('/<li class="nav-item[ "]/', implode("\n", $blocks[0])));
         }
 
         // Sidebar user text must live in .nav-link-title so Tabler collapses it when the sidebar folds.
@@ -50,6 +37,7 @@ class ShellAndThemeTest extends TestCase
 
     public function test_dashboard_and_all_products_are_separate_pages_with_working_nav_link(): void
     {
+        $this->actingAs(User::factory()->create(['role' => 'admin', 'is_active' => true]));
         $home = $this->get('/')->assertOk()->getContent();
         $this->assertStringContainsString('id="dashboardGrid"', $home);
         $this->assertStringContainsString('href="/inventory/products"', $home);

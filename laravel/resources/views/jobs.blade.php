@@ -1408,7 +1408,7 @@
                         <i class="ti ti-plus me-1"></i>Add Transaction
                     </button>`;
             } else if (tab === 'ship') {
-                actionsEl.innerHTML = `<a class="btn btn-sm btn-outline-secondary" href="/shipments/queue"><i class="ti ti-calendar-event me-1"></i>Shipping Queue</a>
+                actionsEl.innerHTML = `<a class="btn btn-sm btn-outline-secondary" data-permission="shipments.view" href="/shipments/queue"><i class="ti ti-calendar-event me-1"></i>Shipping Queue</a>
                     <a class="btn btn-sm btn-outline-primary" data-permission="shipments.manage" href="/shipments?job=${jobId}"><i class="ti ti-plus me-1"></i>New Shipment</a>`;
             } else if (tab === 'doc') {
                 actionsEl.innerHTML = jobDocCanManage() ? `

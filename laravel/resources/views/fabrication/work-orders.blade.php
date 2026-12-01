@@ -203,7 +203,7 @@
               <button class="btn btn-ghost-secondary" onclick="openDoorSchedule()" title="Batch add doors &amp; frames">
                 <i class="ti ti-door me-1"></i>Door Schedule
               </button>
-              <button class="btn btn-ghost-secondary" onclick="openCutlistUpload()" title="Send a cut list not sourced from the configurator (e.g. curtainwall) to CutFlow">
+              <button class="btn btn-ghost-secondary" data-permission="fabrication.cut-lists.edit" onclick="openCutlistUpload()" title="Send a cut list not sourced from the configurator (e.g. curtainwall) to CutFlow">
                 <i class="ti ti-cut me-1"></i>Upload Cutlist
               </button>
               <button class="btn btn-ghost-primary" onclick="openBulkElev()">

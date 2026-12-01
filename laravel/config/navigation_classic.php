@@ -12,8 +12,6 @@
  * Section keys
  *   label       Visible title.
  *   icon        Tabler icon name (webfont class `ti ti-<icon>`).
- *   permission  `nav.*` permission; becomes data-nav-permission so
- *               applyNavigationPermissions() (partials/auth-scripts) can hide it.
  *   href        Leaf section (no dropdown).
  *   active      Request::is() patterns that mark the section active.
  *   items       Dropdown entries (below).
@@ -21,7 +19,6 @@
  * Item keys
  *   divider     true => a separator, nothing else.
  *   label, href
- *   permission  Optional data-permission (hidden by applyActionPermissions()).
  *   active      Request::is() patterns that mark just this item active.
  *   target      e.g. _blank (adds rel=noopener; with `external` an icon is shown).
  *   badge       [text, css classes].
@@ -29,11 +26,11 @@
  */
 return [
     [
-        'label' => 'Dashboard', 'icon' => 'home', 'permission' => 'nav.dashboard',
+        'label' => 'Dashboard', 'icon' => 'home',
         'href' => '/', 'active' => ['/'],
     ],
     [
-        'label' => 'Inventory', 'icon' => 'package', 'permission' => 'nav.inventory',
+        'label' => 'Inventory', 'icon' => 'package',
         'active' => ['inventory/*', 'low-stock', 'critical-stock', 'transactions', 'categories', 'suppliers'],
         'items' => [
             ['label' => 'All Products', 'href' => '/inventory/products', 'active' => ['inventory/products']],
@@ -46,7 +43,7 @@ return [
         ],
     ],
     [
-        'label' => 'Operations', 'icon' => 'building-factory-2', 'permission' => 'nav.operations',
+        'label' => 'Operations', 'icon' => 'building-factory-2',
         'active' => ['purchase-orders', 'cycle-counting', 'operations/*'],
         'items' => [
             ['label' => 'Replenishment', 'href' => '/operations/replenishment', 'active' => ['operations/replenishment']],
@@ -57,51 +54,51 @@ return [
         ],
     ],
     [
-        'label' => 'Fulfillment', 'icon' => 'truck-delivery', 'permission' => 'nav.fulfillment',
+        'label' => 'Fulfillment', 'icon' => 'truck-delivery',
         'active' => ['fulfillment*'],
         'items' => [
             ['label' => 'Jobs Dashboard', 'href' => '/jobs'],
             ['divider' => true],
             ['label' => 'Material Check', 'href' => '/fulfillment/material-check'],
-            ['label' => 'Reservations Dashboard', 'href' => '/fulfillment/job-reservations', 'permission' => 'reservations.dashboard.view'],
+            ['label' => 'Reservations Dashboard', 'href' => '/fulfillment/job-reservations'],
         ],
     ],
     [
-        'label' => 'Configurator', 'icon' => 'adjustments-horizontal', 'permission' => 'nav.configurator',
+        'label' => 'Configurator', 'icon' => 'adjustments-horizontal',
         'active' => ['config*'],
         'items' => [
-            ['label' => 'Entry Builder', 'href' => '/config', 'permission' => 'configurator.view', 'active' => ['config']],
-            ['label' => 'Fabrication Package', 'href' => '/config/package', 'permission' => 'configurator.view', 'active' => ['config/package']],
-            ['label' => 'Door Labels', 'href' => '/config/labels', 'permission' => 'configurator.view', 'active' => ['config/labels']],
+            ['label' => 'Entry Builder', 'href' => '/config', 'active' => ['config']],
+            ['label' => 'Fabrication Package', 'href' => '/config/package', 'active' => ['config/package']],
+            ['label' => 'Door Labels', 'href' => '/config/labels', 'active' => ['config/labels']],
             ['divider' => true],
-            ['label' => 'Configurator Admin', 'href' => '/config/admin', 'permission' => 'configurator.catalog.manage', 'active' => ['config/admin']],
+            ['label' => 'Configurator Admin', 'href' => '/config/admin', 'active' => ['config/admin']],
         ],
     ],
     [
-        'label' => 'Reports', 'icon' => 'chart-bar', 'permission' => 'nav.reports',
+        'label' => 'Reports', 'icon' => 'chart-bar',
         'href' => '/reports', 'active' => ['reports'],
     ],
     [
-        'label' => 'Shipments', 'icon' => 'package', 'permission' => 'nav.shipments',
+        'label' => 'Shipments', 'icon' => 'package',
         'active' => ['shipments*'],
         'items' => [
             ['label' => 'Shipping Queue', 'href' => '/shipments/queue', 'active' => ['shipments/queue']],
             ['label' => 'Shipments', 'href' => '/shipments', 'active' => ['shipments']],
-            ['label' => 'Types & Checklists', 'href' => '/shipments#types', 'permission' => 'shipments.types.manage'],
+            ['label' => 'Types & Checklists', 'href' => '/shipments#types'],
         ],
     ],
     [
-        'label' => 'Field & Fleet', 'icon' => 'truck', 'permission' => 'nav.fleet',
+        'label' => 'Field & Fleet', 'icon' => 'truck',
         'active' => ['fleet*'],
         'items' => [
             ['label' => 'Fleet Overview', 'href' => '/fleet', 'active' => ['fleet']],
             ['label' => 'Assets', 'href' => '/fleet#assets'],
             ['label' => 'Work Orders', 'href' => '/fleet#work-orders'],
-            ['label' => 'Field Inbox', 'href' => '/fleet#inbox', 'permission' => 'fleet.manage'],
+            ['label' => 'Field Inbox', 'href' => '/fleet#inbox'],
         ],
     ],
     [
-        'label' => 'Maintenance', 'icon' => 'tool', 'permission' => 'nav.maintenance',
+        'label' => 'Maintenance', 'icon' => 'tool',
         'active' => ['maintenance*'],
         'items' => [
             ['label' => 'Maintenance Hub', 'href' => '/maintenance'],
@@ -113,23 +110,23 @@ return [
         ],
     ],
     [
-        'label' => 'Fabrication', 'icon' => 'hammer', 'permission' => 'nav.fabrication',
+        'label' => 'Fabrication', 'icon' => 'hammer',
         'active' => ['fabrication*'],
         'items' => [
             ['label' => 'Work Orders', 'href' => '/fabrication/work-orders', 'active' => ['fabrication/work-orders']],
-            ['label' => 'Work Queue', 'href' => '/fabrication/work-queue', 'permission' => 'fabrication.work-orders.view', 'active' => ['fabrication/work-queue']],
-            ['label' => 'Programming Queue', 'href' => '/fabrication/programming-queue', 'permission' => 'fabrication.work-orders.view', 'active' => ['fabrication/programming-queue']],
-            ['label' => 'Cut Lists', 'href' => '/fabrication/cut-lists', 'permission' => 'fabrication.work-orders.view', 'active' => ['fabrication/cut-lists']],
-            ['label' => 'Quality Reports', 'href' => '/fabrication/quality', 'permission' => 'quality.view', 'active' => ['fabrication/quality']],
+            ['label' => 'Work Queue', 'href' => '/fabrication/work-queue', 'active' => ['fabrication/work-queue']],
+            ['label' => 'Programming Queue', 'href' => '/fabrication/programming-queue', 'active' => ['fabrication/programming-queue']],
+            ['label' => 'Cut Lists', 'href' => '/fabrication/cut-lists', 'active' => ['fabrication/cut-lists']],
+            ['label' => 'Quality Reports', 'href' => '/fabrication/quality', 'active' => ['fabrication/quality']],
             ['label' => 'Shop Floor Display', 'href' => '/shop', 'target' => '_blank', 'external' => true],
             ['label' => 'Cut Flow', 'href' => '/cut-station', 'target' => '_blank', 'external' => true, 'admin_only' => true],
         ],
     ],
     [
-        'label' => 'Admin', 'icon' => 'settings', 'permission' => 'nav.admin',
+        'label' => 'Admin', 'icon' => 'settings',
         'href' => '/admin', 'active' => ['admin*'], 'current' => ['admin'],
     ],    [
-        'label' => 'Development', 'icon' => 'bug', 'permission' => 'nav.admin', 'admin_only' => true,
+        'label' => 'Development', 'icon' => 'bug', 'admin_only' => true,
         'href' => '/development', 'active' => ['development'],
     ],
 ];

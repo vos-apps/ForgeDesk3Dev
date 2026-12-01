@@ -897,8 +897,8 @@ Route::middleware('auth:sanctum')->group(function () {
             Route::post('/work-queue/reassign', [\App\Http\Controllers\Api\WorkQueueController::class, 'reassign'])->middleware('permission:fabrication.work-orders.edit');
             Route::put('/work-queue/work-orders/{id}/operators/{userId}/schedule', [\App\Http\Controllers\Api\WorkQueueController::class, 'setOperatorSchedule'])->middleware('permission:fabrication.work-orders.edit');
             Route::get('/programming-queue', [\App\Http\Controllers\Api\ProgrammingQueueController::class, 'index']);
-            Route::post('/programming-queue/reorder', [\App\Http\Controllers\Api\ProgrammingQueueController::class, 'reorder'])->middleware('permission:fabrication.work-orders.edit');
-            Route::delete('/programming-queue/order', [\App\Http\Controllers\Api\ProgrammingQueueController::class, 'resetOrder'])->middleware('permission:fabrication.work-orders.edit');
+            Route::post('/programming-queue/reorder', [\App\Http\Controllers\Api\ProgrammingQueueController::class, 'reorder'])->middleware('permission:fabrication.cut-lists.edit');
+            Route::delete('/programming-queue/order', [\App\Http\Controllers\Api\ProgrammingQueueController::class, 'resetOrder'])->middleware('permission:fabrication.cut-lists.edit');
             $se = \App\Http\Controllers\Api\ScheduleEntryController::class;
             Route::post('/schedule-entries', [$se, 'store'])->middleware('permission:fabrication.work-orders.edit');
             Route::patch('/schedule-entries/{id}', [$se, 'update'])->middleware('permission:fabrication.work-orders.edit');
@@ -915,28 +915,28 @@ Route::middleware('auth:sanctum')->group(function () {
             Route::put('/work-orders/{id}/assignments', [\App\Http\Controllers\Api\WorkOrderController::class, 'updateAssignments'])->middleware('permission:fabrication.work-orders.edit');
             Route::patch('/work-orders/{id}/status', [\App\Http\Controllers\Api\WorkOrderController::class, 'updateStatus'])->middleware('permission:fabrication.work-orders.edit');
             Route::post('/work-orders/{id}/completion-email', [\App\Http\Controllers\Api\WorkOrderController::class, 'sendCompletionEmail'])->middleware(['permission:fabrication.work-orders.edit', 'permission:fabrication.work-orders.completion-email']);
-            Route::post('/work-orders/{id}/cutlist-upload', [\App\Http\Controllers\Api\WorkOrderController::class, 'uploadCutlist'])->middleware('permission:fabrication.work-orders.edit');
+            Route::post('/work-orders/{id}/cutlist-upload', [\App\Http\Controllers\Api\WorkOrderController::class, 'uploadCutlist'])->middleware('permission:fabrication.cut-lists.edit');
 
             // Cut lists (CutFlow cut_jobs/parts) — edit while uncut, view once cut
             $cl = \App\Http\Controllers\Api\CutListController::class;
             Route::get('/cut-lists', [$cl, 'index']);
             Route::get('/cut-lists/part-options', [$cl, 'partOptions']);
-            Route::get('/cut-lists/work-order-options', [$cl, 'workOrderOptions'])->middleware('permission:fabrication.work-orders.edit');
-            Route::post('/cut-lists', [$cl, 'store'])->middleware('permission:fabrication.work-orders.edit');
+            Route::get('/cut-lists/work-order-options', [$cl, 'workOrderOptions'])->middleware('permission:fabrication.cut-lists.edit');
+            Route::post('/cut-lists', [$cl, 'store'])->middleware('permission:fabrication.cut-lists.edit');
             Route::get('/cut-lists/{id}', [$cl, 'show']);
             Route::get('/cut-lists/{id}/log', [$cl, 'log']);
             Route::get('/cut-lists/{id}/elevation-links', [$cl, 'elevationLinks']);
-            Route::put('/cut-lists/{id}/elevation-links', [$cl, 'saveElevationLinks'])->middleware('permission:fabrication.work-orders.edit');
-            Route::put('/cut-lists/{id}/work-order', [$cl, 'linkWorkOrder'])->middleware('permission:fabrication.work-orders.edit');
+            Route::put('/cut-lists/{id}/elevation-links', [$cl, 'saveElevationLinks'])->middleware('permission:fabrication.cut-lists.edit');
+            Route::put('/cut-lists/{id}/work-order', [$cl, 'linkWorkOrder'])->middleware('permission:fabrication.cut-lists.edit');
             Route::get('/cut-lists-cutters', [$cl, 'cutters']);
-            Route::post('/cut-lists/{id}/mark-cut', [$cl, 'markCut'])->middleware('permission:fabrication.work-orders.edit');
+            Route::post('/cut-lists/{id}/mark-cut', [$cl, 'markCut'])->middleware('permission:fabrication.cut-lists.edit');
             Route::get('/cut-lists/{id}/sill-quarter-points', [$cl, 'sillQuarterPoints']);
-            Route::put('/cut-lists/{id}', [$cl, 'update'])->middleware('permission:fabrication.work-orders.edit');
-            Route::delete('/cut-lists/{id}', [$cl, 'destroy'])->middleware('permission:fabrication.work-orders.edit');
-            Route::post('/cut-lists/{id}/parts/bulk', [$cl, 'bulkStoreParts'])->middleware('permission:fabrication.work-orders.edit');
-            Route::post('/cut-lists/{id}/parts', [$cl, 'storePart'])->middleware('permission:fabrication.work-orders.edit');
-            Route::put('/cut-lists/{id}/parts/{partId}', [$cl, 'updatePart'])->middleware('permission:fabrication.work-orders.edit');
-            Route::delete('/cut-lists/{id}/parts/{partId}', [$cl, 'destroyPart'])->middleware('permission:fabrication.work-orders.edit');
+            Route::put('/cut-lists/{id}', [$cl, 'update'])->middleware('permission:fabrication.cut-lists.edit');
+            Route::delete('/cut-lists/{id}', [$cl, 'destroy'])->middleware('permission:fabrication.cut-lists.edit');
+            Route::post('/cut-lists/{id}/parts/bulk', [$cl, 'bulkStoreParts'])->middleware('permission:fabrication.cut-lists.edit');
+            Route::post('/cut-lists/{id}/parts', [$cl, 'storePart'])->middleware('permission:fabrication.cut-lists.edit');
+            Route::put('/cut-lists/{id}/parts/{partId}', [$cl, 'updatePart'])->middleware('permission:fabrication.cut-lists.edit');
+            Route::delete('/cut-lists/{id}/parts/{partId}', [$cl, 'destroyPart'])->middleware('permission:fabrication.cut-lists.edit');
 
             // Work Order Drawings (shop drawings file uploads)
             Route::get('/work-orders/{id}/drawings', [\App\Http\Controllers\Api\WoDrawingController::class, 'index']);
@@ -967,31 +967,31 @@ Route::middleware('auth:sanctum')->group(function () {
 
             // Elevation Types (admin-managed list)
             Route::get('/elevation-types', [\App\Http\Controllers\Api\ElevationTypeController::class, 'index']);
-            Route::post('/elevation-types', [\App\Http\Controllers\Api\ElevationTypeController::class, 'store'])->middleware('permission:fabrication.work-orders.edit');
-            Route::put('/elevation-types/{id}', [\App\Http\Controllers\Api\ElevationTypeController::class, 'update'])->middleware('permission:fabrication.work-orders.edit');
-            Route::delete('/elevation-types/{id}', [\App\Http\Controllers\Api\ElevationTypeController::class, 'destroy'])->middleware('permission:fabrication.work-orders.edit');
+            Route::post('/elevation-types', [\App\Http\Controllers\Api\ElevationTypeController::class, 'store'])->middleware('permission:fabrication.shop-setup.manage');
+            Route::put('/elevation-types/{id}', [\App\Http\Controllers\Api\ElevationTypeController::class, 'update'])->middleware('permission:fabrication.shop-setup.manage');
+            Route::delete('/elevation-types/{id}', [\App\Http\Controllers\Api\ElevationTypeController::class, 'destroy'])->middleware('permission:fabrication.shop-setup.manage');
             Route::get('/job-step-templates', [\App\Http\Controllers\Api\JobStepTemplateController::class, 'index']);
-            Route::post('/job-step-templates', [\App\Http\Controllers\Api\JobStepTemplateController::class, 'store'])->middleware('permission:fabrication.work-orders.edit');
-            Route::put('/job-step-templates/order', [\App\Http\Controllers\Api\JobStepTemplateController::class, 'reorder'])->middleware('permission:fabrication.work-orders.edit');
-            Route::patch('/job-step-templates/{id}', [\App\Http\Controllers\Api\JobStepTemplateController::class, 'update'])->middleware('permission:fabrication.work-orders.edit');
-            Route::delete('/job-step-templates/{id}', [\App\Http\Controllers\Api\JobStepTemplateController::class, 'destroy'])->middleware('permission:fabrication.work-orders.edit');
-            Route::post('/stage-templates', [\App\Http\Controllers\Api\ElevationTypeController::class, 'storeTemplate'])->middleware('permission:fabrication.work-orders.edit');
-            Route::patch('/stage-templates/{id}', [\App\Http\Controllers\Api\ElevationTypeController::class, 'updateTemplate'])->middleware('permission:fabrication.work-orders.edit');
-            Route::delete('/stage-templates/{id}', [\App\Http\Controllers\Api\ElevationTypeController::class, 'destroyTemplate'])->middleware('permission:fabrication.work-orders.edit');
+            Route::post('/job-step-templates', [\App\Http\Controllers\Api\JobStepTemplateController::class, 'store'])->middleware('permission:fabrication.shop-setup.manage');
+            Route::put('/job-step-templates/order', [\App\Http\Controllers\Api\JobStepTemplateController::class, 'reorder'])->middleware('permission:fabrication.shop-setup.manage');
+            Route::patch('/job-step-templates/{id}', [\App\Http\Controllers\Api\JobStepTemplateController::class, 'update'])->middleware('permission:fabrication.shop-setup.manage');
+            Route::delete('/job-step-templates/{id}', [\App\Http\Controllers\Api\JobStepTemplateController::class, 'destroy'])->middleware('permission:fabrication.shop-setup.manage');
+            Route::post('/stage-templates', [\App\Http\Controllers\Api\ElevationTypeController::class, 'storeTemplate'])->middleware('permission:fabrication.shop-setup.manage');
+            Route::patch('/stage-templates/{id}', [\App\Http\Controllers\Api\ElevationTypeController::class, 'updateTemplate'])->middleware('permission:fabrication.shop-setup.manage');
+            Route::delete('/stage-templates/{id}', [\App\Http\Controllers\Api\ElevationTypeController::class, 'destroyTemplate'])->middleware('permission:fabrication.shop-setup.manage');
 
             // Complexity tiers (stage template sets)
             Route::get('/stage-template-sets', [\App\Http\Controllers\Api\StageTemplateSetController::class, 'index']);
-            Route::post('/stage-template-sets', [\App\Http\Controllers\Api\StageTemplateSetController::class, 'store'])->middleware('permission:fabrication.work-orders.edit');
-            Route::post('/stage-template-sets/{id}/duplicate', [\App\Http\Controllers\Api\StageTemplateSetController::class, 'duplicate'])->middleware('permission:fabrication.work-orders.edit');
-            Route::patch('/stage-template-sets/{id}',[\App\Http\Controllers\Api\StageTemplateSetController::class, 'update'])->middleware('permission:fabrication.work-orders.edit');
-            Route::delete('/stage-template-sets/{id}', [\App\Http\Controllers\Api\StageTemplateSetController::class, 'destroy'])->middleware('permission:fabrication.work-orders.edit');
+            Route::post('/stage-template-sets', [\App\Http\Controllers\Api\StageTemplateSetController::class, 'store'])->middleware('permission:fabrication.shop-setup.manage');
+            Route::post('/stage-template-sets/{id}/duplicate', [\App\Http\Controllers\Api\StageTemplateSetController::class, 'duplicate'])->middleware('permission:fabrication.shop-setup.manage');
+            Route::patch('/stage-template-sets/{id}',[\App\Http\Controllers\Api\StageTemplateSetController::class, 'update'])->middleware('permission:fabrication.shop-setup.manage');
+            Route::delete('/stage-template-sets/{id}', [\App\Http\Controllers\Api\StageTemplateSetController::class, 'destroy'])->middleware('permission:fabrication.shop-setup.manage');
 
             Route::get('/fab-users', [\App\Http\Controllers\Api\FabUserController::class, 'index']);
-            Route::post('/fab-users', [\App\Http\Controllers\Api\FabUserController::class, 'store'])->middleware('permission:fabrication.work-orders.edit');
-            Route::put('/fab-users/{id}', [\App\Http\Controllers\Api\FabUserController::class, 'update'])->middleware('permission:fabrication.work-orders.edit');
-            Route::delete('/fab-users/{id}', [\App\Http\Controllers\Api\FabUserController::class, 'destroy'])->middleware('permission:fabrication.work-orders.edit');
+            Route::post('/fab-users', [\App\Http\Controllers\Api\FabUserController::class, 'store'])->middleware('permission:fabrication.shop-setup.manage');
+            Route::put('/fab-users/{id}', [\App\Http\Controllers\Api\FabUserController::class, 'update'])->middleware('permission:fabrication.shop-setup.manage');
+            Route::delete('/fab-users/{id}', [\App\Http\Controllers\Api\FabUserController::class, 'destroy'])->middleware('permission:fabrication.shop-setup.manage');
             Route::get('/fab-users/{id}/pin', [\App\Http\Controllers\Api\FabUserController::class, 'showPin'])->middleware('permission:users.edit');
-            Route::post('/fab-users/{id}/set-pin', [\App\Http\Controllers\Api\FabUserController::class, 'setPin'])->middleware('permission:fabrication.work-orders.edit');
+            Route::post('/fab-users/{id}/set-pin', [\App\Http\Controllers\Api\FabUserController::class, 'setPin'])->middleware('permission:fabrication.shop-setup.manage');
 
             Route::get('/work-orders/{workOrderId}/steps', [\App\Http\Controllers\Api\JobStepController::class, 'index']);
             Route::patch('/work-orders/{workOrderId}/steps/complete-all', [\App\Http\Controllers\Api\JobStepController::class, 'completeAll'])->middleware('permission:fabrication.work-orders.edit');

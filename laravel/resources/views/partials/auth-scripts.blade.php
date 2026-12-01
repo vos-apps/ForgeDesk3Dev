@@ -66,9 +66,6 @@
         el.textContent = currentUser.email || '';
       });
 
-      // Apply navigation permissions
-      applyNavigationPermissions();
-
       // Apply action permissions (buttons, forms, etc.)
       applyActionPermissions();
     }
@@ -103,48 +100,6 @@
   // Pricing visibility helper
   function canViewPricing() {
     return hasPermission('pricing.view');
-  }
-
-  // Apply navigation permissions - hide nav items user doesn't have access to
-  function applyNavigationPermissions() {
-    if (!currentUser || !currentUser.permissions) {
-      // If no user or permissions, hide all navigation (will show login page)
-      return;
-    }
-
-    // Admins always have full navigation access
-    if (currentUser.role === 'admin') {
-      return;
-    }
-
-    // Check if navigation permissions exist in the system
-    // If no nav.* permissions exist at all, assume migration hasn't run yet - show all navigation
-    const hasAnyNavPermissions = currentUser.permissions.some(p => p.startsWith('nav.'));
-
-    if (!hasAnyNavPermissions) {
-      // Navigation permissions not yet set up - show all navigation for backwards compatibility
-      console.log('Navigation permissions not found - showing all navigation items');
-      return;
-    }
-
-    // Find all navigation items with permission requirements
-    const navItems = document.querySelectorAll('[data-nav-permission]');
-
-    navItems.forEach(item => {
-      // A space-separated list means "any of these" (sections that absorbed items from another section).
-      const required = item.getAttribute('data-nav-permission').split(/\s+/).filter(Boolean);
-
-      // Check if user has the required permission
-      if (!required.some(p => hasPermission(p))) {
-        // Hide the entire nav item
-        item.style.display = 'none';
-      } else {
-        // Ensure it's visible (in case it was previously hidden)
-        item.style.display = '';
-      }
-    });
-
-    tidyNavMenus();
   }
 
   // Hide dropdown group headings and dividers that would be left with nothing visible under them

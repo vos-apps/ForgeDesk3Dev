@@ -1,6 +1,6 @@
 {{-- Admin section: Users and Roles (pane markup + modals + script) --}}
                     <!-- User Management Tab -->
-                    <div class="tab-pane active show" id="tab-users" role="tabpanel">
+                    <div class="tab-pane {{ Auth::user()?->hasPermission('users.view') === false ? '' : 'active show' }}" id="tab-users" role="tabpanel">
                       <div class="mb-3 d-flex justify-content-between align-items-center">
                         <h3 class="mb-0">Users</h3>
                         <div class="btn-list">
@@ -1005,11 +1005,11 @@
 
       // Initialize on page load
       document.addEventListener('DOMContentLoaded', function() {
-        loadUsers();
-        loadRoles();
-        loadStatistics();
-        loadPricingStats();
-        loadCurrentEzEstimate();
+        // Only ask for what this person's tabs show.
+        const may = p => isAdmin() || hasPermission(p);
+        if (may('users.view')) { loadUsers(); loadStatistics(); }
+        if (may('roles.view')) loadRoles();
+        if (may('pricing.import')) { loadPricingStats(); loadCurrentEzEstimate(); }
       });
 
       // Filter handlers

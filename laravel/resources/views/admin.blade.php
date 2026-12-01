@@ -3,6 +3,20 @@
 @section('title', 'Admin Panel - ForgeDesk')
 
 @section('content')
+    @php
+      // Tab => any of these permissions. The page itself opens with any of them bar View Settings (config/pages.php).
+      $tabs = array_filter([
+        'users' => ['users.view'],
+        'permissions' => ['roles.view'],
+        'settings' => ['settings.view', 'settings.edit'],
+        'calendar' => ['calendar.manage'],
+        'shipping' => ['settings.edit'],
+        'inventory' => ['pricing.import'],
+        'elevation-types' => ['fabrication.shop-setup.manage'],
+        'fab-users' => ['fabrication.shop-setup.manage'],
+      ], fn ($any) => Auth::user()?->hasAnyPermission($any) ?? true);
+      $firstTab = array_key_first($tabs);
+    @endphp
     <div class="page-wrapper">
       <div class="page-header d-print-none">
         <div class="container-xl">
@@ -22,36 +36,60 @@
             <div class="col-lg-3 col-xl-2">
               <div class="card admin-nav-card">
                 <div class="list-group list-group-flush" id="adminNav" role="tablist">
+                  @if (isset($tabs['users']) || isset($tabs['permissions']))
                   <div class="admin-nav-label">People &amp; access</div>
-                  <a href="#tab-users" class="list-group-item list-group-item-action active" data-bs-toggle="tab" role="tab" data-title="Users" data-stats="1">
+                  @endif
+                  @isset($tabs['users'])
+                  <a href="#tab-users" class="list-group-item list-group-item-action {{ $firstTab === 'users' ? 'active' : '' }}" data-bs-toggle="tab" role="tab" data-title="Users" data-stats="1">
                     <i class="ti ti-users me-2"></i>Users
                   </a>
-                  <a href="#tab-permissions" class="list-group-item list-group-item-action" data-bs-toggle="tab" role="tab" data-title="Roles &amp; Permissions" data-stats="1">
+                  @endisset
+                  @isset($tabs['permissions'])
+                  <a href="#tab-permissions" class="list-group-item list-group-item-action {{ $firstTab === 'permissions' ? 'active' : '' }}" data-bs-toggle="tab" role="tab" data-title="Roles &amp; Permissions" data-stats="1">
                     <i class="ti ti-shield-lock me-2"></i>Roles &amp; Permissions
                   </a>
+                  @endisset
+                  @if (isset($tabs['settings']) || isset($tabs['calendar']) || isset($tabs['shipping']))
                   <div class="admin-nav-label">Company</div>
-                  <a href="#tab-settings" class="list-group-item list-group-item-action" data-bs-toggle="tab" role="tab" data-title="System Settings">
+                  @endif
+                  @isset($tabs['settings'])
+                  <a href="#tab-settings" class="list-group-item list-group-item-action {{ $firstTab === 'settings' ? 'active' : '' }}" data-bs-toggle="tab" role="tab" data-title="System Settings">
                     <i class="ti ti-settings me-2"></i>System Settings
                   </a>
-                  <a href="#tab-calendar" class="list-group-item list-group-item-action" data-bs-toggle="tab" role="tab" data-title="Company Calendar">
+                  @endisset
+                  @isset($tabs['calendar'])
+                  <a href="#tab-calendar" class="list-group-item list-group-item-action {{ $firstTab === 'calendar' ? 'active' : '' }}" data-bs-toggle="tab" role="tab" data-title="Company Calendar">
                     <i class="ti ti-calendar-event me-2"></i>Company Calendar
                   </a>
-                  <a href="#tab-shipping" class="list-group-item list-group-item-action" data-bs-toggle="tab" role="tab" data-title="Shipping Settings">
+                  @endisset
+                  @isset($tabs['shipping'])
+                  <a href="#tab-shipping" class="list-group-item list-group-item-action {{ $firstTab === 'shipping' ? 'active' : '' }}" data-bs-toggle="tab" role="tab" data-title="Shipping Settings">
                     <i class="ti ti-truck-delivery me-2"></i>Shipping Settings
                   </a>
+                  @endisset
+                  @if (isset($tabs['inventory']))
                   <div class="admin-nav-label">Inventory</div>
-                  <a href="#tab-inventory" class="list-group-item list-group-item-action" data-bs-toggle="tab" role="tab" data-title="Inventory Pricing">
+                  @endif
+                  @isset($tabs['inventory'])
+                  <a href="#tab-inventory" class="list-group-item list-group-item-action {{ $firstTab === 'inventory' ? 'active' : '' }}" data-bs-toggle="tab" role="tab" data-title="Inventory Pricing">
                     <i class="ti ti-package me-2"></i>Pricing Management
                   </a>
+                  @endisset
+                  @if (isset($tabs['elevation-types']) || isset($tabs['fab-users']))
                   <div class="admin-nav-label">Fabrication</div>
-                  <a href="#tab-elevation-types" class="list-group-item list-group-item-action" data-bs-toggle="tab" role="tab" data-title="Elevation Types &amp; Job Steps"
+                  @endif
+                  @isset($tabs['elevation-types'])
+                  <a href="#tab-elevation-types" class="list-group-item list-group-item-action {{ $firstTab === 'elevation-types' ? 'active' : '' }}" data-bs-toggle="tab" role="tab" data-title="Elevation Types &amp; Job Steps"
                      onclick="loadElevationTypes(); loadJobStepTemplates()">
                     <i class="ti ti-ruler-2 me-2"></i>Elevation Types &amp; Steps
                   </a>
-                  <a href="#tab-fab-users" class="list-group-item list-group-item-action" data-bs-toggle="tab" role="tab" data-title="Fab Users"
+                  @endisset
+                  @isset($tabs['fab-users'])
+                  <a href="#tab-fab-users" class="list-group-item list-group-item-action {{ $firstTab === 'fab-users' ? 'active' : '' }}" data-bs-toggle="tab" role="tab" data-title="Fab Users"
                      onclick="loadFabUsersAdmin()">
                     <i class="ti ti-hard-hat me-2"></i>Fab Users
                   </a>
+                  @endisset
                 </div>
               </div>
             </div>
@@ -164,11 +202,12 @@
 
       document.addEventListener('DOMContentLoaded', () => {
         // Deep link support, e.g. /admin#tab-settings
-        if (location.hash && document.querySelector(`a[href="${location.hash}"]`)) {
-          try {
-            new bootstrap.Tab(document.querySelector(`a[href="${location.hash}"]`)).show();
-          } catch (e) { /* bootstrap not ready yet — tab still reachable by click */ }
-        }
+        // Otherwise the first tab offered; Users is the one already open in the markup. A click (not
+        // Tab.show()) so tabs that load their data from onclick do so.
+        const links = [...document.querySelectorAll('#adminNav a')];
+        const wanted = links.find(a => a.getAttribute('href') === location.hash)
+          || (links[0]?.getAttribute('href') === '#tab-users' ? null : links[0]);
+        if (wanted) setTimeout(() => wanted.click(), 0);
       });
 
 </script>

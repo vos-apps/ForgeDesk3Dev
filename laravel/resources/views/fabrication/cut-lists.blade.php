@@ -21,7 +21,7 @@
           <h2 class="page-title">Cut Lists</h2>
         </div>
         <div class="col-auto ms-auto d-flex gap-2">
-          <button class="btn btn-primary" id="cl-new-btn" data-permission="fabrication.work-orders.edit" onclick="clOpenNew()">
+          <button class="btn btn-primary" id="cl-new-btn" data-permission="fabrication.cut-lists.edit" onclick="clOpenNew()">
             <i class="ti ti-plus me-1"></i>New cut list
           </button>
           <button class="btn btn-outline-secondary" onclick="clShowList()" id="cl-back" style="display:none">
@@ -72,7 +72,7 @@
             <h3 class="card-title mb-0"><span id="cl-d-name"></span> <span id="cl-d-status" class="badge ms-2"></span></h3>
             <div class="card-actions">
               <a class="btn btn-sm btn-outline-primary" id="cl-sill-btn" style="display:none" target="_blank" rel="noopener"><i class="ti ti-file-type-pdf me-1"></i>Sill quarter points</a>
-              <span data-permission="fabrication.work-orders.edit">
+              <span data-permission="fabrication.cut-lists.edit">
               <button class="btn btn-sm btn-outline-secondary" onclick="clRename()"><i class="ti ti-pencil me-1"></i>Rename</button>
               <button class="btn btn-sm btn-success" id="cl-markcut-btn" onclick="clOpenMarkCut()"><i class="ti ti-check me-1"></i>Mark cut (other saw)</button>
               <button class="btn btn-sm btn-primary" onclick="clOpenPart()"><i class="ti ti-plus me-1"></i>Add line</button>
@@ -229,7 +229,7 @@ const API = (p, o = {}) => fetch('/api/v1' + p, {
   credentials: 'include',
   headers: { 'Accept': 'application/json', 'X-CSRF-TOKEN': document.querySelector('meta[name="csrf-token"]')?.content || '', ...(o.headers || {}) },
 });
-const canEditCL = () => typeof hasPermission === 'function' ? hasPermission('fabrication.work-orders.edit') : true;
+const canEditCL = () => typeof hasPermission === 'function' ? hasPermission('fabrication.cut-lists.edit') : true;
 
 let clLists = [];
 let clCurrent = null;

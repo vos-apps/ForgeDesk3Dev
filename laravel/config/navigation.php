@@ -5,25 +5,20 @@
  * top navbar and once in the sidebar (Tabler shows one based on the user's
  * `navbar-position` preference).
  *
+ * What each person sees is decided by config/pages.php: a link appears only if its page is usable, a section
+ * only if it has such a link, and a heading only if something is left under it.
+ *
  * Section keys
  *   label       Visible title.
  *   icon        Tabler icon name (webfont class `ti ti-<icon>`).
- *   permission  `nav.*` permission (or a list: visible if the user has ANY of them); becomes
- *               data-nav-permission so applyNavigationPermissions() can hide it.
  *   href        Leaf section (no dropdown).
- *   action_permission  Optional data-permission on a section (hidden by applyActionPermissions()).
  *   active      Request::is() patterns that mark the section active.
  *   items       Dropdown entries (below).
  *
  * Item keys
  *   divider     true => a separator, nothing else.
- *   header      a group heading ('Catalog', 'Stock', ...), nothing else. Hidden by
- *               applyNavigationPermissions() when none of its group's items is visible.
- *   nav         The `nav.*` permission an item needs. Required on items of a section whose
- *               `permission` is a list, so moving an item between sections never changes who
- *               sees it (it keeps the permission of the section it came from).
+ *   header      a group heading ('Catalog', 'Stock', ...), nothing else.
  *   label, href
- *   permission  Optional data-permission (hidden by applyActionPermissions()).
  *   active      Request::is() patterns that mark just this item active.
  *   target      e.g. _blank (adds rel=noopener; with `external` an icon is shown).
  *   badge       [text, css classes].
@@ -31,93 +26,91 @@
  */
 return [
     [
-        'label' => 'Dashboard', 'icon' => 'home', 'permission' => 'nav.dashboard',
+        'label' => 'Dashboard', 'icon' => 'home',
         'href' => '/', 'active' => ['/'],
     ],
     [
-        // Stock and purchasing. Purchasing + stock control used to live under "Operations" (nav.operations).
-        'label' => 'Inventory', 'icon' => 'package', 'permission' => ['nav.inventory', 'nav.operations'],
+        // Stock and purchasing. Purchasing + stock control used to live under "Operations".
+        'label' => 'Inventory', 'icon' => 'package',
         'active' => ['inventory/*', 'low-stock', 'critical-stock', 'transactions', 'categories', 'suppliers',
             'purchase-orders', 'cycle-counting', 'storage-locations', 'operations/*'],
         'items' => [
             ['header' => 'Catalog'],
-            ['label' => 'All Products', 'href' => '/inventory/products', 'active' => ['inventory/products'], 'nav' => 'nav.inventory'],
-            ['label' => 'Categories', 'href' => '/categories', 'nav' => 'nav.inventory'],
-            ['label' => 'Suppliers', 'href' => '/suppliers', 'nav' => 'nav.inventory'],
+            ['label' => 'All Products', 'href' => '/inventory/products', 'active' => ['inventory/products']],
+            ['label' => 'Categories', 'href' => '/categories'],
+            ['label' => 'Suppliers', 'href' => '/suppliers'],
             ['header' => 'Stock'],
-            ['label' => 'Low Stock', 'href' => '/low-stock', 'nav' => 'nav.inventory'],
-            ['label' => 'Critical Stock', 'href' => '/critical-stock', 'nav' => 'nav.inventory'],
-            ['label' => 'Cycle Counting', 'href' => '/cycle-counting', 'nav' => 'nav.operations'],
-            ['label' => 'Storage Locations', 'href' => '/storage-locations', 'nav' => 'nav.operations'],
+            ['label' => 'Low Stock', 'href' => '/low-stock'],
+            ['label' => 'Critical Stock', 'href' => '/critical-stock'],
+            ['label' => 'Cycle Counting', 'href' => '/cycle-counting'],
+            ['label' => 'Storage Locations', 'href' => '/storage-locations'],
             ['header' => 'Activity'],
-            ['label' => 'Transaction History', 'href' => '/transactions', 'nav' => 'nav.inventory'],
+            ['label' => 'Transaction History', 'href' => '/transactions'],
             ['header' => 'Purchasing'],
-            ['label' => 'Replenishment', 'href' => '/operations/replenishment', 'active' => ['operations/replenishment'], 'nav' => 'nav.operations'],
-            ['label' => 'Purchase Orders', 'href' => '/purchase-orders', 'nav' => 'nav.operations'],
+            ['label' => 'Replenishment', 'href' => '/operations/replenishment', 'active' => ['operations/replenishment']],
+            ['label' => 'Purchase Orders', 'href' => '/purchase-orders'],
         ],
     ],
     [
-        'label' => 'Jobs', 'icon' => 'truck-delivery', 'permission' => 'nav.fulfillment',
+        'label' => 'Jobs', 'icon' => 'truck-delivery',
         'active' => ['jobs', 'fulfillment*'],
         'items' => [
             ['label' => 'Jobs Dashboard', 'href' => '/jobs', 'active' => ['jobs']],
             ['divider' => true],
             ['label' => 'Material Check', 'href' => '/fulfillment/material-check'],
-            ['label' => 'Reservations Dashboard', 'href' => '/fulfillment/job-reservations', 'permission' => 'reservations.dashboard.view'],
+            ['label' => 'Reservations Dashboard', 'href' => '/fulfillment/job-reservations'],
         ],
     ],
     [
-        'label' => 'Fabrication', 'icon' => 'hammer', 'permission' => 'nav.fabrication',
+        'label' => 'Fabrication', 'icon' => 'hammer',
         'active' => ['fabrication*'],
         'items' => [
             ['label' => 'Work Orders', 'href' => '/fabrication/work-orders', 'active' => ['fabrication/work-orders']],
-            ['label' => 'Work Queue', 'href' => '/fabrication/work-queue', 'permission' => 'fabrication.work-orders.view', 'active' => ['fabrication/work-queue']],
-            ['label' => 'Programming Queue', 'href' => '/fabrication/programming-queue', 'permission' => 'fabrication.work-orders.view', 'active' => ['fabrication/programming-queue']],
-            ['label' => 'Cut Lists', 'href' => '/fabrication/cut-lists', 'permission' => 'fabrication.work-orders.view', 'active' => ['fabrication/cut-lists']],
-            ['label' => 'Documents', 'href' => '/fabrication/documents', 'permission' => 'fabrication.view', 'active' => ['fabrication/documents']],
+            ['label' => 'Work Queue', 'href' => '/fabrication/work-queue', 'active' => ['fabrication/work-queue']],
+            ['label' => 'Programming Queue', 'href' => '/fabrication/programming-queue', 'active' => ['fabrication/programming-queue']],
+            ['label' => 'Cut Lists', 'href' => '/fabrication/cut-lists', 'active' => ['fabrication/cut-lists']],
+            ['label' => 'Documents', 'href' => '/fabrication/documents', 'active' => ['fabrication/documents']],
             ['header' => 'Displays'],
             ['label' => 'Shop Floor Display', 'href' => '/shop', 'target' => '_blank', 'external' => true],
             ['label' => 'Cut Flow', 'href' => '/cut-station', 'target' => '_blank', 'external' => true, 'admin_only' => true],
         ],
     ],
     [
-        // Used to be a Fabrication item, so it keeps that section's nav permission (and its own quality.view).
-        'label' => 'Quality', 'icon' => 'certificate', 'permission' => 'nav.fabrication', 'action_permission' => 'quality.view',
+        'label' => 'Quality', 'icon' => 'certificate',
         'href' => '/fabrication/quality', 'active' => ['fabrication/quality'],
     ],
     [
-        // nav.fulfillment is kept so users who could see the old external Door Configurator link still see this section.
-        'label' => 'Configurator', 'icon' => 'adjustments-horizontal', 'permission' => ['nav.configurator', 'nav.fulfillment'],
+        'label' => 'Configurator', 'icon' => 'adjustments-horizontal',
         'active' => ['config*'],
         'items' => [
-            ['label' => 'Entry Builder', 'href' => '/config', 'permission' => 'configurator.view', 'active' => ['config'], 'nav' => 'nav.configurator'],
-            ['label' => 'Fabrication Package', 'href' => '/config/package', 'permission' => 'configurator.view', 'active' => ['config/package'], 'nav' => 'nav.configurator'],
-            ['label' => 'Door Labels', 'href' => '/config/labels', 'permission' => 'configurator.view', 'active' => ['config/labels'], 'nav' => 'nav.configurator'],
+            ['label' => 'Entry Builder', 'href' => '/config', 'active' => ['config']],
+            ['label' => 'Fabrication Package', 'href' => '/config/package', 'active' => ['config/package']],
+            ['label' => 'Door Labels', 'href' => '/config/labels', 'active' => ['config/labels']],
             ['divider' => true],
-            ['label' => 'Configurator Admin', 'href' => '/config/admin', 'permission' => 'configurator.catalog.manage', 'active' => ['config/admin'], 'nav' => 'nav.configurator'],
+            ['label' => 'Configurator Admin', 'href' => '/config/admin', 'active' => ['config/admin']],
         ],
     ],
     [
-        'label' => 'Shipments', 'icon' => 'package', 'permission' => 'nav.shipments',
+        'label' => 'Shipments', 'icon' => 'package',
         'active' => ['shipments*'],
         'items' => [
             ['label' => 'Shipping Queue', 'href' => '/shipments/queue', 'active' => ['shipments/queue']],
             ['label' => 'Shipments', 'href' => '/shipments', 'active' => ['shipments']],
-            ['label' => 'Types & Checklists', 'href' => '/shipments#types', 'permission' => 'shipments.types.manage'],
+            ['label' => 'Types & Checklists', 'href' => '/shipments#types'],
         ],
     ],
     [
-        'label' => 'Field & Fleet', 'icon' => 'truck', 'permission' => 'nav.fleet',
+        'label' => 'Field & Fleet', 'icon' => 'truck',
         'active' => ['fleet*'],
         'items' => [
             ['label' => 'Fleet Overview', 'href' => '/fleet', 'active' => ['fleet']],
             ['label' => 'Assets', 'href' => '/fleet#assets'],
             ['label' => 'Work Orders', 'href' => '/fleet#work-orders'],
-            ['label' => 'Field Inbox', 'href' => '/fleet#inbox', 'permission' => 'fleet.manage'],
+            ['label' => 'Field Inbox', 'href' => '/fleet#inbox'],
         ],
     ],
     [
-        'label' => 'Maintenance', 'icon' => 'tool', 'permission' => 'nav.maintenance',
+        'label' => 'Maintenance', 'icon' => 'tool',
         'active' => ['maintenance*'],
         'items' => [
             ['label' => 'Maintenance Hub', 'href' => '/maintenance'],
@@ -129,14 +122,14 @@ return [
         ],
     ],
     [
-        'label' => 'Reports', 'icon' => 'chart-bar', 'permission' => 'nav.reports',
+        'label' => 'Reports', 'icon' => 'chart-bar',
         'href' => '/reports', 'active' => ['reports'],
     ],
     [
-        'label' => 'Admin', 'icon' => 'settings', 'permission' => 'nav.admin',
+        'label' => 'Admin', 'icon' => 'settings',
         'href' => '/admin', 'active' => ['admin'], 'current' => ['admin'],
     ],    [
-        'label' => 'Development', 'icon' => 'bug', 'permission' => 'nav.admin', 'admin_only' => true,
+        'label' => 'Development', 'icon' => 'bug', 'admin_only' => true,
         'href' => '/development', 'active' => ['development'],
     ],
 ];

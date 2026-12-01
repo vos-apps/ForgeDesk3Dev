@@ -2,7 +2,8 @@
 
 /*
  * How permissions are presented on the Roles & Permissions screen and the printable chart: grouped and ordered
- * like the app's menu, each area listing view, create, edit, delete, then anything special.
+ * like the app's menu, each area listing view, create, edit, delete, then anything special. What menus and
+ * pages a role sees follows from these: see config/pages.php.
  *
  * Which permissions exist and which roles hold them lives in the database. This file only names, describes and
  * orders them, so a new permission needs a line here as well as its migration (PermissionCatalogTest checks).
@@ -72,10 +73,16 @@ return [
         'Work orders' => [
             'fabrication.work-orders.view' => ['View work orders', 'Work orders, work and programming queues, cut lists, fab users and cut station reports. Needed for any change in these areas.'],
             'fabrication.work-orders.create' => ['Create work orders', 'Add work orders, including from Excel.'],
-            'fabrication.work-orders.edit' => ['Edit work orders and shop setup', 'Change work orders and stages, cut lists, queues, schedules, stage and job step templates, elevation types and fab users (including setting PINs).'],
+            'fabrication.work-orders.edit' => ['Edit work orders', 'Change work orders, their stages, elevations, drawings and job steps, the work queue and schedules, including starting and completing programming lines.'],
             'fabrication.work-orders.delete' => ['Delete work orders', 'Archive or delete work orders.'],
-            'fabrication.work-orders.record-for-others' => ['Record completions for others', 'When completing work in bulk, credit a fab user and backdate it. Also needs Edit work orders and shop setup.'],
-            'fabrication.work-orders.completion-email' => ['Send completion emails', 'Email the project manager and admins that a work order is complete. Also needs Edit work orders and shop setup.'],
+            'fabrication.work-orders.record-for-others' => ['Record completions for others', 'When completing work in bulk, credit a fab user and backdate it. Also needs Edit work orders.'],
+            'fabrication.work-orders.completion-email' => ['Send completion emails', 'Email the project manager and admins that a work order is complete. Also needs Edit work orders.'],
+        ],
+        'Cut lists & programming' => [
+            'fabrication.cut-lists.edit' => ['Edit cut lists and programming', 'Create, change, upload and mark cut lists, and set the programming queue order.'],
+        ],
+        'Shop setup' => [
+            'fabrication.shop-setup.manage' => ['Manage shop setup', 'Stage and job step templates, elevation types and fab users, including setting PINs.'],
         ],
         'Shop documents' => [
             'fabrication.view' => ['View shop documents', 'See fabrication documents.'],
@@ -153,23 +160,6 @@ return [
             'settings.view' => ['View settings', 'See company settings, locations and the CutFlow bridge setup.'],
             'settings.edit' => ['Edit settings', 'Change company settings and locations, label printer, shipping emails, CutFlow bridge and the default dashboard.'],
             'calendar.manage' => ['Manage company calendar', 'Add, change and remove holidays and meeting days.'],
-        ],
-    ],
-
-    // These only show or hide menus; they don't grant access. They go once menus follow access.
-    'Menu Links' => [
-        'These only show or hide menu links. They don\'t grant access.' => [
-            'nav.dashboard' => ['Show Dashboard', 'Shows the Dashboard link.'],
-            'nav.inventory' => ['Show Inventory menu', 'Shows the Inventory menu with its catalog, stock and history links.'],
-            'nav.operations' => ['Show Purchasing and stock control links', 'Adds Cycle Counting, Storage Locations, Replenishment and Purchase Orders to the Inventory menu.'],
-            'nav.fulfillment' => ['Show Jobs menu', 'Shows the Jobs menu, and the Configurator section.'],
-            'nav.fabrication' => ['Show Fabrication menu', 'Shows the Fabrication menu and the Quality link.'],
-            'nav.configurator' => ['Show Configurator menu', 'Shows the Configurator menu and its links.'],
-            'nav.shipments' => ['Show Shipments menu', 'Shows the Shipments menu.'],
-            'nav.fleet' => ['Show Field & Fleet menu', 'Shows the Field & Fleet menu.'],
-            'nav.maintenance' => ['Show Maintenance menu', 'Shows the Maintenance menu.'],
-            'nav.reports' => ['Show Reports', 'Shows the Reports link.'],
-            'nav.admin' => ['Show Admin', 'Shows the Admin link.'],
         ],
     ],
 ];

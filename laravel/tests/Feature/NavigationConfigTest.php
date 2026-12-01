@@ -2,14 +2,15 @@
 
 namespace Tests\Feature;
 
+use App\Models\User;
+use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
 
-/**
- * Guards the nav reorganization: items moved between sections must keep the `nav.*` permission
- * they had before, and no page may become unreachable from the menu.
- */
+/** The menu's structure. Who sees what is covered by PageAccessTest. */
 class NavigationConfigTest extends TestCase
 {
+    use RefreshDatabase;
+
     /** @return array<int, array{section: array, item: array}> */
     private function items(): array
     {
@@ -23,44 +24,6 @@ class NavigationConfigTest extends TestCase
         }
 
         return $out;
-    }
-
-    /** Sections with several `nav.*` permissions must say which one each item needs, and it must be one of them. */
-    public function test_items_in_multi_permission_sections_declare_a_nav_permission_the_section_allows(): void
-    {
-        foreach ($this->items() as ['section' => $section, 'item' => $item]) {
-            $permissions = (array) $section['permission'];
-            if (count($permissions) < 2) {
-                continue;
-            }
-            $this->assertArrayHasKey('nav', $item, "{$item['label']} in {$section['label']} needs a 'nav' permission");
-            $this->assertContains($item['nav'], $permissions, "{$item['label']} would be unreachable: its nav permission is not one of the section's");
-        }
-    }
-
-    /** Who sees each item must be exactly what it was before the reorganization. */
-    public function test_each_items_effective_nav_permission_is_unchanged_by_the_reorganization(): void
-    {
-        $before = [
-            '/inventory/products' => 'nav.inventory', '/categories' => 'nav.inventory', '/suppliers' => 'nav.inventory',
-            '/low-stock' => 'nav.inventory', '/critical-stock' => 'nav.inventory', '/transactions' => 'nav.inventory',
-            '/operations/replenishment' => 'nav.operations', '/purchase-orders' => 'nav.operations',
-            '/cycle-counting' => 'nav.operations', '/storage-locations' => 'nav.operations',
-            '/jobs' => 'nav.fulfillment', '/fulfillment/material-check' => 'nav.fulfillment', '/fulfillment/job-reservations' => 'nav.fulfillment',
-            '/config' => 'nav.configurator', '/config/package' => 'nav.configurator', '/config/labels' => 'nav.configurator', '/config/admin' => 'nav.configurator',
-            '/fabrication/work-orders' => 'nav.fabrication', '/fabrication/work-queue' => 'nav.fabrication', '/fabrication/cut-lists' => 'nav.fabrication',
-            '/shop' => 'nav.fabrication', '/cut-station' => 'nav.fabrication',
-            '/maintenance' => 'nav.maintenance',
-        ];
-
-        $effective = [];
-        foreach ($this->items() as ['section' => $section, 'item' => $item]) {
-            $effective[$item['href']] = $item['nav'] ?? $section['permission'];
-        }
-
-        foreach ($before as $href => $permission) {
-            $this->assertSame($permission, $effective[$href] ?? null, "{$href} must still require {$permission}");
-        }
     }
 
     public function test_pages_that_used_to_be_url_only_or_buried_are_in_the_menu(): void
@@ -80,7 +43,7 @@ class NavigationConfigTest extends TestCase
         $this->assertNotContains('Operations', $labels);
         $this->assertSame(['Dashboard', 'Inventory', 'Jobs', 'Fabrication', 'Quality', 'Configurator', 'Shipments', 'Field & Fleet', 'Maintenance', 'Reports', 'Admin', 'Development'], $labels);
 
-        $html = $this->get('/')->assertOk()->getContent();
+        $html = $this->actingAs(User::factory()->make(['role' => 'admin']))->get('/')->assertOk()->getContent();
         foreach (['Catalog', 'Stock', 'Activity', 'Purchasing', 'Displays'] as $heading) {
             $this->assertStringContainsString('<h6 class="dropdown-header">'.$heading.'</h6>', $html);
         }
@@ -111,13 +74,11 @@ class NavigationConfigTest extends TestCase
         $byLabel = collect($classic)->keyBy('label');
         $this->assertSame(['Replenishment', 'Purchase Orders', 'Cycle Counting', 'Storage Locations'],
             array_values(array_filter(array_column($byLabel['Operations']['items'], 'label'))));
-        $this->assertSame('nav.operations', $byLabel['Operations']['permission']);
         $this->assertSame('/inventory/products', $byLabel['Inventory']['items'][0]['href']);
-        // Original really was original: no group headings, no per-item nav overrides.
+        // Original really was original: no group headings.
         foreach ($classic as $section) {
             foreach ($section['items'] ?? [] as $item) {
                 $this->assertArrayNotHasKey('header', $item);
-                $this->assertArrayNotHasKey('nav', $item);
             }
         }
     }

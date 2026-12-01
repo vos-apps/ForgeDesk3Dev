@@ -54,9 +54,9 @@
       </div>
       <div class="text-secondary small mt-1">
         Every elevation (line item) with a CNC programming step still to do, ranked by work-order priority.
-        <span data-permission="fabrication.work-orders.edit">Drag a line by its handle to set your own order.</span>
+        <span data-permission="fabrication.cut-lists.edit">Drag a line by its handle to set your own order.</span>
         <span id="pq-manual" style="display:none"><span class="badge bg-blue-lt">Custom order</span>
-          <a href="#" class="ms-1" data-permission="fabrication.work-orders.edit" onclick="pqResetOrder(); return false;">Reset to priority order</a></span>
+          <a href="#" class="ms-1" data-permission="fabrication.cut-lists.edit" onclick="pqResetOrder(); return false;">Reset to priority order</a></span>
         <span class="text-danger">Locked</span> lines are waiting on an earlier step but can still be assigned.
       </div>
       <div class="d-flex flex-wrap gap-2 align-items-center mt-2">
@@ -254,7 +254,7 @@ function pqRowHtml(r) {
   else if (r.status === 'in_progress') action = `<button class="btn btn-sm btn-success" data-permission="fabrication.work-orders.edit" onclick="pqSet(${r.stage_id}, 'complete')">Complete</button>`;
   else action = `<button class="btn btn-sm btn-outline-secondary" data-permission="fabrication.work-orders.edit" onclick="pqSet(${r.stage_id}, 'pending')">Reopen</button>`;
 
-  const canDrag = !done && typeof hasPermission === 'function' && hasPermission('fabrication.work-orders.edit');
+  const canDrag = !done && typeof hasPermission === 'function' && hasPermission('fabrication.cut-lists.edit');
   return `<tr class="pq-row${r.gated && !done ? ' gated' : ''}${overdue ? ' overdue' : ''}" data-stage="${r.stage_id}"${canDrag ? ' draggable="true"' : ''}>
     <td class="pq-grip" title="${canDrag ? 'Drag to reorder' : ''}">${canDrag ? '<i class="ti ti-grip-vertical"></i>' : ''}</td>
     <td><a href="/fabrication/work-orders?wo=${r.work_order_id}" class="fw-medium">${esc(r.job_name || r.job_number || 'No job')}</a>

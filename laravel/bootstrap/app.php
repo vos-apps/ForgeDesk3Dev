@@ -43,6 +43,9 @@ return Application::configure(basePath: dirname(__DIR__))
             \App\Http\Middleware\RedactPricing::class,
         ]);
 
+        // Menus and typed addresses follow the same page rules (config/pages.php).
+        $middleware->web(append: [\App\Http\Middleware\EnforcePageAccess::class]);
+
         // Public, pre-authentication endpoints: the caller has no session or
         // XSRF cookie yet, so Sanctum's stateful CSRF check only ever 419s them.
         // Throttling (see routes/api.php) is the real protection here.
