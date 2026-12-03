@@ -12,6 +12,7 @@ class JobDocument extends Model
     /** Fixed document types + their display labels. */
     public const TYPES = [
         'sof' => 'SOF',
+        'work_order' => 'Work Order',
         'ez_estimate' => 'EZ Estimate',
         'purchase_order' => 'Purchase Order',
         'other' => 'Other',

@@ -1245,6 +1245,7 @@
                                                 <label class="form-label form-label-sm mb-1">Type</label>
                                                 <select class="form-select form-select-sm" id="job-doc-type-${job.id}" onchange="onJobDocTypeChange(${job.id})">
                                                     <option value="sof">SOF</option>
+                                                    <option value="work_order">Work Order</option>
                                                     <option value="ez_estimate">EZ Estimate</option>
                                                     <option value="purchase_order">Purchase Order</option>
                                                     <option value="other">Other</option>
@@ -1555,7 +1556,7 @@
         }
 
         // ===== JOB DOCUMENTS =====
-        const JOB_DOC_TYPES = { sof: 'SOF', ez_estimate: 'EZ Estimate', purchase_order: 'Purchase Order', other: 'Other' };
+        const JOB_DOC_TYPES = { sof: 'SOF', work_order: 'Work Order', ez_estimate: 'EZ Estimate', purchase_order: 'Purchase Order', other: 'Other' };
 
         function jobDocCanManage() {
             if (typeof isAdmin === 'function' && isAdmin()) return true;

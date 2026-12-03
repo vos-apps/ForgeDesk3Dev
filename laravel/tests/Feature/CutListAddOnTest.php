@@ -96,4 +96,31 @@ class CutListAddOnTest extends TestCase
         $this->assertSame(1, CutJob::where('work_order_id', $wo->id)->count());
         $this->assertSame(2, Part::count());
     }
+
+    public function test_uploading_as_add_on_creates_a_separate_list_and_leaves_the_main_one_alone(): void
+    {
+        $job = BusinessJob::create(['job_number' => '2002', 'job_name' => 'Annex', 'status' => 'active']);
+        $wo = FdWorkOrder::create(['business_job_id' => $job->id, 'release_number' => 1, 'status' => 'active']);
+        $admin = \App\Models\User::factory()->create(['role' => 'admin']);
+
+        $upload = fn (int $qty, bool $addOn) => $this->actingAs($admin)->post("/api/v1/work-orders/{$wo->id}/cutlist-upload", [
+            'csv' => \Illuminate\Http\UploadedFile::fake()->createWithContent('list.csv', "part_id,finish,dimension_in,qty\nE100,0R,48,{$qty}\n"),
+            'add_on' => $addOn ? '1' : '0',
+        ], ['Accept' => 'application/json'])->assertOk();
+
+        // Nothing to add on to yet: the first upload is the main list.
+        $upload(2, true);
+        $upload(5, true);
+        $upload(7, true);
+
+        $lists = CutJob::where('work_order_id', $wo->id)->orderBy('sequence')->get();
+        $this->assertSame([1, 2, 3], $lists->pluck('sequence')->map(fn ($s) => (int) $s)->all());
+        $this->assertStringContainsString('Add-on 2', $lists[2]->name);
+        $this->assertSame([2, 5, 7], $lists->map(fn ($l) => (int) $l->parts()->sum('qty_original'))->all());
+
+        // Merging still goes to the main list.
+        $upload(3, false);
+        $this->assertSame(3, CutJob::where('work_order_id', $wo->id)->count());
+        $this->assertSame(3, (int) $lists[0]->parts()->sum('qty_original'));
+    }
 }

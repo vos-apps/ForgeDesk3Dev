@@ -21,7 +21,7 @@ class CleanMaterialCheckStaging extends Command
 {
     protected $signature = 'material-check:clean-staging';
 
-    protected $description = 'Delete abandoned material-check staging files older than a day';
+    protected $description = 'Delete abandoned material-check and work-order import staging files older than a day';
 
     private const MAX_AGE_HOURS = 24;
 
@@ -31,14 +31,14 @@ class CleanMaterialCheckStaging extends Command
         $cutoff = now()->subHours(self::MAX_AGE_HOURS)->getTimestamp();
         $deleted = 0;
 
-        foreach ($disk->files('material_check_staging') as $path) {
+        foreach ([...$disk->files('material_check_staging'), ...$disk->files('work_order_import_staging')] as $path) {
             if ($disk->lastModified($path) < $cutoff) {
                 $disk->delete($path);
                 $deleted++;
             }
         }
 
-        $this->info("Deleted {$deleted} abandoned material-check staging file(s).");
+        $this->info("Deleted {$deleted} abandoned staging file(s).");
 
         return self::SUCCESS;
     }

@@ -6,14 +6,19 @@ use App\Support\Search;
 use App\Http\Controllers\Controller;
 use App\Models\BusinessJob;
 use App\Models\FdWorkOrder;
+use App\Models\JobDocument;
 use App\Models\FdWoStage;
 use App\Models\FdWoStatusLog;
 use App\Services\WorkOrderCompletionService;
 use Illuminate\Http\Request;
+use Illuminate\Http\UploadedFile;
 use Illuminate\Validation\ValidationException;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 use PhpOffice\PhpSpreadsheet\IOFactory;
 
@@ -155,6 +160,8 @@ class WorkOrderController extends Controller
             // Slot the new WO into the due-date ranking.
             FdWorkOrder::resequencePriorities();
 
+            $this->attachImportDocument($request, $wo);
+
             $job = BusinessJob::find($request->business_job_id);
             $releaseLabel = $job ? "{$job->job_number}-{$wo->release_token}" : "{$wo->release_token}";
 
@@ -168,6 +175,57 @@ class WorkOrderController extends Controller
             Log::error('WorkOrderController@store failed', ['message' => $e->getMessage()]);
 
             return response()->json(['error' => 'Failed to create work order'], 500);
+        }
+    }
+
+    /**
+     * Holds the uploaded WO sheet until the work order is created: parsing happens before a job is picked,
+     * so there is nothing to attach it to yet. Abandoned files are swept by material-check:clean-staging.
+     */
+    private function stageImportFile(UploadedFile $file): string
+    {
+        $token = (string) Str::uuid();
+        $ext = strtolower($file->getClientOriginalExtension() ?: 'xlsx');
+
+        Cache::put("work_order_import_staging:{$token}", [
+            'path' => $file->storeAs('work_order_import_staging', "{$token}.{$ext}", 'local'),
+            'original_name' => $file->getClientOriginalName(),
+            'file_size' => $file->getSize(),
+            'file_mime' => $file->getMimeType(),
+        ], now()->addHours(6));
+
+        return $token;
+    }
+
+    /** Files the staged WO sheet under the job's documents. A missing or failed file never blocks the work order. */
+    private function attachImportDocument(Request $request, FdWorkOrder $wo): void
+    {
+        $token = $request->input('import_file_token');
+        if (! is_string($token) || $token === '') {
+            return;
+        }
+
+        try {
+            $staged = Cache::pull("work_order_import_staging:{$token}");
+            if (! $staged || ! Storage::disk('local')->exists($staged['path'])) {
+                return;
+            }
+
+            $path = "job_documents/{$wo->business_job_id}/".Str::uuid().'.'.pathinfo($staged['path'], PATHINFO_EXTENSION);
+            Storage::disk('local')->move($staged['path'], $path);
+
+            JobDocument::create([
+                'business_job_id' => $wo->business_job_id,
+                'doc_type' => 'work_order',
+                'label' => $wo->release_token,
+                'original_name' => $staged['original_name'],
+                'file_path' => $path,
+                'file_size' => $staged['file_size'],
+                'file_mime' => $staged['file_mime'],
+                'uploaded_by' => $request->user()?->id,
+            ]);
+        } catch (\Throwable $e) {
+            Log::error('WorkOrderController@attachImportDocument failed', ['work_order_id' => $wo->id, 'message' => $e->getMessage()]);
         }
     }
 
@@ -446,12 +504,15 @@ class WorkOrderController extends Controller
      * Uploads a cut-list CSV for this work order that didn't come out of the
      * configurator (e.g. a curtainwall/storefront list from an outside
      * estimating tool) and merges it into the same CutFlow job the
-     * configurator's own released-opening export uses.
+     * configurator's own released-opening export uses. With `add_on` the file
+     * instead becomes its own new add-on list (the next sequence); a work
+     * order with no cut list yet just gets its main one.
      */
     public function uploadCutlist(Request $request, int $id, \App\Services\Configurator\CutFlowExportService $cutFlow, \App\Services\CutFlow\SillQuarterPointService $sillReport)
     {
         $request->validate([
             'csv' => 'required|file|mimes:csv,txt',
+            'add_on' => 'nullable|boolean',
         ]);
 
         try {
@@ -465,13 +526,17 @@ class WorkOrderController extends Controller
                 ], 422);
             }
 
-            $result = $cutFlow->sendRows($wo, $rows);
+            $sequence = $request->boolean('add_on')
+                ? (int) \App\Models\CutFlow\CutJob::where('work_order_id', $wo->id)->max('sequence') + 1
+                : 1;
+
+            $result = $cutFlow->sendRows($wo, $rows, 'csv', $sequence);
 
             $sill = $sillReport->storeUpload($request->file('csv'), $result['cut_job_id']);
             $note = $sill ? " Sill quarter-point report ready ({$sill['elevations']} elevation(s)".($sill['needs_review'] ? ", {$sill['needs_review']} need review" : '').').' : '';
 
             return response()->json([
-                'message' => "Sent {$result['line_count']} cut-list line(s) to CutFlow.".$note,
+                'message' => "Sent {$result['line_count']} cut-list line(s) to ".($sequence > 1 ? "new list \"{$result['cut_job_name']}\"." : 'CutFlow.').$note,
                 'cutflow' => $result,
                 'sill_report_url' => $sill ? url("/api/v1/cut-lists/{$result['cut_job_id']}/sill-quarter-points") : null,
             ]);
@@ -664,6 +729,7 @@ class WorkOrderController extends Controller
             }
 
             return response()->json([
+                'import_file_token' => $this->stageImportFile($request->file('file')),
                 'division' => $division !== '' ? $division : null,
                 'job_number' => $jobNumber,
                 'job_name' => $jobName !== '' ? $jobName : null,

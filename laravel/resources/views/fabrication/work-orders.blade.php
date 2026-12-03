@@ -406,6 +406,7 @@
                 <label class="form-label form-label-sm mb-1">Type</label>
                 <select class="form-select form-select-sm" id="wo-job-doc-type" onchange="onWoJobDocTypeChange()">
                   <option value="sof">SOF</option>
+                  <option value="work_order">Work Order</option>
                   <option value="ez_estimate">EZ Estimate</option>
                   <option value="purchase_order">Purchase Order</option>
                   <option value="other">Other</option>
@@ -791,9 +792,20 @@
       <div class="modal-body">
         <p class="text-muted small mb-3">
           For lineal cut-list lines not sourced from the door/frame configurator
-          (e.g. curtainwall/storefront). Merges into this work order's CutFlow job
-          alongside anything already released from the configurator.
+          (e.g. curtainwall/storefront).
         </p>
+        <div class="mb-3" id="cutlist-upload-mode">
+          <label class="form-check">
+            <input class="form-check-input" type="radio" name="cutlist-upload-mode" id="cutlist-upload-addon" checked>
+            <span class="form-check-label">New add-on list <span class="badge bg-azure-lt ms-1">Add-on</span></span>
+            <span class="form-check-description">A separate cut list; the existing ones are not changed.</span>
+          </label>
+          <label class="form-check mb-0">
+            <input class="form-check-input" type="radio" name="cutlist-upload-mode" id="cutlist-upload-merge">
+            <span class="form-check-label">Merge into the main list</span>
+            <span class="form-check-description">For corrections: adds new lines and updates the quantity of matching ones.</span>
+          </label>
+        </div>
         <div class="mb-3">
           <label class="form-label">CSV File</label>
           <input type="file" class="form-control" id="cutlist-upload-file" accept=".csv,.txt">
@@ -1804,7 +1816,7 @@ async function toggleWoCutList(id) {
 }
 
 // ===== JOB DOCUMENTS (read-only-ish view of the job's SOF/EZ Estimate/PO/Other docs) =====
-const WO_JOB_DOC_TYPES = { sof: 'SOF', ez_estimate: 'EZ Estimate', purchase_order: 'Purchase Order', other: 'Other' };
+const WO_JOB_DOC_TYPES = { sof: 'SOF', work_order: 'Work Order', ez_estimate: 'EZ Estimate', purchase_order: 'Purchase Order', other: 'Other' };
 let woJobDocsLoaded = false;
 
 function woJobDocCanManage() {
@@ -3502,6 +3514,7 @@ function deleteElev(elevId) {
 // Create WO Wizard — Job picker (searchable) + Excel Import
 // ============================================================
 let _wizardImportedElevations = [];
+let _wizardImportToken = null;
 let _wizardImportMeta = { division: null, jobNumber: null, jobName: null, projectManager: null, superintendent: null };
 // job.id:sheetNumber pairs we've already asked "update the job?" about, so the
 // prompt fires at most once per (job, sheet number) per wizard run.
@@ -3870,6 +3883,7 @@ async function importWOExcel(input) {
             return;
         }
 
+        _wizardImportToken = data.import_file_token || null;
         _wizardImportedElevations = data.elevations || [];
         _wizardImportMeta = {
             division: data.division || null,
@@ -3920,6 +3934,7 @@ async function openCreateWO() {
     _wizardSystemPrompted = new Set();
     _jobMismatchPrompted = new Set();
     _wizardImportedElevations = [];
+    _wizardImportToken = null;
     _wizardImportMeta = { division: null, jobNumber: null, jobName: null, projectManager: null, superintendent: null };
 
     // Reset excel import UI
@@ -4015,6 +4030,7 @@ async function wizardCreateWO() {
                 business_job_id:   parseInt(jobId),
                 date_issued:       today,
                 release_code:      woNum,
+                import_file_token: _wizardImportToken,
                 material_delivery: document.getElementById('new-wo-material').value || null,
                 notes:             document.getElementById('new-wo-notes').value || null,
             }),
@@ -4852,6 +4868,14 @@ async function saveDoorSchedule() {
 function openCutlistUpload() {
     if (!currentWO) return;
     document.getElementById('cutlist-upload-file').value = '';
+    document.getElementById('cutlist-upload-addon').checked = true;
+    // The choice only matters once there is a list; the first upload is always the main one.
+    const mode = document.getElementById('cutlist-upload-mode');
+    mode.style.display = '';
+    API(`/cut-lists?work_order_id=${currentWO.id}`)
+        .then(r => r.ok ? r.json() : null)
+        .then(d => { if (d && !(d.cut_lists || []).length) mode.style.display = 'none'; })
+        .catch(() => {});
     showModal(document.getElementById('cutlistUploadModal'));
 }
 
@@ -4867,6 +4891,7 @@ async function saveCutlistUpload() {
 
     const fd = new FormData();
     fd.append('csv', file);
+    fd.append('add_on', document.getElementById('cutlist-upload-addon').checked ? '1' : '0');
 
     try {
         const r = await authenticatedUpload(`/work-orders/${currentWO.id}/cutlist-upload`, fd);
@@ -4874,6 +4899,8 @@ async function saveCutlistUpload() {
         if (!r.ok) throw new Error(body.message || body.error || `HTTP ${r.status}`);
         hideModal(document.getElementById('cutlistUploadModal'));
         fabToast(body.message || 'Sent to CutFlow.', 'success');
+        woCutListsLoaded = false;
+        loadWoCutLists();
         if (body.sill_report_url) {
             const a = document.createElement('a');
             a.href = body.sill_report_url;
