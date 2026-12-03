@@ -135,7 +135,7 @@ class FieldSync
     private function publishShipments(Connection $remote): int
     {
         $now = now()->toDateTimeString();
-        // A field DB that predates a column (work_orders: v7, pre_trip: v8) still gets everything else until it is upgraded.
+        // A field DB that predates a column (work_orders: v7, pre_trip: v8, notes: v9) still gets everything else until it is upgraded.
         $schema = $remote->getSchemaBuilder();
         $withWorkOrders = $schema->hasColumn('fa_shipments', 'work_orders');
         if (! $withWorkOrders) {
@@ -144,6 +144,10 @@ class FieldSync
         $withPreTrip = $schema->hasColumn('fa_shipments', 'pre_trip');
         if (! $withPreTrip) {
             Log::warning('Field DB has no fa_shipments.pre_trip column: run field-app/db/upgrades/007-shipment-pre-trip.sql to show Pre-Trip results on phones.');
+        }
+        $withNotes = $schema->hasColumn('fa_shipments', 'notes');
+        if (! $withNotes) {
+            Log::warning('Field DB has no fa_shipments.notes column: run field-app/db/upgrades/008-shipment-notes.sql to show shipment notes on phones.');
         }
         $rows = Shipment::with(['jobs:id,job_number,job_name', 'loads.type:id,name', 'pickupLocation:id,name', 'dropoffLocation:id,name',
             'workOrder.businessJob:id,job_number', 'elevations.elevationType:id,name', 'elevations.workOrder.businessJob:id,job_number',
@@ -170,7 +174,8 @@ class FieldSync
                 'is_active' => true,
                 'synced_at' => $now,
             ] + ($withWorkOrders ? ['work_orders' => json_encode($this->shipmentWorkOrders($s))] : [])
-              + ($withPreTrip ? ['pre_trip' => $this->preTripResult($s)] : []))->all();
+              + ($withPreTrip ? ['pre_trip' => $this->preTripResult($s)] : [])
+              + ($withNotes ? ['notes' => $s->notes] : []))->all();
 
         $updated = ['job_label', 'destination', 'carrier', 'pickup_name', 'pickup_address', 'pickup_lat', 'pickup_lng', 'dropoff_name', 'dropoff_address', 'dropoff_lat', 'dropoff_lng', 'ship_date', 'status', 'loads', 'pre_checklist', 'checklist', 'is_active', 'synced_at'];
         if ($withWorkOrders) {
@@ -178,6 +183,9 @@ class FieldSync
         }
         if ($withPreTrip) {
             $updated[] = 'pre_trip';
+        }
+        if ($withNotes) {
+            $updated[] = 'notes';
         }
 
         $remote->transaction(function () use ($remote, $rows, $updated) {

@@ -160,8 +160,10 @@ button:focus-visible, a:focus-visible { outline: 3px solid color-mix(in srgb, va
 .check-item:last-child { border-bottom: 0; }
 .check-item .lbl { font-weight: 650; margin-bottom: 10px; }
 .check-item textarea { margin-top: 10px; min-height: 64px; }
-.check-item.flag { animation: flag .9s ease 1; }
-@keyframes flag { 0%, 60% { background: var(--warn-bg); } 100% { background: transparent; } }
+.check-item.missing { margin: 0 -10px; padding: 14px 10px; background: var(--bad-bg); box-shadow: inset 0 0 0 2px var(--bad); border-radius: var(--radius-sm); scroll-margin-top: 130px; }
+.check-item.missing .lbl { color: var(--bad); }
+.card.missing { background: var(--bad-bg); border-color: var(--bad); box-shadow: 0 0 0 1px var(--bad); }
+.card.missing h2 { color: var(--bad); }
 
 /* ---- photos ---- */
 .photo-btns { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
@@ -223,6 +225,8 @@ button:focus-visible, a:focus-visible { outline: 3px solid color-mix(in srgb, va
 .loadrow:last-child { border-bottom: 0; }
 .loadrow .chk { flex: 1; }
 .loadrow > input[type=number] { width: 96px; flex: none; }
+
+.notes { white-space: pre-wrap; overflow-wrap: anywhere; }
 
 /* Addresses: a single tap selects the whole line so it can be copied. */
 .addr { user-select: all; -webkit-user-select: all; }

@@ -48,7 +48,7 @@ router.get('/bootstrap', auth.requireAuth, async (req, res, next) => {
       query('SELECT type_name, template_name, items FROM fa_checklists ORDER BY type_name'),
       query(`SELECT shipment_number, job_label, destination, carrier, pickup_name, pickup_address, pickup_lat, pickup_lng,
                     dropoff_name, dropoff_address, dropoff_lat, dropoff_lng, status, loads, to_char(ship_date, 'YYYY-MM-DD') AS ship_date,
-                    checklist, pre_checklist, work_orders, pre_trip
+                    checklist, pre_checklist, work_orders, pre_trip, notes
                FROM fa_shipments WHERE is_active ORDER BY ship_date NULLS FIRST, shipment_number`),
       query('SELECT job_number, job_name FROM fa_jobs WHERE is_active ORDER BY job_number DESC'),
       query('SELECT type_id, name FROM fa_shipment_types WHERE is_active ORDER BY sort_order, name'),

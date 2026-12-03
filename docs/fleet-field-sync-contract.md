@@ -252,3 +252,11 @@ The phone's shipment card runs the steps in order. `status` decides completion: 
 ## Job labels without numbers (no schema change)
 
 `fa_shipments.job_label` and `fa_assets.current_job_label` now carry job names only (custom job names are unchanged). The field app also no longer displays shipment numbers or job numbers; `shipment_number` and `job_number` are still published and used to match submissions.
+
+## Shipment notes (v9)
+
+Existing field databases are upgraded with `field-app/db/upgrades/008-shipment-notes.sql`, run **before** deploying the matching field app release. As with v7, ForgeDesk checks for the column on each publish.
+
+`fa_shipments` gains `notes text` (nullable, read-only for the field app): the notes on the shipment's details, shown on the phone's shipment card. Verification notes are not published.
+
+The phone also takes photos in one place per inspection (the load or delivery photos) instead of per question. Payloads keep their shape: those photos are listed on the first `photo` question, if any; other photo-required answers carry no photo indices.

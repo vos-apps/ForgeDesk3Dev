@@ -48,6 +48,7 @@ CREATE TABLE fa_shipments (
                                                        --   "elevations":[{"tag":"E1","type":"...","quantity":2,"partial":false}]}]
   pre_trip        text,                                -- contract v8, JSON or null: latest Pre-Trip
                                                        --   {"result":"passed|failed","by":"...","at":"ISO 8601","uuid":"..."|null}
+  notes           text,                                -- contract v9: the notes on the shipment's details
   is_active       boolean NOT NULL DEFAULT true,
   synced_at       timestamp
 );

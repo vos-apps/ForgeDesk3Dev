@@ -107,6 +107,7 @@ test('shipments: only open ones are published; delivery inspections accepted wit
   assert.equal(json.shipments[0].ship_date, '2026-10-30');
   assert.deepEqual(json.shipments[0].work_orders, []);
   assert.equal(json.shipments[0].pre_trip, null);
+  assert.equal(json.shipments[0].notes, null);
 
   const workOrders = [{ tag: 'WO 1B', job_number: 'A-1', elevations: [{ tag: 'E1', type: 'Storefront', quantity: 2, partial: false }] }];
   await admin.query("UPDATE fa_shipments SET work_orders = $1 WHERE shipment_number = 'SHP-00001'", [JSON.stringify(workOrders)]);

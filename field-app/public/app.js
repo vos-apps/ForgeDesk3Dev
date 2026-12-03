@@ -100,14 +100,27 @@ function confirmSheet(title, message, okLabel = 'Confirm', danger = false) {
 }
 
 // ---------- drafts ----------------------------------------------------------------------
-// Forms are autosaved (text, choices; not photos) so an OS kill, a phone call or a dropped signal
+// Forms are autosaved (text, choices and photos) so an OS kill, a phone call or a dropped signal
 // never costs the crew a half-finished inspection. Cleared on submit; ignored after 24 hours.
+// Photos are stored apart from the rest so typing doesn't rewrite them on every keystroke.
 const DRAFT_MS = 24 * 3600 * 1000;
 let draftTimer;
 const draftKey = () => `draft:${location.hash}`;
 
-function bindDraft(form) {
+function bindDraft(form, pics) {
   const key = draftKey();
+  if (pics) {
+    const photoKey = `${key}:photos`;
+    pics.onChange(() => {
+      const v = pics.get();
+      (v.length ? db.set(photoKey, { v, t: Date.now() }) : db.del(photoKey)).catch(() => {});
+    });
+    db.get(photoKey).then((d) => {
+      if (!d || !form.isConnected) return;
+      if (Date.now() - d.t > DRAFT_MS) return db.del(photoKey);
+      pics.restore(d.v);
+    }).catch(() => {});
+  }
   const fields = () => [...form.elements].filter((el) => (el.name || el.id) && !['file', 'password', 'submit', 'button'].includes(el.type));
   const snap = () => {
     const o = {};
@@ -140,7 +153,43 @@ function bindDraft(form) {
   }).catch(() => {});
 }
 
-async function clearDraft() { clearTimeout(draftTimer); await db.del(draftKey()).catch(() => {}); }
+async function clearDraft() {
+  clearTimeout(draftTimer);
+  await Promise.all([db.del(draftKey()), db.del(`${draftKey()}:photos`)]).catch(() => {});
+}
+
+// ---------- required answers --------------------------------------------------------------
+
+/**
+ * Checks a form on submit. `problems()` returns [{ el, msg }] in screen order. Every incomplete card turns
+ * red and stays red until it is filled in; nothing the user entered is touched. Returns `valid()`, and
+ * `recheck()` for changes that don't raise a form event (photos).
+ */
+function requiredCheck(form, problems) {
+  const recheck = () => {
+    const marked = form.querySelectorAll('.missing');
+    if (!marked.length) return;
+    const open = new Set(problems().map((p) => p.el));
+    marked.forEach((el) => { if (!open.has(el)) el.classList.remove('missing'); });
+    if (!form.querySelector('.missing')) document.getElementById('err').textContent = '';
+  };
+  form.addEventListener('input', recheck);
+  form.addEventListener('change', recheck);
+  const valid = () => {
+    const found = problems();
+    form.querySelectorAll('.missing').forEach((el) => el.classList.remove('missing'));
+    found.forEach((p) => p.el.classList.add('missing'));
+    const cards = new Set(found.map((p) => p.el)).size;
+    const msg = found.length ? `${found[0].msg}${cards > 1 ? ` (${cards} cards in red)` : ''}` : '';
+    document.getElementById('err').textContent = msg;
+    if (!found.length) return true;
+    found[0].el.scrollIntoView({ block: 'center' });
+    toast(msg);
+    navigator.vibrate?.(40);
+    return false;
+  };
+  return { valid, recheck };
+}
 
 // ---------- storage (IndexedDB) ---------------------------------------------------------
 
@@ -748,6 +797,8 @@ function shrinkImage(file, maxSide = 1600, quality = 0.8) {
 
 function photoPicker(root, max = 10) {
   const photos = [];
+  const listeners = [];
+  const changed = () => listeners.forEach((fn) => fn());
   let busy = 0;
   root.innerHTML = `
     <div class="photo-btns">
@@ -767,13 +818,17 @@ function photoPicker(root, max = 10) {
     for (const f of files) {
       busy -= 1;
       if (photos.length >= max) { toast(`Up to ${max} photos`); continue; }
-      try { photos.push({ filename: `photo-${photos.length + 1}.jpg`, data_b64: await shrinkImage(f) }); } catch (e) { toast(e.message); }
+      try { photos.push({ filename: `photo-${photos.length + 1}.jpg`, data_b64: await shrinkImage(f) }); changed(); } catch (e) { toast(e.message); }
       paint();
     }
     paint();
   }));
-  thumbs.addEventListener('click', (e) => { const i = e.target.dataset.rm; if (i != null) { photos.splice(+i, 1); paint(); } });
-  return { get: () => photos.slice() };
+  thumbs.addEventListener('click', (e) => { const i = e.target.dataset.rm; if (i != null) { photos.splice(+i, 1); paint(); changed(); } });
+  return {
+    get: () => photos.slice(),
+    onChange: (fn) => listeners.push(fn),
+    restore: (saved) => { photos.unshift(...saved.slice(0, max - photos.length)); paint(); changed(); },
+  };
 }
 
 // ----- forms
@@ -854,20 +909,20 @@ function viewInspect(number) {
     progress();
     form.dispatchEvent(new Event('change'));
   });
-  bindDraft(form);
+  const check = requiredCheck(form, () => items.flatMap((label, i) => {
+    const v = form.querySelector(`input[name=r${i}]:checked`)?.value;
+    const msg = !v ? `Answer “${label}”.` : v === 'fail' && !form.elements[`c${i}`].value.trim() ? `Say what’s wrong with “${label}”.` : '';
+    return msg ? [{ el: form.querySelector(`[data-i="${i}"]`), msg }] : [];
+  }));
+  bindDraft(form, pics);
 
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
-    const err = document.getElementById('err');
+    if (!check.valid()) return;
     const results = items.map((label, i) => {
       const v = form.querySelector(`input[name=r${i}]:checked`)?.value;
       return { label, result: v, comment: (form.elements[`c${i}`].value || '').trim() };
     });
-    const flag = (i, msg) => { err.textContent = msg; const box = form.querySelector(`[data-i="${i}"]`); box.scrollIntoView({ block: 'center' }); box.classList.remove('flag'); void box.offsetWidth; box.classList.add('flag'); navigator.vibrate?.(40); };
-    const missing = results.findIndex((r) => !r.result);
-    if (missing >= 0) return flag(missing, `Answer “${results[missing].label}”.`);
-    const noComment = results.findIndex((r) => r.result === 'fail' && !r.comment);
-    if (noComment >= 0) { flag(noComment, `Say what’s wrong with “${results[noComment].label}”.`); form.elements[`c${noComment}`].focus(); return; }
     const payload = { template_name: template, items: results.map((r) => ({ label: r.label, result: r.result, ...(r.comment && { comment: r.comment }) })) };
     const notes = document.getElementById('n').value.trim();
     if (notes) payload.notes = notes;
@@ -936,8 +991,6 @@ function deliveryItemHtml(i) {
     input = `<input type="number" inputmode="decimal" step="any" name="v${id}" aria-label="${esc(i.label)}">${i.unit ? `<div class="small muted">${esc(i.unit)}</div>` : ''}`;
   } else if (i.input_type === 'choice') {
     input = `<select name="v${id}" aria-label="${esc(i.label)}"><option value="">Select…</option>${(i.options || []).map((o) => `<option>${esc(o)}</option>`).join('')}</select>`;
-  } else if (i.input_type === 'photo') {
-    input = '';
   } else {
     input = `<input type="text" name="v${id}" maxlength="255" aria-label="${esc(i.label)}">`;
   }
@@ -945,7 +998,7 @@ function deliveryItemHtml(i) {
     <div class="lbl">${esc(i.label)}${i.required ? '' : ' <span class="muted">(optional)</span>'}</div>
     ${input}
     <textarea name="c${id}" placeholder="Comment${i.input_type === 'pass_fail' ? ' — what’s wrong?' : ' (optional)'}" ${i.input_type === 'pass_fail' ? 'hidden' : ''} maxlength="1000"></textarea>
-    <div class="ph" data-ph="${id}"></div></div>`;
+    </div>`;
 }
 
 /** phase 'post' = delivery inspection (shipped shipments); 'pre' = pre-shipment check (drafts). */
@@ -959,57 +1012,69 @@ function viewShipmentCheck(number, phase) {
   const groups = (pre ? sh.pre_checklist : sh.checklist) || [];
   const items = groups.flatMap((g) => g.items);
   if (!items.length) { toast('No questions apply to that step.'); return go(card); }
+  // Photos are taken in one place. A "photos" question has no card of its own: the load photos answer it.
+  const photoItems = items.filter((i) => i.input_type === 'photo');
+  const photoTitle = pre ? 'Photos of the load' : 'Photos of the delivery';
   $app.innerHTML = `
     ${topbar(pre ? 'Pre-Trip' : 'Post-Trip', card, '', sh.job_label || '')}${statusBanner()}
     ${sh.destination ? `<p class="muted small" style="margin-top:0">${esc(sh.destination)}</p>` : ''}
     ${workOrdersHtml(sh)}
     <form id="f" novalidate>
-      ${groups.map((g) => `<div class="card"><div class="row"><h2 class="grow" style="margin:0">${esc(g.type_name)}</h2></div>
-        ${g.items.map(deliveryItemHtml).join('')}</div>`).join('')}
-      <div class="card"><label for="n" style="margin-top:0">Notes</label><textarea id="n" maxlength="5000"></textarea>
-        <label>${pre ? 'Photos of the load' : 'Photos of the delivery'}</label><div id="ph"></div></div>
+      ${groups.map((g) => [g, g.items.filter((i) => i.input_type !== 'photo')]).filter(([, asked]) => asked.length)
+        .map(([g, asked]) => `<div class="card"><div class="row"><h2 class="grow" style="margin:0">${esc(g.type_name)}</h2></div>
+        ${asked.map(deliveryItemHtml).join('')}</div>`).join('')}
+      <div class="card" id="loadphotos"><h2>${photoTitle}</h2>
+        ${photoItems.map((i) => `<p class="small" style="margin:0 0 8px"><strong>${esc(i.label)}</strong>${i.required ? ' <span class="muted">(required)</span>' : ''}</p>`).join('')}
+        <div id="ph"></div></div>
+      <div class="card"><label for="n" style="margin-top:0">Notes</label><textarea id="n" maxlength="5000"></textarea></div>
       <p id="err" class="err" role="alert"></p>
       <div class="sticky-submit"><button class="btn primary" type="submit">${pre ? 'Submit Pre-Trip' : 'Submit Post-Trip'}</button></div>
     </form>`;
   const form = document.getElementById('f');
-  const pickers = {};
-  items.forEach((i) => { pickers[i.id] = photoPicker(form.querySelector(`[data-ph="${i.id}"]`), i.input_type === 'photo' ? 10 : 5); });
-  const general = photoPicker(document.getElementById('ph'), 10);
+  const pics = photoPicker(document.getElementById('ph'), 30);
+  const loadCard = document.getElementById('loadphotos');
 
   form.addEventListener('change', (e) => {
     const m = /^v(\d+)$/.exec(e.target.name || '');
     const item = m && items.find((i) => i.id === +m[1]);
     if (item && item.input_type === 'pass_fail') form.elements[`c${item.id}`].hidden = e.target.value !== 'fail';
   });
-  bindDraft(form);
-  const answer = (i) => i.input_type === 'photo' ? (pickers[i.id].get().length ? String(pickers[i.id].get().length) : '')
+  const answer = (i) => i.input_type === 'photo' ? (pics.get().length ? String(pics.get().length) : '')
     : (i.input_type === 'pass_fail'
     ? form.querySelector(`input[name=v${i.id}]:checked`)?.value
     : (form.elements[`v${i.id}`].value || '').trim()) || '';
 
+  const check = requiredCheck(form, () => {
+    const found = [], havePhoto = pics.get().length > 0;
+    for (const i of items) {
+      const v = answer(i);
+      if (i.input_type === 'photo') {
+        if (i.required && !v) found.push({ el: loadCard, msg: `Add a photo for “${i.label}”.` });
+        continue;
+      }
+      const el = form.querySelector(`[data-item="${i.id}"]`);
+      if (i.required && !v) found.push({ el, msg: `Answer “${i.label}”.` });
+      if (i.input_type === 'pass_fail' && v === 'fail' && !form.elements[`c${i.id}`].value.trim()) found.push({ el, msg: `Say what’s wrong with “${i.label}”.` });
+      if (i.photo_required && v && !havePhoto && (i.input_type !== 'pass_fail' || v === 'fail')) found.push({ el: loadCard, msg: `Add a photo for “${i.label}”.` });
+    }
+    return found.sort((a, b) => (a.el.compareDocumentPosition(b.el) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : a.el === b.el ? 0 : 1));
+  });
+  pics.onChange(check.recheck);
+  bindDraft(form, pics);
+
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
-    const err = document.getElementById('err');
-    for (const i of items) {
-      const v = answer(i), box = form.querySelector(`[data-item="${i.id}"]`);
-      const needsPhoto = i.photo_required && (i.input_type !== 'pass_fail' || v === 'fail');
-      const problem = (i.required && !v) ? (i.input_type === 'photo' ? `Add a photo for “${i.label}”.` : `Answer “${i.label}”.`)
-        : (needsPhoto && v && !pickers[i.id].get().length) ? `Add a photo for “${i.label}”.`
-        : (i.input_type === 'pass_fail' && v === 'fail' && !(form.elements[`c${i.id}`].value || '').trim()) ? `Say what’s wrong with “${i.label}”.` : '';
-      if (problem) { err.textContent = problem; box.scrollIntoView({ block: 'center' }); navigator.vibrate?.(40); return; }
-    }
-    const photos = [];
+    if (!check.valid()) return;
+    const photos = pics.get();
     const answers = [];
     for (const i of items) {
       const v = answer(i);
       if (!v) continue;
-      const mine = pickers[i.id].get();
-      const idx = mine.map((p) => photos.push(p) - 1);
-      const comment = (form.elements[`c${i.id}`].value || '').trim();
+      const comment = (form.elements[`c${i.id}`]?.value || '').trim();
+      // The photos are filed under the first "photos" question, so the office sees them against it.
+      const idx = i === photoItems[0] ? photos.map((_, n) => n) : [];
       answers.push({ item_id: i.id, value: v, ...(comment && { comment }), ...(idx.length && { photos: idx }) });
     }
-    general.get().forEach((p) => photos.push(p));
-    if (photos.length > 30) { err.textContent = 'Too many photos (30 max). Remove a few.'; return; }
     const notes = document.getElementById('n').value.trim();
     const failed = answers.some((a) => a.value === 'fail');
     document.querySelectorAll('button[type=submit]').forEach((b) => { b.disabled = true; });
@@ -1039,6 +1104,7 @@ function viewShipment(number) {
       ${stopHtml('Drop off', sh.dropoff_name, sh.dropoff_address)}
       ${sh.pickup_name || sh.dropoff_name ? `<button class="btn small" style="margin-top:12px" data-go="#/trip/${enc}">${icon('truck')} Addresses &amp; directions</button>` : ''}
       ${sh.carrier ? `<p class="small" style="margin:6px 0 0">Carrier / driver: ${esc(sh.carrier)}</p>` : ''}
+      ${sh.notes ? `<div class="small" style="margin-top:10px"><strong>Notes:</strong><div class="notes">${esc(sh.notes)}</div></div>` : ''}
     </div>
     ${workOrdersHtml(sh)}
     ${tripStepsHtml(sh)}

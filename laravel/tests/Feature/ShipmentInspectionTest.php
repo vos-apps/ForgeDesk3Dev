@@ -85,6 +85,7 @@ class ShipmentInspectionTest extends TestCase
             }
             $t->text('work_orders')->nullable();
             $t->text('pre_trip')->nullable();
+            $t->text('notes')->nullable();
             $t->boolean('is_active')->default(true);
             $t->string('synced_at')->nullable();
         });
@@ -349,6 +350,20 @@ class ShipmentInspectionTest extends TestCase
         $this->assertSame('passed', $row['result']);
         $this->assertNotEmpty($row['by']);
         $this->assertNotEmpty($row['at']);
+    }
+
+    public function test_shipment_notes_are_published_and_a_field_db_without_the_column_still_syncs(): void
+    {
+        $s = $this->shipment('draft');
+        $s->update(['notes' => 'Call the site before arriving.']);
+        $published = fn () => DB::connection('fieldsync')->table('fa_shipments')->where('shipment_number', $s->shipment_number);
+
+        $this->artisan('fleet:sync-out')->assertSuccessful();
+        $this->assertSame('Call the site before arriving.', $published()->value('notes'));
+
+        DB::connection('fieldsync')->getSchemaBuilder()->table('fa_shipments', fn ($t) => $t->dropColumn('notes'));
+        $this->artisan('fleet:sync-out')->assertSuccessful();
+        $this->assertSame(1, $published()->count());
     }
 
     public function test_a_field_db_without_the_pre_trip_column_still_syncs(): void
