@@ -154,9 +154,9 @@
             <div class="col-md-3 mb-3"><label class="form-label">Category</label>
               <select class="form-select" id="hwlib-item-category" onchange="hwItemOnCategoryChange()" required data-sort></select>
             </div>
-            <div class="col-md-3 mb-3" id="hwlib-item-subcategory-wrap" style="display:none">
+            <div class="col-md-3 mb-3" id="hwlib-item-subcategory-wrap">
               <label class="form-label">Subcategory</label>
-              <select class="form-select" id="hwlib-item-subcategory" data-sort><option value="">— none —</option></select>
+              <select class="form-select" id="hwlib-item-subcategory" onchange="hwItemOnSubcategoryChange(this)"><option value="">— none —</option></select>
             </div>
             <div class="col-md-3 mb-3"><label class="form-label">Name</label><input type="text" class="form-control" id="hwlib-item-name" required></div>
             <div class="col-md-3 mb-3"><label class="form-label">PN</label><input type="text" class="form-control" id="hwlib-item-pn"></div>

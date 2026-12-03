@@ -241,6 +241,22 @@ class ConfiguratorSetupTest extends TestCase
         $this->assertFalse($stale());
     }
 
+    public function test_panic_type_checkboxes_become_subcategories(): void
+    {
+        $panics = ConfiguratorHwlibCategory::firstOrCreate(['name' => 'Panic']);
+        $variable = ConfiguratorHwlibVariable::firstOrCreate(['code' => 'PANIC_CVR'], ['label' => 'Panic - CVR', 'var_type' => 'boolean', 'group_name' => 'Panic']);
+        $item = ConfiguratorHwlibItem::create(['name' => 'SP CVR', 'category_id' => $panics->id]);
+        $other = ConfiguratorHwlibItem::create(['name' => 'SP Other', 'category_id' => $panics->id]);
+        $item->values()->create(['variable_id' => $variable->id, 'value_text' => 'true']);
+        $other->values()->create(['variable_id' => $variable->id, 'value_text' => 'false']);
+
+        (require database_path('migrations/2026_12_03_000004_turn_hardware_type_checkboxes_into_subcategories.php'))->up();
+
+        $this->assertSame(['CVR', null], [$item->fresh()->subcategory?->name, $other->fresh()->subcategory?->name]);
+        $this->assertModelMissing($variable);
+        $this->assertSame(['Rim', 'CVR', 'Mortise', 'Dummy'], $panics->subcategories()->pluck('name')->all());
+    }
+
     public function test_only_admins_get_in(): void
     {
         $this->get('/config/admin-beta')->assertOk()->assertSee('Test opening');

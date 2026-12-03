@@ -109,7 +109,7 @@
     const catName = i => (hwFindCategory(i.category_id)?.name || '') + (i.subcategory_id ? ' - ' + (hwFindSubcategory(i.subcategory_id)?.name || '') : '');
     hwtDefine('cat', { tbody: 'hwlib-cat-tbody', placeholder: 'Search categories…', render: hwCatRender,
       text: c => [c.name, c.description, ...(c.subcategories || []).map(s => s.name)].join(' '),
-      cols: [{ sort: c => c.name }, { sort: c => c.description || '' }, { sort: c => (c.variables || []).length }, { sort: c => (c.items || []).length }] });
+      cols: [{ sort: c => c.name }, { sort: c => (c.subcategories || []).length }, { sort: c => (c.variables || []).length }, { sort: c => (c.items || []).length }] });
     hwtDefine('var', { tbody: 'hwlib-var-tbody', placeholder: 'Search code, label or group…', render: hwVarRender,
       text: v => [v.code, v.label, v.group_name, v.var_type].join(' '),
       cols: [{ sort: v => v.code }, { sort: v => v.label }, { sort: v => v.group_name }, { sort: v => v.var_type }, null],
@@ -203,8 +203,8 @@
     const tbody = document.getElementById('hwlib-cat-tbody');
     tbody.innerHTML = hwtApply('cat', hwCategories).map(c => `
       <tr>
-        <td>${esc(c.name)}${(c.subcategories || []).length ? `<div class="text-muted small">${(c.subcategories || []).map(s => esc(s.name)).join(', ')}</div>` : ''}</td>
-        <td class="text-muted small">${esc(c.description || '')}</td>
+        <td title="${esc(c.description || '')}">${esc(c.name)}</td>
+        <td>${(c.subcategories || []).map(s => `<span class="badge bg-secondary-lt">${esc(s.name)}</span>`).join(' ')}</td>
         <td>${(c.variables || []).length}</td>
         <td>${(c.items || []).length}</td>
         <td class="text-end">
@@ -652,8 +652,23 @@
     const category = hwFindCategory(categoryId);
     const subs = (category?.subcategories || []).slice().sort((a, b) => (a.sort_order ?? 0) - (b.sort_order ?? 0) || a.name.localeCompare(b.name));
     const sel = document.getElementById('hwlib-item-subcategory');
-    sel.innerHTML = '<option value="">— none —</option>' + subs.map(s => `<option value="${s.id}" ${s.id == selectedId ? 'selected' : ''}>${esc(s.name)}</option>`).join('');
-    document.getElementById('hwlib-item-subcategory-wrap').style.display = subs.length ? '' : 'none';
+    sel.innerHTML = '<option value="">— none —</option>' + subs.map(s => `<option value="${s.id}" ${s.id == selectedId ? 'selected' : ''}>${esc(s.name)}</option>`).join('')
+      + '<option value="new">+ New subcategory…</option>';
+  }
+
+  async function hwItemOnSubcategoryChange(select) {
+    if (select.value !== 'new') return;
+    select.value = '';
+    const categoryId = document.getElementById('hwlib-item-category').value;
+    const name = (prompt(`New ${hwFindCategory(categoryId)?.name || ''} subcategory:`) || '').trim();
+    if (!name) return;
+    try {
+      const res = await authenticatedFetch('/config/hwlib-subcategories', { method: 'POST', body: JSON.stringify({ category_id: categoryId, name }) });
+      hwCategories = (await authenticatedFetch('/config/hwlib-catalog')).categories || [];
+      hwItemPopulateSubcategorySelect(categoryId, res.subcategory.id);
+      hwCatRender();
+      hwItemPopulateCategoryFilter();
+    } catch (err) { showNotification(err.message, 'danger'); }
   }
 
   function hwItemOnCategoryChange() {

@@ -10,6 +10,7 @@ use App\Models\ConfiguratorHwlibFastener;
 use App\Models\ConfiguratorHwlibItem;
 use App\Models\ConfiguratorHwlibItemBacker;
 use App\Models\ConfiguratorHwlibItemValue;
+use App\Models\ConfiguratorHwlibSubcategory;
 use App\Models\ConfiguratorHwlibVariable;
 use App\Models\Product;
 use Illuminate\Console\Command;
@@ -189,6 +190,10 @@ class ImportFabUtilsHwlibCatalog extends Command
     /** @return array<int, int> fab_utils variable id => ForgeDesk id */
     private function importVariables(array $variables): array
     {
+        // ForgeDesk has these as subcategories.
+        $replaced = array_merge(...array_values(ConfiguratorHwlibSubcategory::REPLACES_VARIABLES));
+        $variables = array_filter($variables, fn ($v) => ! isset($replaced[$v['code']]));
+
         $map = [];
         foreach ($variables as $v) {
             $row = $this->put('variables', ConfiguratorHwlibVariable::class, ['code' => $v['code']], [

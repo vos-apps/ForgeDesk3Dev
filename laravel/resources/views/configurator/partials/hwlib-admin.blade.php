@@ -37,7 +37,7 @@
       </div>
       <div class="table-responsive">
         <table class="table table-vcenter card-table hwt-tight">
-          <thead><tr><th>Name</th><th>Description</th><th>Variables</th><th>Items</th><th class="w-1"></th></tr></thead>
+          <thead><tr><th>Name</th><th>Subcategories</th><th>Variables</th><th>Items</th><th class="w-1"></th></tr></thead>
           <tbody id="hwlib-cat-tbody"></tbody>
         </table>
       </div>
