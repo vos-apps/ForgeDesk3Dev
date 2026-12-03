@@ -536,7 +536,8 @@ class DashboardWidgetController extends Controller
         try {
             $rows = array_map(fn ($p) => [
                 'period' => $p,
-                'label' => CutStationStats::PERIODS[$p],
+                // Short column headings; the full name is the tooltip.
+                'label' => ['day' => 'Today', 'week' => 'This week', 'month' => 'This month', 'year' => 'This year'][$p],
                 'caption' => CutStationStats::periodCaption($p),
                 'total' => CutStationStats::totalSince(CutStationStats::periodStart($p)),
             ], $picked);

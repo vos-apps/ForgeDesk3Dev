@@ -28,13 +28,17 @@
       // Several figures on one card (Total Cuts with more than one period picked).
       const multi = data && (data.figures || data.periods);
       if (multi && multi.length > 1) {
+        // The caption shares the footer line so a two-line label still fits a two-row card.
+        const note = data.figures && data.caption ? esc(data.caption) : '';
+        const link = def.link ? `<a href="${esc(def.link)}" class="text-secondary">View details</a>` : '';
         body.innerHTML = `
-          ${data.figures && data.caption ? `<div class="small text-secondary">${esc(data.caption)}</div>` : ''}
-          <div class="dash-multistat">${multi.map((p) => `
-            <div><div class="small text-secondary text-truncate" title="${esc(p.caption)}">${esc(p.label)}</div>
-            <div class="h2 mb-0">${p.total == null ? '-' : esc(Number(p.total).toLocaleString())}</div></div>`).join('')}
-          </div>
-          ${def.link ? `<a href="${esc(def.link)}" class="small text-secondary">View details</a>` : ''}`;
+          <div>
+            <div class="dash-multistat">${multi.map((p) => `
+              <div><div class="small text-secondary dash-multistat-label" title="${esc(p.caption)}">${esc(p.label)}</div>
+              <div class="h2 mb-0">${p.total == null ? '-' : esc(Number(p.total).toLocaleString())}</div></div>`).join('')}
+            </div>
+            <div class="small text-secondary text-truncate">${[note, link].filter(Boolean).join(' · ')}</div>
+          </div>`;
         return;
       }
       const raw = data ? data[def.field] : null;
@@ -327,9 +331,14 @@
   function fitHeight(id) {
     const item = state.items.get(id);
     const node = state.grid.engine.nodes.find((n) => n.id === id);
-    if (!item || !node || !(item.def.settings_schema || []).some((f) => f.key === 'auto_height')) return;
+    if (!item || !node) return;
+    // A card with more figures than fit across it grows (never shrinks) rather than cutting them off.
+    const overflowing = !!item.bodyEl.querySelector('.dash-multistat')
+      && item.bodyEl.firstElementChild.getBoundingClientRect().bottom
+        > node.el.querySelector('.grid-stack-item-content').getBoundingClientRect().bottom + 1;
+    if (!overflowing && !(item.def.settings_schema || []).some((f) => f.key === 'auto_height')) return;
     const minH = item.def.min_size ? item.def.min_size.h : 1;
-    if (!(item.settings && item.settings.auto_height)) {
+    if (!overflowing && !(item.settings && item.settings.auto_height)) {
       if (node.minH !== minH) state.grid.update(node.el, { minH, h: Math.max(node.h, minH) });
       return;
     }
@@ -351,6 +360,10 @@
       + header.offsetHeight + parseFloat(getComputedStyle(header).marginBottom);
     // 30 is the tallest widget the server accepts; anything longer scrolls.
     const h = Math.min(30, Math.max(2, Math.ceil((chrome + content) / CELL_HEIGHT)));
+    if (overflowing) {
+      if (h > node.h) state.grid.update(node.el, { h });
+      return;
+    }
     if (node.h !== h || node.minH !== 2) state.grid.update(node.el, { minH: 2, h });
   }
 
@@ -365,7 +378,7 @@
   // ---- Grid ---------------------------------------------------------------
   function widgetHtml(def) {
     return `
-      <div class="card h-100 dash-widget">
+      <div class="card h-100 dash-widget dash-widget-${esc(def.type)}">
         <div class="card-body d-flex flex-column">
           <div class="d-flex align-items-start mb-2">
             <div class="subheader flex-fill ${def.type === 'stat' ? 'dash-title-wrap' : 'text-truncate'}" title="${esc(def.title)}"><i class="ti ${esc(def.icon)} me-1"></i>${esc(def.title)}</div>
