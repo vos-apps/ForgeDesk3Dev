@@ -27,13 +27,23 @@
   .rb-initial-box { display: inline-block; width: 44px; height: 15px; border: 1px solid #999; border-radius: 2px; vertical-align: middle; }
 
   @media print {
-    body * { visibility: hidden; }
-    .pk-pages, .pk-pages * { visibility: visible; }
-    .pk-pages { position: absolute; left: 0; top: 0; max-width: 100%; width: 100%; padding: 0; }
-    .xpage { box-shadow: none; margin: 0; padding: 18px 24px; font-size: 10.5px; break-before: page; page-break-before: always; }
-    .xpage:first-child { break-before: auto; page-break-before: auto; }
+    /* Safari (all iOS browsers) ignores page breaks inside absolutely positioned, flex or grid
+       containers, so hide the app chrome outright and keep every ancestor of the sheets in normal flow. */
+    body > :not(#app), #app > :not(.page-wrapper) { display: none !important; }
+    html, body { height: auto !important; min-height: 0 !important; background: #fff !important; }
+    #app.active, #app .page-wrapper, #app .page-body, #app .page-body > .container-xl, .pk-pages {
+      display: block !important; position: static !important; overflow: visible !important;
+      height: auto !important; min-height: 0 !important; width: auto !important; max-width: none !important;
+      margin: 0 !important; padding: 0 !important;
+    }
+    .xpage { box-shadow: none; margin: 0; padding: 18px 24px; font-size: 10.5px; }
+    .xpage + .xpage { break-before: page; page-break-before: always; }
+    /* Full-width blocks are plain blocks so long tables can split; narrower ones sit side by side. */
+    .rb-grid { display: block; margin: 0 -7px 6px; }
+    .rb-cell { display: inline-block; vertical-align: top; box-sizing: border-box; width: calc(var(--span) * 100% / 12); padding: 0 7px; margin-bottom: 8px; }
+    .rb-cell.rb-full { display: block; width: auto; }
     thead { display: table-header-group; }
-    tr { page-break-inside: avoid; }
+    tr, .rb-pills { break-inside: avoid; page-break-inside: avoid; }
     .rb-table th, .rb-pills { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
   }
 </style>
@@ -186,7 +196,10 @@ function pkHdr(title) {
 function pkRecordPage(record, layouts, blocks) {
   const layout = layouts[record.kind] || [];
   const cells = layout.filter(it => blocks[record.kind][it.key] && it.enabled !== false && pkHasData(record.kind, it.key, record, blocks))
-    .map(it => `<div class="rb-cell" style="grid-column: span ${Math.min(12, Math.max(1, it.span || 12))};">${pkBlock(record.kind, it.key, record, blocks, it.cols)}</div>`).join('');
+    .map(it => {
+      const span = Math.min(12, Math.max(1, it.span || 12));
+      return `<div class="rb-cell${span === 12 ? ' rb-full' : ''}" style="--span: ${span}; grid-column: span ${span};">${pkBlock(record.kind, it.key, record, blocks, it.cols)}</div>`;
+    }).join('');
   return `<div class="xpage">${pkHdr(record.title)}<div class="rb-grid">${cells}</div></div>`;
 }
 
