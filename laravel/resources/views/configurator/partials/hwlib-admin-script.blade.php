@@ -138,18 +138,6 @@
       text: f => [f.pn, f.description].join(' '),
       cols: [{ sort: f => f.pn }, { sort: f => hwBkBackersUsing(f.id).length }],
       filters: [hwtActiveFilter] });
-    hwtDefine('set', { tbody: 'hwlib-set-tbody', placeholder: 'Search set or job…', render: hwSetRender,
-      text: x => [x.name, x.business_job?.job_number, x.business_job?.job_name].join(' '),
-      cols: [{ sort: x => x.name }, { sort: x => x.business_job?.job_name || x.business_job?.job_number || '' }, { sort: x => (x.set_items || []).length }, { sort: x => (x.is_pair ? 0 : 1) }],
-      filters: [
-        { id: 'job', label: 'Any job', test: (x, v) => String(x.business_job?.id) === v,
-          options: data => {
-            const jobs = new Map();
-            data.forEach(x => { if (x.business_job) jobs.set(String(x.business_job.id), x.business_job.job_name || x.business_job.job_number); });
-            return [...jobs].sort((a, b) => a[1].localeCompare(b[1])).map(([id, name]) => [id, name]);
-          } },
-        { id: 'pair', label: 'Pair or single', options: () => [['pair', 'Pairs'], ['single', 'Single']], test: (x, v) => (v === 'pair') === !!x.is_pair },
-      ] });
     Object.keys(HWT).forEach(hwtMount);
   }
 
@@ -1502,20 +1490,81 @@
   }
 
   // ---- Sets ----
+  // Jobs collapse to their sets, as in the Configurator's entry list.
+  const hwSetOpenJobs = new Set();
+  let hwSetId = null;
+
   function hwSetRender() {
-    const tbody = document.getElementById('hwlib-set-tbody');
-    tbody.innerHTML = hwtApply('set', hwSets).map(s => `
-      <tr>
-        <td>${esc(s.name)}</td>
-        <td>${esc(s.business_job?.job_name || s.business_job?.job_number || '')}${s.business_job?.job_name && s.business_job?.job_number ? ` <span class="text-muted small">${esc(s.business_job.job_number)}</span>` : ''}</td>
-        <td>${(s.set_items || []).length}</td>
-        <td>${s.is_pair ? 'Yes' : 'No'}</td>
-        <td class="text-end">
-          <button type="button" class="btn btn-sm btn-icon" onclick="hwSetOpenModal(${s.id})" data-permission="configurator.catalog.manage"><i class="ti ti-pencil"></i></button>
-          <button type="button" class="btn btn-sm btn-icon text-danger" onclick="hwSetDelete(${s.id})" data-permission="configurator.catalog.manage"><i class="ti ti-trash"></i></button>
-        </td>
-      </tr>`).join('') || '<tr><td colspan="5" class="text-muted">No sets match.</td></tr>';
-    applyActionPermissions();
+    const q = document.getElementById('hwlib-set-search').value.trim();
+    const jobs = new Map();
+    hwSets.forEach(s => {
+      const job = s.business_job || { id: 0, job_number: '', job_name: 'No job' };
+      if (!fdSearch.match(q, [job.job_number, job.job_name, s.name, ...(s.set_items || []).flatMap(r => [r.item?.name, r.item?.pn, hwFindCategory(r.item?.category_id)?.name])].join(' '))) return;
+      if (!jobs.has(job.id)) jobs.set(job.id, { ...job, sets: [] });
+      jobs.get(job.id).sets.push(s);
+    });
+    const order = (a, b) => String(a ?? '').localeCompare(String(b ?? ''), undefined, { numeric: true });
+    const list = [...jobs.values()].sort((a, b) => order(a.job_number, b.job_number));
+    document.getElementById('hwlib-set-tree').innerHTML = list.map(j => `
+      <details ${q || hwSetOpenJobs.has(j.id) ? 'open' : ''}>
+        <summary onclick="hwSetToggleJob(event, ${j.id})"><i class="ti ti-chevron-down text-secondary"></i>
+          <span class="flex-fill text-truncate"><strong>${esc(j.job_number)}</strong> <span class="text-muted">${esc(j.job_name)}</span></span>
+          <span class="badge bg-secondary-lt">${j.sets.length}</span></summary>
+        <div class="hwset-sets">${j.sets.sort((a, b) => order(a.name, b.name)).map(s => `
+          <button type="button" class="hwset-row ${s.id === hwSetId ? 'active' : ''}" data-set="${s.id}" onclick="hwSetSelect(${s.id})">
+            <span class="flex-fill text-truncate">${esc(s.name)}</span>${s.is_pair ? '<span class="badge bg-azure-lt">Pair</span>' : ''}
+            <span class="text-muted small text-nowrap">${(s.set_items || []).length} item${(s.set_items || []).length === 1 ? '' : 's'}</span></button>`).join('')}</div>
+      </details>`).join('') || `<div class="text-center text-muted py-4">${hwSets.length ? 'No sets match.' : 'No sets yet.'}</div>`;
+    const shown = list.reduce((n, j) => n + j.sets.length, 0);
+    document.getElementById('hwlib-set-count').textContent = `${list.length} job${list.length === 1 ? '' : 's'} · ${shown} set${shown === 1 ? '' : 's'}`;
+    hwSetRenderPanel();
+  }
+
+  function hwSetToggleJob(event, jobId) {
+    // Searching opens every match, which isn't a choice to remember.
+    if (document.getElementById('hwlib-set-search').value.trim()) return;
+    event.currentTarget.parentNode.open ? hwSetOpenJobs.delete(jobId) : hwSetOpenJobs.add(jobId);
+  }
+
+  function hwSetOpenAll(open) {
+    hwSetOpenJobs.clear();
+    if (open) hwSets.forEach(s => hwSetOpenJobs.add(s.business_job?.id || 0));
+    hwSetRender();
+  }
+
+  function hwSetSelect(id) {
+    hwSetId = id;
+    document.querySelectorAll('#hwlib-set-tree .hwset-row').forEach(el => el.classList.toggle('active', el.dataset.set == id));
+    hwSetRenderPanel();
+    if (window.innerWidth < 992) document.getElementById('hwset-panel').scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
+
+  function hwSetRenderPanel() {
+    const panel = document.getElementById('hwset-panel');
+    const s = hwSetId ? hwFindSet(hwSetId) : null;
+    if (!s) {
+      panel.innerHTML = '<div class="card-body text-muted">Select a set to see its hardware. Apply sets to openings from the job\'s dashboard.</div>';
+      return;
+    }
+    const leaf = { active: 'Active leaf', inactive: 'Inactive leaf' };
+    const rows = (s.set_items || []).map(r => {
+      const prep = (r.values || []).filter(v => (v.value_text ?? '') !== '').length;
+      const sub = [hwFindCategory(r.item?.category_id)?.name, r.item?.pn, leaf[r.leaf], prep ? `${prep} prep value${prep === 1 ? '' : 's'}` : '', r.notes].filter(Boolean).map(esc).join(' · ');
+      return `<tr><td>${esc(r.item?.name || '')} ${(r.functions || []).map(f => `<span class="badge bg-blue-lt">${esc(f.code)}</span>`).join(' ')}<div class="text-muted small">${sub}</div></td><td class="text-end">${r.quantity}</td></tr>`;
+    }).join('');
+    panel.innerHTML = `
+      <div class="card-header">
+        <div>
+          <h3 class="card-title">${esc(s.name)}</h3>
+          <div class="text-muted small">${[s.business_job?.job_number, s.business_job?.job_name, s.is_pair ? 'Pair' : 'Single', s.notes].filter(Boolean).map(esc).join(' · ')}</div>
+        </div>
+        <div class="card-actions">
+          ${hwWsCanManage() ? `<button type="button" class="btn btn-sm btn-outline-secondary" onclick="hwSetOpenModal(${s.id})"><i class="ti ti-pencil me-1"></i>Edit set</button>
+          <button type="button" class="btn btn-sm btn-icon text-danger" title="Delete set" aria-label="Delete set" onclick="hwSetDelete(${s.id})"><i class="ti ti-trash"></i></button>` : ''}
+        </div>
+      </div>
+      ${rows ? `<div class="table-responsive hwws-body"><table class="table table-sm table-vcenter card-table"><thead><tr><th>Hardware</th><th class="text-end">Qty</th></tr></thead><tbody>${rows}</tbody></table></div>`
+        : '<div class="card-body text-muted">This set has no hardware yet.</div>'}`;
   }
 
   // Set item rows are entered as Category -> Manufacturer -> Part, mirroring
@@ -1764,9 +1813,11 @@
 
   function hwSetOpenModal(id) {
     const s = id ? hwFindSet(id) : null;
+    // A new set starts in the selected set's job.
+    const jobId = (s || hwFindSet(hwSetId))?.business_job_id;
     document.getElementById('hwlib-set-id').value = id || '';
     document.getElementById('hwlib-set-job').innerHTML = '<option value="">— select —</option>' +
-      hwJobs.map(j => `<option value="${j.id}" ${s?.business_job_id == j.id ? 'selected' : ''}>${esc(j.job_name)} — ${esc(j.job_number)}</option>`).join('');
+      hwJobs.map(j => `<option value="${j.id}" ${jobId == j.id ? 'selected' : ''}>${esc(j.job_name)} — ${esc(j.job_number)}</option>`).join('');
     document.getElementById('hwlib-set-name').value = s?.name || '';
     document.getElementById('hwlib-set-notes').value = s?.notes || '';
     document.getElementById('hwlib-set-ispair').checked = !!s?.is_pair;
@@ -1795,6 +1846,8 @@
         method: 'PUT', body: JSON.stringify({ items: hwSetCollectItems() }),
       });
       hideModal(document.getElementById('hwlib-set-modal'));
+      hwSetId = Number(setId);
+      hwSetOpenJobs.add(Number(payload.business_job_id));
       await hwlibAdminInit();
     } catch (err) { showNotification(err.message, 'danger'); }
   });

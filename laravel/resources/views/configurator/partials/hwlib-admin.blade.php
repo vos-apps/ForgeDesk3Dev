@@ -28,7 +28,7 @@
 
   <!-- Categories -->
   <div class="tab-pane active show" id="hwlib-tab-categories" role="tabpanel">
-    <div class="card">
+    <div class="card hwt-card">
       <div class="card-header">
         <h3 class="card-title">Categories</h3>
         <div class="card-actions">
@@ -36,7 +36,7 @@
         </div>
       </div>
       <div class="table-responsive">
-        <table class="table table-vcenter card-table">
+        <table class="table table-vcenter card-table hwt-tight">
           <thead><tr><th>Name</th><th>Description</th><th>Variables</th><th>Items</th><th class="w-1"></th></tr></thead>
           <tbody id="hwlib-cat-tbody"></tbody>
         </table>
@@ -46,7 +46,7 @@
 
   <!-- Variables -->
   <div class="tab-pane" id="hwlib-tab-variables" role="tabpanel">
-    <div class="card">
+    <div class="card hwt-card">
       <div class="card-header">
         <h3 class="card-title">Variables</h3>
         <div class="card-actions">
@@ -54,7 +54,7 @@
         </div>
       </div>
       <div class="table-responsive">
-        <table class="table table-vcenter card-table">
+        <table class="table table-vcenter card-table hwt-tight">
           <thead><tr><th>Code</th><th>Label</th><th>Group</th><th>Type</th><th>Flags</th><th class="w-1"></th></tr></thead>
           <tbody id="hwlib-var-tbody"></tbody>
         </table>
@@ -64,7 +64,7 @@
 
   <!-- Functions -->
   <div class="tab-pane" id="hwlib-tab-functions" role="tabpanel">
-    <div class="card">
+    <div class="card hwt-card">
       <div class="card-header">
         <h3 class="card-title">Functions</h3>
         <div class="card-actions">
@@ -73,7 +73,7 @@
         </div>
       </div>
       <div class="table-responsive">
-        <table class="table table-vcenter card-table">
+        <table class="table table-vcenter card-table hwt-tight">
           <thead><tr><th>Code</th><th>Label</th><th>Group</th><th>Active</th><th class="w-1"></th></tr></thead>
           <tbody id="hwlib-func-tbody"></tbody>
         </table>
@@ -156,20 +156,30 @@
     </div>
   </div>
 
-  <!-- Sets -->
+  <!-- Sets: jobs and their sets on the left, the selected set on the right -->
   <div class="tab-pane" id="hwlib-tab-sets" role="tabpanel">
-    <div class="card">
-      <div class="card-header">
-        <h3 class="card-title">Sets <span class="text-muted ms-1">(job-scoped — manage &amp; apply them from that job's dashboard)</span></h3>
-        <div class="card-actions">
-          <button class="btn btn-sm btn-primary" onclick="hwSetOpenModal()" data-permission="configurator.catalog.manage"><i class="ti ti-plus me-1"></i>Add Set</button>
+    <div class="row row-cards">
+      <div class="col-12 col-lg-5 col-xl-4">
+        <div class="card">
+          <div class="card-header">
+            <h3 class="card-title">Sets</h3>
+            <div class="card-actions">
+              <button class="btn btn-sm btn-primary" onclick="hwSetOpenModal()" data-permission="configurator.catalog.manage"><i class="ti ti-plus me-1"></i>Add Set</button>
+            </div>
+          </div>
+          <div class="d-flex gap-2 align-items-center px-3 py-2 border-bottom">
+            <input type="search" class="form-control form-control-sm" id="hwlib-set-search" placeholder="Search job, set or hardware…" aria-label="Search sets" autocomplete="off" oninput="hwSetRender()">
+            <div class="btn-group">
+              <button type="button" class="btn btn-sm btn-icon" title="Expand all" aria-label="Expand all" onclick="hwSetOpenAll(true)"><i class="ti ti-arrows-diagonal"></i></button>
+              <button type="button" class="btn btn-sm btn-icon" title="Collapse all" aria-label="Collapse all" onclick="hwSetOpenAll(false)"><i class="ti ti-arrows-diagonal-minimize-2"></i></button>
+            </div>
+          </div>
+          <div class="p-2 hwset-tree" id="hwlib-set-tree"></div>
+          <div class="card-footer text-muted small py-2" id="hwlib-set-count"></div>
         </div>
       </div>
-      <div class="table-responsive">
-        <table class="table table-vcenter card-table">
-          <thead><tr><th>Name</th><th>Job</th><th>Items</th><th>Pair</th><th class="w-1"></th></tr></thead>
-          <tbody id="hwlib-set-tbody"></tbody>
-        </table>
+      <div class="col-12 col-lg-7 col-xl-8">
+        <div class="card hwws-panel" id="hwset-panel"></div>
       </div>
     </div>
   </div>
@@ -182,8 +192,20 @@
   .hwt-scroll thead th { position: sticky; top: 0; z-index: 2; background: var(--tblr-bg-surface, #fff); box-shadow: 0 1px 0 var(--tblr-border-color, #e6e7e9); }
   .hwt-sortable { cursor: pointer; user-select: none; white-space: nowrap; }
   .hwt-sortable:hover { color: var(--tblr-primary, #206bc4); }
+  /* Short lists: one line per row, and not stretched across a wide screen. */
+  .hwt-card { max-width: 72rem; }
+  .table.hwt-tight > tbody > tr > td { padding-top: .125rem; padding-bottom: .125rem; }
+  .hwt-tight td:last-child { white-space: nowrap; }
+  .hwt-tight .btn-icon { min-width: 1.5rem; min-height: 1.5rem; padding: 0; border-color: transparent; background: transparent; box-shadow: none; }
+  .hwset-tree { max-height: 62vh; overflow-y: auto; }
+  .hwset-tree summary, .hwset-row { display: flex; align-items: center; gap: .375rem; width: 100%; padding: .25rem .5rem; border: 0; border-radius: var(--tblr-border-radius); background: none; color: inherit; text-align: start; cursor: pointer; }
+  .hwset-tree summary::-webkit-details-marker { display: none; }
+  .hwset-tree summary:hover, .hwset-row:hover { background: var(--tblr-bg-surface-secondary); }
+  .hwset-row.active { background: var(--tblr-primary-lt); }
+  .hwset-tree details:not([open]) .ti-chevron-down { transform: rotate(-90deg); }
+  .hwset-sets { margin-left: .875rem; padding-left: .5rem; border-left: 1px solid var(--tblr-border-color); }
   .hwws-row { cursor: pointer; }
-  .hwws-row.table-active td { box-shadow: none; }
+  .hwws-row.table-active td { box-shadow: none; background: var(--tblr-primary-lt); }
   .hwws-panel { position: sticky; top: .75rem; }
   .hwws-body { max-height: 68vh; overflow-y: auto; }
   .hwws-grid td, .hwws-grid th { padding: .25rem .4rem; }
