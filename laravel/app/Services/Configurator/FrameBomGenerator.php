@@ -130,6 +130,7 @@ class FrameBomGenerator
 
         $rows = app(KitExpander::class)->expand($rows, $this->warnings);
         $rows = app(ConfiguratorRuleEngine::class)->apply('frame', $config, $rows, $this->warnings, $dims);
+        $rows = app(BackerCuts::class)->apply($config, $rows, $this->warnings, $dims);
 
         return ['rows' => $rows, 'warnings' => $this->warnings];
     }
@@ -252,7 +253,8 @@ class FrameBomGenerator
     {
         $parts = $frameConfig->parts()->with('product')->where('source_type', 'profile')->get();
         foreach ($series->profiles as $profile) {
-            $part = $parts->whereIn('part_label', $profile->labelsFor($openingType))
+            // A part split around a backer is "Lock Jamb Stop — Lower" and so on.
+            $part = $parts->filter(fn ($p) => in_array(explode(' — ', (string) $p->part_label)[0], $profile->labelsFor($openingType), true))
                 ->first(fn ($p) => $p->product?->part_number !== $profile->product?->part_number);
             $pn = $part?->product?->part_number;
             if (! $pn || $pn === $profile->product?->part_number) {
@@ -289,7 +291,7 @@ class FrameBomGenerator
             return $catalogProductId;
         }
 
-        if ($resolved->finish !== $finish) {
+        if ($this->finishResolver->isSubstitute($resolved, $finish)) {
             $this->warnings[] = "\"{$catalogProduct->part_number}\" not available in {$finish} — substituted {$resolved->finish}.";
         }
 

@@ -90,6 +90,7 @@ class ShellAndThemeTest extends TestCase
             'navbar-theme' => 'dark',
             'nav-menu' => 'classic',
             'theme-base' => 'gray',
+            'size' => '85',
         ])->assertOk()->assertJsonPath('theme_preferences.navbar-position', 'vertical');
 
         // Full replace: a payload with only defaults-omitted keys drops the rest.
@@ -116,7 +117,7 @@ class ShellAndThemeTest extends TestCase
     {
         Sanctum::actingAs(User::factory()->create(['role' => 'admin', 'is_active' => true]), ['*']);
 
-        foreach ([['navbar-position' => 'left'], ['sidebar' => 'huge'], ['layout' => 'wide'], ['theme' => 'sepia'], ['navbar-theme' => 'neon'], ['nav-menu' => 'compact']] as $payload) {
+        foreach ([['navbar-position' => 'left'], ['sidebar' => 'huge'], ['layout' => 'wide'], ['theme' => 'sepia'], ['navbar-theme' => 'neon'], ['nav-menu' => 'compact'], ['size' => '10']] as $payload) {
             $this->putJson('/api/v1/user/theme-preferences', $payload)->assertStatus(422);
         }
     }

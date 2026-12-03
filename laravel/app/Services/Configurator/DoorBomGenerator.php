@@ -30,6 +30,8 @@ class DoorBomGenerator
     /** @var array<int, string> PNs that couldn't be matched to a Product, so their BOM row was skipped. */
     private array $warnings = [];
 
+    private string $manufacturer = BackerSelection::DEFAULT_MANUFACTURER;
+
     public function __construct(private FinishFallbackResolver $finishResolver = new FinishFallbackResolver) {}
 
     /**
@@ -37,10 +39,10 @@ class DoorBomGenerator
      */
     public function generate(DoorFrameConfiguration $config): array
     {
-        // The door catalog only holds Tubelite data; building another manufacturer's door from it would be wrong.
-        $manufacturer = (new BackerSelection)->manufacturer($config);
-        if ($manufacturer !== BackerSelection::DEFAULT_MANUFACTURER) {
-            throw new RuntimeException("{$manufacturer} door parts can't be generated yet — the door catalog only holds ".BackerSelection::DEFAULT_MANUFACTURER.' data.');
+        // Manufacturers share the cut deductions and lug quantities; the parts come from their own catalog.
+        $this->manufacturer = (new BackerSelection)->manufacturer($config);
+        if (! ConfiguratorDoorType::madeBy($this->manufacturer)->exists()) {
+            throw new RuntimeException("There are no {$this->manufacturer} doors in the door catalog yet.");
         }
 
         $this->warnings = [];
@@ -165,20 +167,27 @@ class DoorBomGenerator
         $midLoc1 = (float) ($doorConfig->mid_loc1 ?? 0);
         $midLoc2 = (float) ($doorConfig->mid_loc2 ?? 0);
 
-        $doorType = ConfiguratorDoorType::where('series', $series)->where('stile_name', $stile)->first();
+        $doorType = ConfiguratorDoorType::madeBy($this->manufacturer)->where('series', $series)->where('stile_name', $stile)->first();
         if (! $doorType) {
-            throw new RuntimeException("No door type catalog entry for {$series} / {$stile}.");
+            throw new RuntimeException("No {$this->manufacturer} door type catalog entry for {$series} / {$stile}.");
         }
 
         $pair = $leaf === null && $this->isPair($handing);
         $centerPivot = $hingeType === 'CENTER PIVOTS';
         $stileHeight = (float) $doorType->stile_height;
 
-        $topRail = ConfiguratorRail::where('rail_type', 'top')->where('label', $doorConfig->top_rail_label)->first();
-        $botRail = ConfiguratorRail::where('rail_type', 'bot')->where('label', $doorConfig->bot_rail_label)->first();
+        $topRail = ConfiguratorRail::madeBy($this->manufacturer)->where('rail_type', 'top')->where('label', $doorConfig->top_rail_label)->first();
+        $botRail = ConfiguratorRail::madeBy($this->manufacturer)->where('rail_type', 'bot')->where('label', $doorConfig->bot_rail_label)->first();
         $midRail = $doorConfig->mid_rail_label
-            ? ConfiguratorRail::where('rail_type', 'mid')->where('label', $doorConfig->mid_rail_label)->first()
+            ? ConfiguratorRail::madeBy($this->manufacturer)->where('rail_type', 'mid')->where('label', $doorConfig->mid_rail_label)->first()
             : null;
+
+        // A rail missing from this manufacturer's catalog would otherwise just be left out.
+        foreach ([[$topRail, 'top', $doorConfig->top_rail_label], [$botRail, 'bottom', $doorConfig->bot_rail_label], [$midRail, 'mid', $midQty > 0 ? $doorConfig->mid_rail_label : null]] as [$rail, $kind, $label]) {
+            if (! $rail && $label) {
+                $this->warnings[] = "The {$this->manufacturer} door catalog has no {$label} {$kind} rail — none was added.";
+            }
+        }
 
         $topRailPn = $topRail?->pnForSeries($series);
         $botRailPn = $botRail?->pnForSeries($series);
@@ -237,9 +246,13 @@ class DoorBomGenerator
         $lockStilePn = $centerPivot ? ($doorType->cp_pn ?: $doorType->bev_pn) : $doorType->bev_pn;
         $astragalStilePn = $doorType->ast_pn;
         $inactiveStilePn = $doorType->inact_pn;
-        $astragalPn = ($pair || $leaf === 'active') ? 'E1152' : null;
+        $tubelite = $this->manufacturer === BackerSelection::DEFAULT_MANUFACTURER;
+        $astragalPn = ($pair || $leaf === 'active') ? ($doorType->astragal_pn ?: ($tubelite ? 'E1152' : null)) : null;
 
-        $glassData = $glassThk ? ConfiguratorGlassSpec::where('thickness', $glassThk)->first() : null;
+        $glassData = $glassThk ? ConfiguratorGlassSpec::madeBy($this->manufacturer)->where('thickness', $glassThk)->first() : null;
+        if ($glassThk && ! $glassData) {
+            $this->warnings[] = "The {$this->manufacturer} door catalog has no parts for {$glassThk} glass — no stops or gasket were added.";
+        }
         $glassStopPn = $glassData->stop_pn ?? null;
         $stopHeight = $glassData ? (float) $glassData->stop_height : 0.0;
 
@@ -272,8 +285,8 @@ class DoorBomGenerator
         }
 
         // ---- Hardware components ----
-        $topLugPn = $topRailPn ? ConfiguratorRailLug::where('rail_pn', $topRailPn)->value('lug_pn') : null;
-        $botLugPn = $botRailPn ? ConfiguratorRailLug::where('rail_pn', $botRailPn)->value('lug_pn') : null;
+        $topLugPn = $topRailPn ? ConfiguratorRailLug::madeBy($this->manufacturer)->where('rail_pn', $topRailPn)->value('lug_pn') : null;
+        $botLugPn = $botRailPn ? ConfiguratorRailLug::madeBy($this->manufacturer)->where('rail_pn', $botRailPn)->value('lug_pn') : null;
         $topLugQty = $pair ? $qty * 4 : $qty * 2;
         $botLugQty = $pair ? $qty * 4 : $qty * 2;
 
@@ -283,7 +296,7 @@ class DoorBomGenerator
         $midF1Qty = 0.0;
         $midF2Pn = null;
         $midF2Qty = 0.0;
-        if ($midQty > 0 && $midRailPn && $ml = ConfiguratorMidLug::where('rail_pn', $midRailPn)->first()) {
+        if ($midQty > 0 && $midRailPn && $ml = ConfiguratorMidLug::madeBy($this->manufacturer)->where('rail_pn', $midRailPn)->first()) {
             $midLugPn = $ml->lug_pn;
             $midLugQty = $pair ? $qty * $midQty * 4 : $qty * $midQty * 2;
             $midF1Pn = $ml->f1_pn;
@@ -298,7 +311,7 @@ class DoorBomGenerator
         $stackedF1Qty = 0.0;
         $stackedF2Pn = null;
         $stackedF2Qty = 0.0;
-        if ($botRailStacked && $stackedBotPn && $sl = ConfiguratorMidLug::where('rail_pn', $stackedBotPn)->first()) {
+        if ($botRailStacked && $stackedBotPn && $sl = ConfiguratorMidLug::madeBy($this->manufacturer)->where('rail_pn', $stackedBotPn)->first()) {
             $stackedBotLugPn = $sl->lug_pn;
             $stackedBotLugQty = $pair ? $qty * 2 : $qty;
             $stackedF1Pn = $sl->f1_pn;
@@ -336,14 +349,15 @@ class DoorBomGenerator
         // Catalog ranges are per-leaf door widths, so a pair looks up half the opening.
         $tieRodPn = $this->lookupTieRod($stile, $series, $pair ? $width / 2 : $width);
         $tieRodQty = $pair ? $qty * 4 : $qty * 2;
-        $tieRodNutQty = $pair ? $qty * 8 : $qty * 4;
+        // Nuts only go with a rod: some doors are built without tie rods.
+        $tieRodNutQty = $tieRodPn ? $tieRodQty * 2 : 0;
         // An unusual leaf width can fall outside the tie rod ranges, which would silently leave the rod out.
-        if (! $tieRodPn && $openingSpecs->isUnequalPair()) {
-            $this->warnings[] = 'No tie rod covers the '.($leaf ?: 'door').' leaf width of '.round($pair ? $width / 2 : $width, 4).'" — none was added.';
+        if (! $tieRodPn && ConfiguratorTieRod::usedBy($this->manufacturer, $series, $stile)) {
+            $this->warnings[] = 'No tie rod covers the '.($leaf ?: 'door').' leaf width of '.round($pair ? $width / 2 : $width, 4).'" — no rods or nuts were added.';
         }
 
         // ---- Setting block kit ----
-        $sbk = ConfiguratorSettingBlockKit::where('series', $series)->where('glass_thickness', $glassThk)->first();
+        $sbk = ConfiguratorSettingBlockKit::madeBy($this->manufacturer)->where('series', $series)->where('glass_thickness', $glassThk)->first();
         $sbkPn = $sbk->kit1_pn ?? null;
         $sbk2Pn = $sbk->kit2_pn ?? null;
         $handingType = ($leaf !== null || in_array($handing, ['LH (INSWING)', 'LHR', 'RH (INSWING)', 'RHR', 'CP SINGLE'], true)) ? 'S' : 'P';
@@ -452,7 +466,7 @@ class DoorBomGenerator
         $addComponent('Stacked Bot Rail Lug', $stackedBotLugPn, $stackedBotLugQty);
         $addComponent('Fasteners #1 (Stacked)', $stackedF1Pn, $stackedF1Qty);
         $addComponent('Fasteners #2 (Stacked)', $stackedF2Pn, $stackedF2Qty);
-        $addComponent('Stacked Rail Clip', 'P1173-0R', $stackedClipQty);
+        $addComponent('Stacked Rail Clip', 'P1173-0R', $tubelite ? $stackedClipQty : 0);
         $addLengthComponent('Gasket', $gasketPn, $gasketQty);
         $addLengthComponent('Gasket #2', $gasket2Pn, $gasket2Qty);
         $addComponent('Tie Rod', $tieRodPn, $tieRodQty);
@@ -473,25 +487,15 @@ class DoorBomGenerator
     /**
      * Tie rod PN lookup: DB min_len/max_len represent a door-width range
      * (min < width <= max). Falls back to P022V for widths beyond 48" that
-     * aren't yet in the catalog.
+     * aren't yet in the catalog, for stiles that use tie rods at all.
      */
     private function lookupTieRod(string $stileWidth, string $series, float $doorWidth): ?string
     {
-        $seriesLabels = [
-            'STANDARD NARROW STILE' => 'NARROW STILE',
-            'STANDARD MEDIUM STILE' => 'MEDIUM STILE',
-            'STANDARD MEDIUM STILE 4in.' => 'MEDIUM STILE 4in.',
-            'STANDARD WIDE STILE' => 'WIDE STILE',
-            'MONUMENTAL NARROW STILE' => 'MONUMENTAL NARROW STILE',
-            'MONUMENTAL MEDIUM STILE' => 'MONUMENTAL MEDIUM STILE',
-            'MONUMENTAL WIDE STILE' => 'MONUMENTAL WIDE STILE',
-            'THERMAL NARROW STILE' => 'THERMAL NARROW STILE',
-            'THERMAL MEDIUM STILE' => 'THERMAL MEDIUM STILE',
-            'THERMAL WIDE STILE' => 'THERMAL WIDE STILE',
-        ];
-        $label = $seriesLabels[$series.' '.$stileWidth] ?? '';
+        if (! ConfiguratorTieRod::usedBy($this->manufacturer, $series, $stileWidth)) {
+            return null;
+        }
 
-        $match = ConfiguratorTieRod::where('series', $label)
+        $match = ConfiguratorTieRod::where('series', ConfiguratorTieRod::labelFor($series, $stileWidth))
             ->where('min_len', '<', $doorWidth)
             ->where('max_len', '>=', $doorWidth)
             ->first();
@@ -519,7 +523,7 @@ class DoorBomGenerator
             return null;
         }
 
-        if ($product->finish !== strtoupper($finish)) {
+        if ($this->finishResolver->isSubstitute($product, $finish)) {
             $this->warnings[] = "Extrusion PN \"{$pn}\" not available in {$finish} — substituted {$product->finish}.";
         }
 
@@ -537,7 +541,7 @@ class DoorBomGenerator
             [$base, $finish] = [$m[1], $m[2]];
             $product = $this->finishResolver->resolve($base, $finish);
 
-            if ($product && $product->finish !== $finish) {
+            if ($product && $this->finishResolver->isSubstitute($product, $finish)) {
                 $this->warnings[] = "Component PN \"{$pn}\" not available — substituted {$product->finish}.";
             }
         } else {

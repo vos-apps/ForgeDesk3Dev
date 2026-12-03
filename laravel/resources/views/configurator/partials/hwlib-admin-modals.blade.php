@@ -255,12 +255,14 @@
           <div class="mb-3"><label class="form-label">Notes</label><textarea class="form-control" id="hwlib-backer-notes" rows="2"></textarea></div>
           <div class="mb-3"><label class="form-check"><input class="form-check-input" type="checkbox" id="hwlib-backer-active" checked><span class="form-check-label">Active</span></label></div>
 
+          <div id="hwlib-backer-fasteners-wrap">
           <hr>
           <div class="d-flex justify-content-between align-items-center mb-2">
             <label class="form-label mb-0">Fasteners</label>
             <button type="button" class="btn btn-sm btn-outline-secondary" onclick="hwBackerAddFastenerRow()"><i class="ti ti-plus"></i> Fastener</button>
           </div>
           <div id="hwlib-backer-fasteners"></div>
+          </div>
         </div>
         <div class="modal-footer">
           <button type="button" class="btn" data-bs-dismiss="modal">Cancel</button>

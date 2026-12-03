@@ -153,6 +153,11 @@ Route::get('/config/admin/series/{id}', function (int $id) {
     return view('configurator.series-editor', ['seriesId' => $id]);
 });
 
+// Beta of the next configurator admin (admins only: see config/pages.php)
+Route::get('/config/admin-beta', function () {
+    return view('configurator.admin-beta');
+});
+
 Route::get('/config/admin', function () {
     return view('configurator.admin');
 });

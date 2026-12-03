@@ -6,6 +6,7 @@ use App\Models\BusinessJob;
 use App\Models\ConfiguratorDoorType;
 use App\Models\ConfiguratorRail;
 use App\Models\ConfiguratorRailLug;
+use App\Models\ConfiguratorTieRod;
 use App\Models\DoorFrameConfiguration;
 use App\Models\DoorFrameConfigurationDoor;
 use App\Models\DoorFrameDoorConfig;
@@ -128,11 +129,40 @@ class UnequalPairTest extends TestCase
     public function test_a_leaf_without_a_tie_rod_is_reported(): void
     {
         $config = $this->pair(24);
+        ConfiguratorDoorType::updateOrCreate(['series' => 'STANDARD', 'stile_name' => 'WIDE STILE'], ['stile_height' => 5, 'bev_pn' => 'UP-BEV', 'rab_pn' => 'UP-RAB']);
+        ConfiguratorTieRod::create(['series' => 'WIDE STILE', 'pn' => 'P022R', 'min_len' => 42, 'max_len' => 48]);
+        $config->doorConfigs()->update(['stile_width' => 'WIDE STILE']);
         $res = $this->postJson("/api/v1/door-frame-configurations/{$config->id}/door-parts/generate")->assertOk();
         $this->assertNotEmpty(preg_grep('/No tie rod covers the active leaf width of 24"/', $res->json('warnings')));
 
         $warnings = $this->getJson("/api/v1/door-frame-configurations/{$config->id}/release-preflight")->assertOk()->json('warnings');
         $this->assertNotEmpty(preg_grep('/missing tie rods/', $warnings));
+    }
+
+    public function test_a_door_built_without_tie_rods_gets_no_nuts_and_no_warnings(): void
+    {
+        $supplier = Supplier::first();
+        foreach (['S081', 'P022V'] as $pn) {
+            Product::firstOrCreate(['part_number' => $pn, 'finish' => '0R'], ['sku' => "{$pn}-0R", 'description' => $pn, 'supplier_id' => $supplier->id,
+                'unit_cost' => 1, 'quantity_on_hand' => 0, 'quantity_committed' => 0]);
+        }
+        // Over 48" used to fall back to a rod for every stile.
+        foreach ([[24, 72], [null, 72], [null, 110]] as [$active, $width]) {
+            $config = $this->pair($active);
+            $config->openingSpecs->update(['door_opening_width' => $width]);
+            $res = $this->postJson("/api/v1/door-frame-configurations/{$config->id}/door-parts/generate")->assertOk();
+            $this->assertEmpty(preg_grep('/Tie Rod/', array_column($res->json('parts'), 'part_label')));
+            $this->assertEmpty(preg_grep('/tie rod/', $res->json('warnings')));
+            $this->assertEmpty(preg_grep('/tie rod/', $this->getJson("/api/v1/door-frame-configurations/{$config->id}/release-preflight")->json('warnings')));
+        }
+
+        // A stile that does use them still gets two nuts per rod.
+        ConfiguratorDoorType::updateOrCreate(['series' => 'STANDARD', 'stile_name' => 'WIDE STILE'], ['stile_height' => 5, 'bev_pn' => 'UP-BEV', 'rab_pn' => 'UP-RAB']);
+        ConfiguratorTieRod::create(['series' => 'WIDE STILE', 'pn' => 'P022V', 'min_len' => 30, 'max_len' => 36]);
+        $config = $this->pair(null);
+        $config->doorConfigs()->update(['stile_width' => 'WIDE STILE']);
+        $rows = $this->rows($config);
+        $this->assertEquals([4, 8], [$rows->firstWhere('part_label', 'Tie Rod')['quantity'], $rows->firstWhere('part_label', 'Tie Rod Nuts')['quantity']]);
     }
 
     public function test_the_opening_form_saves_checks_and_clears_the_leaf_width(): void

@@ -158,6 +158,17 @@ class ConfiguratorRuleEngine
      */
     public function status(DoorFrameConfiguration $config): array
     {
+        $status = $this->ruleStatus($config);
+        // Frame parts also depend on the backers that split them.
+        if ($cuts = app(BackerCuts::class)->signature($config)) {
+            $status['signatures']['frame'] = md5($status['signatures']['frame'].$cuts);
+        }
+
+        return $status;
+    }
+
+    private function ruleStatus(DoorFrameConfiguration $config): array
+    {
         $empty = ['fired' => [], 'messages' => [], 'signatures' => array_fill_keys(array_keys(self::SCOPES), null)];
         $rules = $config->exists ? $this->enabledRules() : collect();
         if ($rules->isEmpty()) {

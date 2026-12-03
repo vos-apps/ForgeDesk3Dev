@@ -66,6 +66,8 @@ class HwlibBomGenerator
             throw new RuntimeException('Fill in and save the Opening tab first — hardware quantities and handing come from it. The hardware stays linked; click Generate / Recalculate afterwards.');
         }
 
+        $links = StandardStrikes::withoutReplaced($config, $links);
+
         $finish = strtoupper($config->openingSpecs->finish ?? '');
         $isPair = ($config->openingSpecs->opening_type ?? null) === 'pair';
         // Links are per opening; a configuration with N door tags is N openings of the same hardware.
@@ -233,7 +235,7 @@ class HwlibBomGenerator
 
         // A part stocked only in mill finish (e.g. a lock body, which is never anodized) has no
         // finish choice to fall short of, so substituting 0R isn't worth a warning.
-        if ($product && $product->finish !== strtoupper($wantFinish) && ! $this->isMillOnly($pn)) {
+        if ($product && $this->finishResolver->isSubstitute($product, $wantFinish) && ! $this->isMillOnly($pn)) {
             $this->warnings[] = "Hardware item PN \"{$pn}\" not available in {$wantFinish} — substituted {$product->finish}.";
         }
 
@@ -262,7 +264,7 @@ class HwlibBomGenerator
             [$base, $finish] = [$m[1], $m[2]];
             $product = $this->finishResolver->resolve($base, $finish);
 
-            if ($product && $product->finish !== $finish) {
+            if ($product && $this->finishResolver->isSubstitute($product, $finish)) {
                 $this->warnings[] = "Backer/fastener PN \"{$pn}\" not available — substituted {$product->finish}.";
             }
         } else {

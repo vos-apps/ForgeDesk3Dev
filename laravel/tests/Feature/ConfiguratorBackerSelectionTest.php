@@ -168,7 +168,7 @@ class ConfiguratorBackerSelectionTest extends TestCase
         $config = $this->opening('door_only', null, 'STANDARD', ['manufacturer' => 'Kawneer']);
 
         $this->expectException(RuntimeException::class);
-        $this->expectExceptionMessage("Kawneer door parts can't be generated yet");
+        $this->expectExceptionMessage("There are no Kawneer doors in the door catalog yet");
         app(DoorBomGenerator::class)->generate($config);
     }
 

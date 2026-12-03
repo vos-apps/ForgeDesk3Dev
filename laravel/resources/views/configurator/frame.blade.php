@@ -1038,8 +1038,17 @@ async function fbLoadCatalogTree() {
 
 async function fbLoadDoorCatalog() {
   if (fbDoorCatalog) return fbDoorCatalog;
-  fbDoorCatalog = await authenticatedFetch('/config/door-catalog');
+  fbDoorCatalog = await authenticatedFetch('/config/door-catalog?manufacturer=all');
   return fbDoorCatalog;
+}
+
+const fbMaker = () => fbSelectedDetail?.manufacturing?.manufacturer || FB_MAKERS[0];
+const fbMakerHasDoors = () => (fbDoorCatalog?.door_types || []).some(t => t.manufacturer === fbMaker());
+// The opening's manufacturer's rows. One with no doors yet borrows the default's, so the door's series (which
+// picks the backers) can still be saved.
+function fbDoorRows(key) {
+  const maker = fbMakerHasDoors() ? fbMaker() : FB_MAKERS[0];
+  return (fbDoorCatalog?.[key] || []).filter(r => r.manufacturer === maker);
 }
 
 // Display-only — underlying values (used for lookups/validation) stay as
@@ -1052,7 +1061,7 @@ function fbTitleCase(str) {
 function fbApplyStandardRails() {
   const series = document.getElementById('fb-door-series').value;
   const stile = document.getElementById('fb-door-stile').value;
-  const type = (fbDoorCatalog?.door_types || []).find(t => t.series === series && t.stile_name === stile);
+  const type = fbDoorRows('door_types').find(t => t.series === series && t.stile_name === stile);
   const setIfListed = (id, label) => {
     const sel = document.getElementById(id);
     if (label && [...sel.options].some(o => o.value === label)) sel.value = label;
@@ -1064,14 +1073,14 @@ function fbApplyStandardRails() {
 function fbFilterDoorStiles(applyStandard = false) {
   const series = document.getElementById('fb-door-series').value;
   const stileSelect = document.getElementById('fb-door-stile');
-  const stiles = (fbDoorCatalog?.door_types || []).filter(t => t.series === series);
+  const stiles = fbDoorRows('door_types').filter(t => t.series === series);
   const current = fbDoorCfg()?.stile_width;
   stileSelect.innerHTML = stiles.map(t => `<option value="${esc(t.stile_name)}" ${t.stile_name === current ? 'selected' : ''}>${esc(fbTitleCase(t.stile_name))}</option>`).join('');
   if (applyStandard) fbApplyStandardRails();
 }
 
 function fbPopulateRailSelects() {
-  const rails = fbDoorCatalog?.rails || [];
+  const rails = fbDoorRows('rails');
   const dc = fbDoorCfg();
   const byType = (type) => rails.filter(r => r.rail_type === type);
   const opts = (list, current) => list.map(r => `<option value="${esc(r.label)}" ${r.label === current ? 'selected' : ''}>${esc(r.label)}</option>`).join('');
@@ -1081,10 +1090,10 @@ function fbPopulateRailSelects() {
 }
 
 function fbPopulateGlazingSelect() {
-  const glassSpecs = fbDoorCatalog?.glass_specs || [];
+  const thicknesses = [...new Set((fbDoorCatalog?.glass_specs || []).map(g => g.thickness))];
   const current = fbSelectedDetail?.opening_specs?.glazing;
   document.getElementById('fb-op-glazing').innerHTML =
-    '<option value="">— select —</option>' + glassSpecs.map(g => `<option value="${esc(g.thickness)}" ${g.thickness === current ? 'selected' : ''}>${esc(g.thickness)}</option>`).join('');
+    '<option value="">— select —</option>' + thicknesses.map(t => `<option value="${esc(t)}" ${t === current ? 'selected' : ''}>${esc(t)}</option>`).join('');
 }
 
 function fbPopulateHingeStandardSelect() {
@@ -1573,7 +1582,7 @@ const fbIsStdLink = (l) => l.section ? l.section === 'standard' : !!(l.item && l
 function fbHwLinkRowHtml(l, showStd = false) {
   return `
     <tr>
-      <td>${esc(l.item.name)}${showStd && fbIsStdLink(l) ? ' <span class="badge bg-blue-lt">Standard</span>' : ''}${l.source_set_id ? ` <span class="badge bg-purple-lt" title="Follows this hardware set; changing a prep value can update the set, other edits detach it from this opening">Set: ${esc(fbSetName(l.source_set_id))}</span>` : ''}${l.item.pn ? '<div class="text-muted small">' + esc(l.item.pn) + '</div>' : ''}${(l.functions || []).length ? '<div>' + l.functions.map(f => `<span class="badge bg-blue-lt me-1">${esc(f.code)}</span>`).join('') + '</div>' : ''}</td>
+      <td>${esc(l.item.name)}${l.replaced ? ' <span class="badge bg-yellow-lt" title="Left off the parts list because an electric strike takes its place">Replaced by electric strike</span>' : ''}${showStd && fbIsStdLink(l) ? ' <span class="badge bg-blue-lt">Standard</span>' : ''}${l.source_set_id ? ` <span class="badge bg-purple-lt" title="Follows this hardware set; changing a prep value can update the set, other edits detach it from this opening">Set: ${esc(fbSetName(l.source_set_id))}</span>` : ''}${l.item.pn ? '<div class="text-muted small">' + esc(l.item.pn) + '</div>' : ''}${(l.functions || []).length ? '<div>' + l.functions.map(f => `<span class="badge bg-blue-lt me-1">${esc(f.code)}</span>`).join('') + '</div>' : ''}</td>
       <td>${esc(l.item.category.name)}${l.item.subcategory ? ' - ' + esc(l.item.subcategory.name) : ''}</td>
       <td>${fbLinkBackerSelectHtml(l)}</td>
       <td>${esc(l.leaf)}</td>
@@ -2138,9 +2147,8 @@ function fbRenderDetail() {
   document.getElementById('fb-op-manufacturer-hint').style.display = mfg.from_frame_system ? '' : 'none';
   document.getElementById('fb-op-backers').value = os?.backer_manufacturer || '';
   const makerNote = document.getElementById('fb-door-maker-note');
-  const otherMaker = mfg.manufacturer && mfg.manufacturer !== FB_MAKERS[0];
-  makerNote.style.display = otherMaker ? '' : 'none';
-  makerNote.textContent = otherMaker ? `${mfg.manufacturer} door parts can't be generated yet — the door catalog only holds ${FB_MAKERS[0]} data.` : '';
+  makerNote.style.display = fbMakerHasDoors() ? 'none' : '';
+  makerNote.textContent = fbMakerHasDoors() ? '' : `${fbMaker()} door parts can't be generated yet — there are no ${fbMaker()} doors in the door catalog.`;
 
   // Frame config
   fbFilterSeries();
@@ -2858,9 +2866,8 @@ document.getElementById('fb-door-form').addEventListener('submit', async (e) => 
   try {
     await authenticatedFetch(`/door-frame-configurations/${fbSelectedId}/door-config`, { method: 'PUT', body: JSON.stringify(payload) });
     showNotification('Door configuration saved', 'success');
-    // Other manufacturers have no door catalog yet; the Door tab says so.
-    const canBuildDoor = (fbSelectedDetail.manufacturing?.manufacturer || FB_MAKERS[0]) === FB_MAKERS[0];
-    const genRes = canBuildDoor ? await fbGenerateWithDiffPrompt('door') : null;
+    // Without doors in the catalog there is nothing to generate; the Door tab says so.
+    const genRes = fbMakerHasDoors() ? await fbGenerateWithDiffPrompt('door') : null;
     if (genRes) {
       showNotification('Door parts generated', 'success');
       if (genRes.warnings && genRes.warnings.length) {

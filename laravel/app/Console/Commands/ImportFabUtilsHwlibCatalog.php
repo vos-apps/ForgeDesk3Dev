@@ -423,10 +423,7 @@ class ImportFabUtilsHwlibCatalog extends Command
                 continue;
             }
 
-            $ours->delete();
-            foreach ($source as $row) {
-                ConfiguratorHwlibItemBacker::create($row + ['item_id' => $itemId]);
-            }
+            ConfiguratorHwlibItemBacker::replace($ours, array_map(fn ($row) => $row + ['item_id' => $itemId], $source));
             $this->bump('item backers', $existing ? 'updated' : 'created');
         }
     }

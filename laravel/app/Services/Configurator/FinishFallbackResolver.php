@@ -2,6 +2,7 @@
 
 namespace App\Services\Configurator;
 
+use App\Models\ConfiguratorMillPart;
 use App\Models\Product;
 
 /**
@@ -13,6 +14,8 @@ use App\Models\Product;
  * other finish code (a custom paint spec like E2550, or 0R itself) only
  * ever falls back to 0R — a custom color must never be silently swapped
  * for a stocked anodized color.
+ *
+ * Parts tagged "always mill finish" (ConfiguratorMillPart) use 0R whatever the opening's finish.
  */
 class FinishFallbackResolver
 {
@@ -21,6 +24,25 @@ class FinishFallbackResolver
         'DB' => ['DB', 'BL', 'C2', '0R'],
         'C2' => ['C2', 'BL', '0R'],
     ];
+
+    /** @var array<string, int>|null tagged part numbers, as keys */
+    private ?array $millParts = null;
+
+    private function isMillPart(string $partNumber): bool
+    {
+        $this->millParts ??= ConfiguratorMillPart::pluck('part_number')->flip()->all();
+
+        return isset($this->millParts[$partNumber]);
+    }
+
+    /** Whether the resolved product is a stand-in for the finish asked for, rather than the right one. */
+    public function isSubstitute(Product $product, string $finish): bool
+    {
+        $right = $this->isMillPart((string) $product->part_number) ? '0R' : strtoupper($finish);
+
+        // Stock with no finish at all has none to fall short of.
+        return (string) $product->finish !== '' && $product->finish !== $right;
+    }
 
     /**
      * @return array<int, string> finish codes to try, in priority order
@@ -39,7 +61,11 @@ class FinishFallbackResolver
      */
     public function resolve(string $partNumber, string $finish): ?Product
     {
-        foreach ($this->chainFor($finish) as $candidate) {
+        $chain = $this->chainFor($finish);
+        if ($this->isMillPart($partNumber)) {
+            $chain = array_unique(['0R', ...$chain]);
+        }
+        foreach ($chain as $candidate) {
             $product = Product::where('part_number', $partNumber)->where('finish', $candidate)->first();
             if ($product) {
                 return $product;

@@ -299,7 +299,7 @@ class HwlibResolver
         return null;
     }
 
-    private function toNum(?string $str): ?float
+    public function toNum(?string $str): ?float
     {
         if ($str === null) {
             return null;

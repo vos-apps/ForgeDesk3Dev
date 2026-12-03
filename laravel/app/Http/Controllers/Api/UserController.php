@@ -647,6 +647,7 @@ class UserController extends Controller
             'navbar' => 'sometimes|nullable|in:default,sticky',
             'navbar-theme' => 'sometimes|nullable|in:default,dark,primary',
             'nav-menu' => 'sometimes|nullable|in:default,classic',
+            'size' => 'sometimes|nullable|in:100,90,85,80',
             'sidebar' => 'sometimes|nullable|in:default,folded,folded-hover',
         ]);
 

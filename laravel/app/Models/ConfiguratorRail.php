@@ -2,12 +2,13 @@
 
 namespace App\Models;
 
+use App\Models\Concerns\HasManufacturer;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 
 class ConfiguratorRail extends Model
 {
-    use HasFactory;
+    use HasFactory, HasManufacturer;
 
     protected $fillable = [
         'rail_type', 'label', 'std_pn', 'thermal_pn', 'mon_pn', 'value_in',

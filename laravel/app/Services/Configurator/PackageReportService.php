@@ -88,6 +88,7 @@ class PackageReportService
             'frameConfig.parts.product', 'doorConfigs.parts.product',
             'hardwareLinks.item.category', 'hardwareLinks.values',
         ]);
+        $configs->each(fn ($c) => $c->setRelation('hardwareLinks', StandardStrikes::withoutReplaced($c, $c->hardwareLinks)));
         $this->variablesByCode = ConfiguratorHwlibVariable::all()->keyBy('code')->all();
 
         $sorted = $configs->sortBy(fn ($c) => $this->tagLabel($c), SORT_NATURAL | SORT_FLAG_CASE)->values();

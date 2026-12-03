@@ -13,8 +13,9 @@
   <title>@yield('title', 'ForgeDesk')</title>
   {{-- Applies the saved theme/layout attributes to <html> before first paint (no flash). --}}
   <script src="{{ asset('assets/tabler/js/tabler-theme.min.js') }}"></script>
-  {{-- tabler-theme.js only knows Tabler's own settings; apply our menu-organization choice before first paint too. --}}
-  <script>try { if (localStorage.getItem('tabler-nav-menu') === 'classic') document.documentElement.setAttribute('data-bs-nav-menu', 'classic'); } catch (e) {}</script>
+  {{-- tabler-theme.js only knows Tabler's own settings; apply our own choices before first paint too. --}}
+  <script>try { if (localStorage.getItem('tabler-nav-menu') === 'classic') document.documentElement.setAttribute('data-bs-nav-menu', 'classic');
+    var size = localStorage.getItem('tabler-size'); if (size) document.documentElement.setAttribute('data-bs-size', size); } catch (e) {}</script>
   <link href="{{ asset('assets/tabler/css/tabler.min.css') }}" rel="stylesheet">
   <link href="{{ asset('assets/tabler/css/tabler-flags.min.css') }}" rel="stylesheet">
   <link href="{{ asset('assets/tabler/css/tabler-socials.min.css') }}" rel="stylesheet">
@@ -47,6 +48,13 @@
     .list-group.position-absolute { background: var(--tblr-bg-surface); border: var(--tblr-border-width) solid var(--tblr-border-color); border-radius: var(--tblr-border-radius); }
     .list-group.position-absolute .list-group-item { background: var(--tblr-bg-surface); }
     .list-group.position-absolute .list-group-item-action:hover { background: var(--tblr-hover-bg); }
+
+    /* Interface size (Customize): Tabler is sized in rem, so the root font size scales everything. */
+    @media screen and (min-width: 992px) {
+      html[data-bs-size="90"] { font-size: 90%; }
+      html[data-bs-size="85"] { font-size: 85%; }
+      html[data-bs-size="80"] { font-size: 80%; }
+    }
 
     /* Menu organization: both menu structures are rendered, the user's choice (Customize) shows one. */
     [data-nav-set] { display: contents; }

@@ -25,6 +25,8 @@
         'options' => ['0' => 'None', '0.5' => 'Small', '1' => 'Default', '1.5' => 'Large', '2' => 'Round']],
     ]],
     ['title' => 'Layout', 'settings' => [
+      ['key' => 'size', 'legend' => 'Interface size', 'hint' => 'Smaller fits more on screen, like zooming the browser out. Phones and printouts are not affected.', 'default' => '100', 'control' => 'pill',
+        'options' => ['100' => '100%', '90' => '90%', '85' => '85%', '80' => '80%']],
       ['key' => 'navbar-position', 'legend' => 'Navigation', 'hint' => 'Menu across the top or down the side.', 'default' => 'horizontal', 'control' => 'tile',
         'options' => ['horizontal' => 'Top bar', 'vertical' => 'Sidebar']],
       ['key' => 'sidebar', 'legend' => 'Sidebar', 'hint' => 'Fold it to icons to make room.', 'default' => 'default', 'control' => 'tile', 'only' => 'vertical',

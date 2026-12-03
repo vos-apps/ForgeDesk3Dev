@@ -13,8 +13,10 @@ use App\Models\ConfiguratorRailLug;
 use App\Models\ConfiguratorSettingBlockKit;
 use App\Models\ConfiguratorTieRod;
 use App\Models\Product;
+use App\Services\Configurator\BackerSelection;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Validator;
+use Illuminate\Validation\Rule;
 
 class ConfiguratorDoorCatalogController extends Controller
 {
@@ -23,15 +25,19 @@ class ConfiguratorDoorCatalogController extends Controller
      * tables (not a hierarchy like the frame catalog), so the door builder and
      * admin screen both just want everything at once.
      */
-    public function index()
+    public function index(Request $request)
     {
+        // One manufacturer's rows (Tubelite unless asked), or everyone's with ?manufacturer=all.
+        $maker = $request->query('manufacturer', BackerSelection::DEFAULT_MANUFACTURER);
+        $rows = fn (string $model) => $model::when($maker !== 'all', fn ($q) => $q->madeBy($maker));
+
         return response()->json([
-            'door_types' => ConfiguratorDoorType::orderBy('series')->orderBy('stile_name')->get(),
-            'rails' => ConfiguratorRail::orderBy('rail_type')->orderBy('value_in')->get(),
-            'rail_lugs' => ConfiguratorRailLug::orderBy('rail_pn')->get(),
-            'mid_lugs' => ConfiguratorMidLug::orderBy('rail_pn')->get(),
-            'glass_specs' => ConfiguratorGlassSpec::orderBy('thickness')->get(),
-            'setting_block_kits' => ConfiguratorSettingBlockKit::orderBy('series')->orderBy('glass_thickness')->get(),
+            'door_types' => $rows(ConfiguratorDoorType::class)->orderBy('series')->orderBy('stile_name')->get(),
+            'rails' => $rows(ConfiguratorRail::class)->orderBy('rail_type')->orderBy('value_in')->get(),
+            'rail_lugs' => $rows(ConfiguratorRailLug::class)->orderBy('rail_pn')->get(),
+            'mid_lugs' => $rows(ConfiguratorMidLug::class)->orderBy('rail_pn')->get(),
+            'glass_specs' => $rows(ConfiguratorGlassSpec::class)->orderBy('thickness')->get(),
+            'setting_block_kits' => $rows(ConfiguratorSettingBlockKit::class)->orderBy('series')->orderBy('glass_thickness')->get(),
             'tie_rods' => ConfiguratorTieRod::orderBy('series')->orderBy('min_len')->get(),
             'hinge_spacing_standards' => ConfiguratorHingeSpacingStandard::orderBy('name')->get(),
         ]);
@@ -75,7 +81,7 @@ class ConfiguratorDoorCatalogController extends Controller
             [
                 'entity' => 'Door Type',
                 'model' => ConfiguratorDoorType::class,
-                'fields' => ['bev_pn', 'rab_pn', 'cp_pn', 'ast_pn', 'inact_pn'],
+                'fields' => ['bev_pn', 'rab_pn', 'cp_pn', 'ast_pn', 'inact_pn', 'astragal_pn'],
                 'label' => fn ($r) => trim("{$r->series} {$r->stile_name}"),
             ],
             [
@@ -147,7 +153,8 @@ class ConfiguratorDoorCatalogController extends Controller
     public function storeDoorType(Request $request)
     {
         $data = $this->validateOrFail($request, $this->doorTypeRules());
-        $this->assertUniqueDoorType($data['series'], $data['stile_name']);
+        $data += $this->maker($request);
+        $this->assertUnique(ConfiguratorDoorType::class, $data, ['series', 'stile_name'], 'This series/stile combination already exists.');
 
         return response()->json(['door_type' => ConfiguratorDoorType::create($data)], 201);
     }
@@ -156,7 +163,7 @@ class ConfiguratorDoorCatalogController extends Controller
     {
         $row = ConfiguratorDoorType::findOrFail($id);
         $data = $this->validateOrFail($request, $this->doorTypeRules());
-        $this->assertUniqueDoorType($data['series'], $data['stile_name'], $id);
+        $this->assertUnique(ConfiguratorDoorType::class, $data + $row->only('manufacturer'), ['series', 'stile_name'], 'This series/stile combination already exists.', $id);
         $row->update($data);
 
         return response()->json(['door_type' => $row]);
@@ -182,22 +189,8 @@ class ConfiguratorDoorCatalogController extends Controller
             'cp_pn' => 'nullable|string|max:20',
             'ast_pn' => 'nullable|string|max:20',
             'inact_pn' => 'nullable|string|max:20',
+            'astragal_pn' => 'nullable|string|max:20',
         ];
-    }
-
-    private function assertUniqueDoorType(string $series, string $stileName, $ignoreId = null): void
-    {
-        $exists = ConfiguratorDoorType::where('series', $series)
-            ->where('stile_name', $stileName)
-            ->when($ignoreId, fn ($q) => $q->where('id', '!=', $ignoreId))
-            ->exists();
-
-        if ($exists) {
-            abort(response()->json([
-                'message' => 'Validation failed',
-                'errors' => ['stile_name' => ['This series/stile combination already exists.']],
-            ], 422));
-        }
     }
 
     // ---- Rails ----
@@ -205,7 +198,8 @@ class ConfiguratorDoorCatalogController extends Controller
     public function storeRail(Request $request)
     {
         $data = $this->validateOrFail($request, $this->railRules());
-        $this->assertUniqueRail($data['rail_type'], $data['label']);
+        $data += $this->maker($request);
+        $this->assertUnique(ConfiguratorRail::class, $data, ['rail_type', 'label'], 'This rail type/label combination already exists.');
 
         return response()->json(['rail' => ConfiguratorRail::create($data)], 201);
     }
@@ -214,25 +208,10 @@ class ConfiguratorDoorCatalogController extends Controller
     {
         $row = ConfiguratorRail::findOrFail($id);
         $data = $this->validateOrFail($request, $this->railRules());
-        $this->assertUniqueRail($data['rail_type'], $data['label'], $id);
+        $this->assertUnique(ConfiguratorRail::class, $data + $row->only('manufacturer'), ['rail_type', 'label'], 'This rail type/label combination already exists.', $id);
         $row->update($data);
 
         return response()->json(['rail' => $row]);
-    }
-
-    private function assertUniqueRail(string $railType, string $label, $ignoreId = null): void
-    {
-        $exists = ConfiguratorRail::where('rail_type', $railType)
-            ->where('label', $label)
-            ->when($ignoreId, fn ($q) => $q->where('id', '!=', $ignoreId))
-            ->exists();
-
-        if ($exists) {
-            abort(response()->json([
-                'message' => 'Validation failed',
-                'errors' => ['label' => ['This rail type/label combination already exists.']],
-            ], 422));
-        }
     }
 
     public function destroyRail($id)
@@ -261,10 +240,11 @@ class ConfiguratorDoorCatalogController extends Controller
 
     public function storeRailLug(Request $request)
     {
+        $maker = $this->maker($request);
         $data = $this->validateOrFail($request, [
-            'rail_pn' => 'required|string|max:20|unique:configurator_rail_lugs,rail_pn',
+            'rail_pn' => ['required', 'string', 'max:20', Rule::unique('configurator_rail_lugs')->where('manufacturer', $maker['manufacturer'])],
             'lug_pn' => 'required|string|max:30',
-        ]);
+        ]) + $maker;
 
         return response()->json(['rail_lug' => ConfiguratorRailLug::create($data)], 201);
     }
@@ -273,7 +253,7 @@ class ConfiguratorDoorCatalogController extends Controller
     {
         $row = ConfiguratorRailLug::findOrFail($id);
         $data = $this->validateOrFail($request, [
-            'rail_pn' => 'required|string|max:20|unique:configurator_rail_lugs,rail_pn,'.$id,
+            'rail_pn' => ['required', 'string', 'max:20', Rule::unique('configurator_rail_lugs')->where('manufacturer', $row->manufacturer)->ignore($id)],
             'lug_pn' => 'required|string|max:30',
         ]);
         $row->update($data);
@@ -292,7 +272,8 @@ class ConfiguratorDoorCatalogController extends Controller
 
     public function storeMidLug(Request $request)
     {
-        $data = $this->validateOrFail($request, $this->midLugRules('configurator_mid_lugs,rail_pn'));
+        $maker = $this->maker($request);
+        $data = $this->validateOrFail($request, $this->midLugRules($maker['manufacturer'])) + $maker;
 
         return response()->json(['mid_lug' => ConfiguratorMidLug::create($data)], 201);
     }
@@ -300,7 +281,7 @@ class ConfiguratorDoorCatalogController extends Controller
     public function updateMidLug(Request $request, $id)
     {
         $row = ConfiguratorMidLug::findOrFail($id);
-        $data = $this->validateOrFail($request, $this->midLugRules('configurator_mid_lugs,rail_pn,'.$id));
+        $data = $this->validateOrFail($request, $this->midLugRules($row->manufacturer, $id));
         $row->update($data);
 
         return response()->json(['mid_lug' => $row]);
@@ -313,10 +294,10 @@ class ConfiguratorDoorCatalogController extends Controller
         return response()->json(['message' => 'Mid lug deleted']);
     }
 
-    private function midLugRules(string $uniqueRule): array
+    private function midLugRules(string $manufacturer, $ignoreId = null): array
     {
         return [
-            'rail_pn' => "required|string|max:20|unique:{$uniqueRule}",
+            'rail_pn' => ['required', 'string', 'max:20', Rule::unique('configurator_mid_lugs')->where('manufacturer', $manufacturer)->ignore($ignoreId)],
             'lug_pn' => 'required|string|max:30',
             'f1_pn' => 'nullable|string|max:20',
             'f1_qty' => 'nullable|numeric|min:0',
@@ -329,7 +310,8 @@ class ConfiguratorDoorCatalogController extends Controller
 
     public function storeGlassSpec(Request $request)
     {
-        $data = $this->validateOrFail($request, $this->glassSpecRules('configurator_glass_specs,thickness'));
+        $maker = $this->maker($request);
+        $data = $this->validateOrFail($request, $this->glassSpecRules($maker['manufacturer'])) + $maker;
 
         return response()->json(['glass_spec' => ConfiguratorGlassSpec::create($data)], 201);
     }
@@ -337,7 +319,7 @@ class ConfiguratorDoorCatalogController extends Controller
     public function updateGlassSpec(Request $request, $id)
     {
         $row = ConfiguratorGlassSpec::findOrFail($id);
-        $data = $this->validateOrFail($request, $this->glassSpecRules('configurator_glass_specs,thickness,'.$id));
+        $data = $this->validateOrFail($request, $this->glassSpecRules($row->manufacturer, $id));
         $row->update($data);
 
         return response()->json(['glass_spec' => $row]);
@@ -350,10 +332,10 @@ class ConfiguratorDoorCatalogController extends Controller
         return response()->json(['message' => 'Glass spec deleted']);
     }
 
-    private function glassSpecRules(string $uniqueRule): array
+    private function glassSpecRules(string $manufacturer, $ignoreId = null): array
     {
         return [
-            'thickness' => "required|string|max:10|unique:{$uniqueRule}",
+            'thickness' => ['required', 'string', 'max:10', Rule::unique('configurator_glass_specs')->where('manufacturer', $manufacturer)->ignore($ignoreId)],
             'stop_pn' => 'nullable|string|max:20',
             'gasket_pn' => 'nullable|string|max:20',
             'gasket2_pn' => 'nullable|string|max:20',
@@ -366,7 +348,8 @@ class ConfiguratorDoorCatalogController extends Controller
 
     public function storeSettingBlockKit(Request $request)
     {
-        $data = $this->validateOrFail($request, $this->sbkRules());
+        $data = $this->validateOrFail($request, $this->sbkRules()) + $this->maker($request);
+        $this->assertUnique(ConfiguratorSettingBlockKit::class, $data, ['series', 'glass_thickness'], 'This series/glass combination already exists.');
 
         return response()->json(['setting_block_kit' => ConfiguratorSettingBlockKit::create($data)], 201);
     }
@@ -375,6 +358,7 @@ class ConfiguratorDoorCatalogController extends Controller
     {
         $row = ConfiguratorSettingBlockKit::findOrFail($id);
         $data = $this->validateOrFail($request, $this->sbkRules());
+        $this->assertUnique(ConfiguratorSettingBlockKit::class, $data + $row->only('manufacturer'), ['series', 'glass_thickness'], 'This series/glass combination already exists.', $id);
         $row->update($data);
 
         return response()->json(['setting_block_kit' => $row]);
@@ -469,6 +453,23 @@ class ConfiguratorDoorCatalogController extends Controller
             'bottom_label' => 'required|string|max:50',
             'notes' => 'nullable|string',
         ];
+    }
+
+    /** Whose catalog a new row goes in. An existing row never changes manufacturer. */
+    private function maker(Request $request): array
+    {
+        $data = $this->validateOrFail($request, ['manufacturer' => ['nullable', Rule::in(BackerSelection::MANUFACTURERS)]]);
+
+        return ['manufacturer' => $data['manufacturer'] ?? BackerSelection::DEFAULT_MANUFACTURER];
+    }
+
+    /** Fails on the last of $columns if another of the manufacturer's rows has the same values. */
+    private function assertUnique(string $model, array $data, array $columns, string $message, $ignoreId = null): void
+    {
+        $values = array_intersect_key($data, array_flip(['manufacturer', ...$columns]));
+        if ($model::where($values)->when($ignoreId, fn ($q) => $q->where('id', '!=', $ignoreId))->exists()) {
+            abort(response()->json(['message' => 'Validation failed', 'errors' => [end($columns) => [$message]]], 422));
+        }
     }
 
     private function validateOrFail(Request $request, array $rules): array

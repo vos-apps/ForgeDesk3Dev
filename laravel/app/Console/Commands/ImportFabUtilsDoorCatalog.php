@@ -10,6 +10,7 @@ use App\Models\ConfiguratorRailLug;
 use App\Models\ConfiguratorSettingBlockKit;
 use App\Models\ConfiguratorTieRod;
 use App\Models\Product;
+use App\Services\Configurator\BackerSelection;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\DB;
 
@@ -64,12 +65,13 @@ class ImportFabUtilsDoorCatalog extends Command
         ));
 
         DB::transaction(function () use ($doorTypes, $rails, $railLugs, $midLugs, $glassSpecs, $sbks, $tieRods) {
-            ConfiguratorDoorType::query()->delete();
-            ConfiguratorRail::query()->delete();
-            ConfiguratorRailLug::query()->delete();
-            ConfiguratorMidLug::query()->delete();
-            ConfiguratorGlassSpec::query()->delete();
-            ConfiguratorSettingBlockKit::query()->delete();
+            // fab_utils only has Tubelite doors; other manufacturers' rows are kept.
+            ConfiguratorDoorType::madeBy(BackerSelection::DEFAULT_MANUFACTURER)->delete();
+            ConfiguratorRail::madeBy(BackerSelection::DEFAULT_MANUFACTURER)->delete();
+            ConfiguratorRailLug::madeBy(BackerSelection::DEFAULT_MANUFACTURER)->delete();
+            ConfiguratorMidLug::madeBy(BackerSelection::DEFAULT_MANUFACTURER)->delete();
+            ConfiguratorGlassSpec::madeBy(BackerSelection::DEFAULT_MANUFACTURER)->delete();
+            ConfiguratorSettingBlockKit::madeBy(BackerSelection::DEFAULT_MANUFACTURER)->delete();
             ConfiguratorTieRod::query()->delete();
 
             foreach ($doorTypes as $r) {

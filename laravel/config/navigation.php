@@ -88,6 +88,7 @@ return [
             ['label' => 'Door Labels', 'href' => '/config/labels', 'active' => ['config/labels']],
             ['divider' => true],
             ['label' => 'Configurator Admin', 'href' => '/config/admin', 'active' => ['config/admin']],
+            ['label' => 'Configurator Admin (Beta)', 'href' => '/config/admin-beta', 'active' => ['config/admin-beta']],
         ],
     ],
     [

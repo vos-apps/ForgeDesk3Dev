@@ -787,6 +787,19 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::put('/config/frame-fasteners/{id}', [ConfiguratorCatalogController::class, 'updateFastener'])->middleware('permission:configurator.catalog.manage');
         Route::delete('/config/frame-fasteners/{id}', [ConfiguratorCatalogController::class, 'destroyFastener'])->middleware('permission:configurator.catalog.manage');
 
+        // Configurator Admin beta: pick a setup and see the parts it would produce, plus the catalog behind it.
+        Route::middleware('admin')->prefix('config/admin-beta')->group(function () {
+            Route::get('/options', [\App\Http\Controllers\Api\ConfiguratorSetupController::class, 'options']);
+            Route::post('/preview', [\App\Http\Controllers\Api\ConfiguratorSetupController::class, 'preview']);
+            Route::get('/missing-parts', [\App\Http\Controllers\Api\ConfiguratorSetupController::class, 'missingParts']);
+            Route::get('/mill-parts', [\App\Http\Controllers\Api\ConfiguratorSetupController::class, 'millParts']);
+            Route::post('/mill-parts', [\App\Http\Controllers\Api\ConfiguratorSetupController::class, 'storeMillPart']);
+            Route::delete('/mill-parts/{id}', [\App\Http\Controllers\Api\ConfiguratorSetupController::class, 'destroyMillPart']);
+            Route::get('/hardware', [\App\Http\Controllers\Api\ConfiguratorSetupController::class, 'hardware']);
+            Route::put('/hardware/{id}', [\App\Http\Controllers\Api\ConfiguratorSetupController::class, 'updateHardware']);
+            Route::put('/hardware/{id}/cuts', [\App\Http\Controllers\Api\ConfiguratorSetupController::class, 'updateCuts']);
+        });
+
         // Configurator Door Catalog (door types / rails / rail lugs / mid lugs / glass specs / setting block kits / tie rods)
         Route::get('/config/door-catalog', [ConfiguratorDoorCatalogController::class, 'index'])->middleware('permission:configurator.view');
         Route::get('/config/products/search-by-part-number', [ConfiguratorDoorCatalogController::class, 'searchProductsByPartNumber'])->middleware('permission:configurator.view');

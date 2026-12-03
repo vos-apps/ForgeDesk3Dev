@@ -1395,6 +1395,9 @@ class DoorFrameConfigurationController extends Controller
                 ->where('is_auto_generated', true)
                 ->delete();
 
+            DoorFrameDoorConfig::whereIn('id', $config->doorConfigs->pluck('id'))
+                ->update(['parts_manufacturer' => (new \App\Services\Configurator\BackerSelection)->manufacturer($config)]);
+
             foreach ($result['rows'] as $row) {
                 $leafConfig = isset($row['leaf']) ? $config->doorConfigs->firstWhere('leaf', $row['leaf']) : null;
                 $row['leaf'] = $row['part_leaf'] ?? null;
@@ -1848,22 +1851,27 @@ class DoorFrameConfigurationController extends Controller
         }
         // A leaf outside the tie rod ranges gets no rod. Two rods go in each leaf, so a short count means one is bare.
         $doorParts = $config->includesDoor() ? $config->doorConfigs->flatMap(fn ($dc) => $dc->parts) : collect();
+        $selection = new \App\Services\Configurator\BackerSelection;
+        $manufacturer = $selection->manufacturer($config);
+        // Doors built without tie rods don't count; a single door config covers both leaves.
+        $rodLeaves = $config->doorConfigs->filter(fn ($dc) => \App\Models\ConfiguratorTieRod::usedBy($manufacturer, $dc->door_series, $dc->stile_width))->count()
+            * ($config->doorConfigs->count() === 1 ? 2 : 1);
         if ($config->openingSpecs?->isUnequalPair() && $doorParts->isNotEmpty()
-            && (float) $doorParts->where('part_label', 'Tie Rod')->sum('quantity') < 4 * max(1, (int) $config->quantity)) {
+            && (float) $doorParts->where('part_label', 'Tie Rod')->sum('quantity') < 2 * $rodLeaves * max(1, (int) $config->quantity)) {
             $warnings[] = 'Unequal pair: the door parts are missing tie rods for a leaf ('.$config->openingSpecs->leaf_widths_label.') — add them by hand.';
         }
-        $selection = new \App\Services\Configurator\BackerSelection;
-        // Generated door parts left over from before the opening switched manufacturer are Tubelite parts.
-        if ($config->includesDoor() && $selection->manufacturer($config) !== $selection::DEFAULT_MANUFACTURER
-            && $config->doorConfigs->flatMap(fn ($dc) => $dc->parts)->where('is_auto_generated', true)->isNotEmpty()) {
-            $blockers[] = 'The generated door parts come from the '.$selection::DEFAULT_MANUFACTURER.' door catalog, but this is a '.$selection->manufacturer($config).' opening — remove them.';
+        // Generated door parts left over from before the opening switched manufacturer.
+        $partsFrom = $config->includesDoor() ? $config->doorConfigs->filter(fn ($dc) => $dc->parts->contains('is_auto_generated', true))
+            ->map(fn ($dc) => $dc->parts_manufacturer ?: $selection::DEFAULT_MANUFACTURER)->first(fn ($m) => $m !== $manufacturer) : null;
+        if ($partsFrom) {
+            $blockers[] = "The generated door parts come from the {$partsFrom} door catalog, but this is a {$manufacturer} opening — save the Door tab again to regenerate them.";
         }
         if (! $cutOnly) {
             if ($mismatch = $selection->dutyMismatchWarning($config)) {
                 $warnings[] = $mismatch;
             }
             $sides = array_filter($selection::SIDES, fn ($s) => $s === 'door' ? $config->includesDoor() : $config->includesFrame());
-            foreach ($config->hardwareLinks as $link) {
+            foreach (\App\Services\Configurator\StandardStrikes::withoutReplaced($config, $config->hardwareLinks) as $link) {
                 foreach ($sides as $side) {
                     if ($missing = $selection->missingWarning($config, $link, $side)) {
                         $warnings[] = $missing;
@@ -2363,6 +2371,7 @@ class DoorFrameConfigurationController extends Controller
     private function formatConfigurationDetail($config)
     {
         $sections = $this->hardwareSections($config->hardwareLinks);
+        $needed = \App\Services\Configurator\StandardStrikes::withoutReplaced($config, $config->hardwareLinks)->pluck('id')->all();
 
         return [
             'id' => $config->id,
@@ -2407,7 +2416,7 @@ class DoorFrameConfigurationController extends Controller
             'is_merged_pair' => $config->isMergedPair(),
             'door_configs' => $config->doorConfigs->map(fn ($dc) => $this->formatDoorConfig($dc))->values(),
             'door_leaves' => $config->doors->map(fn ($d) => ['tag' => $d->door_tag, 'leaf' => $d->leaf])->values(),
-            'hardware_links' => $config->hardwareLinks->map(fn ($l) => $this->formatHardwareLink($l) + ['section' => $sections[$l->id] ?? 'custom']),
+            'hardware_links' => $config->hardwareLinks->map(fn ($l) => $this->formatHardwareLink($l) + ['section' => $sections[$l->id] ?? 'custom', 'replaced' => ! in_array($l->id, $needed, true)]),
             // `section` is null for parts with no originating link: manual parts, or auto-generated
             // rows from before backers/fasteners were attributed (they sort themselves on Recalculate).
             'hardware_parts' => $config->hardwareParts->map(fn ($p) => $this->formatPart($p) + ['section' => $sections[$p->hwlib_link_id] ?? null]),

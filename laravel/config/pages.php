@@ -49,6 +49,7 @@ return [
         'config/package' => $all('configurator.view'),
         'config/labels' => $all('configurator.view'),
         'config/admin' => $all('configurator.catalog.manage'),
+        'config/admin-beta' => 'admin',
         'config/admin/series/*' => $all('configurator.catalog.manage'),
 
         'shipments#types' => $all('shipments.view', 'shipments.types.manage'),

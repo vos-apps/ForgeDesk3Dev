@@ -17,7 +17,7 @@
     <a href="#hwlib-tab-items" class="nav-link" data-bs-toggle="tab" role="tab">Items &amp; Backers</a>
   </li>
   <li class="nav-item" role="presentation">
-    <a href="#hwlib-tab-backers" class="nav-link" data-bs-toggle="tab" role="tab">Backer Library</a>
+    <a href="#hwlib-tab-backers" class="nav-link" data-bs-toggle="tab" role="tab">Backers &amp; Fasteners</a>
   </li>
   <li class="nav-item" role="presentation">
     <a href="#hwlib-tab-sets" class="nav-link" data-bs-toggle="tab" role="tab">Sets</a>
@@ -117,26 +117,24 @@
     </div>
   </div>
 
-  <!-- Backers & Fasteners -->
+  <!-- Backers & Fasteners workspace -->
   <div class="tab-pane" id="hwlib-tab-backers" role="tabpanel">
     <div class="row row-cards">
-      <div class="col-12">
-        <div class="card">
+      <div class="col-12 col-xl-5">
+        <div class="card mb-3">
           <div class="card-header">
             <h3 class="card-title">Backers</h3>
             <div class="card-actions">
-              <button class="btn btn-sm btn-primary" onclick="hwBackerOpenModal()" data-permission="configurator.catalog.manage"><i class="ti ti-plus me-1"></i>Add Backer</button>
+              <button class="btn btn-sm btn-primary" onclick="hwBackerOpenModal(null, true)" data-permission="configurator.catalog.manage"><i class="ti ti-plus me-1"></i>Add Backer</button>
             </div>
           </div>
-          <div class="table-responsive">
-            <table class="table table-vcenter card-table">
-              <thead><tr><th>PN</th><th>Manufacturer</th><th>Description</th><th>Fasteners</th><th>Used by</th><th>Active</th><th class="w-1"></th></tr></thead>
+          <div class="table-responsive hwbk-list">
+            <table class="table table-vcenter table-hover card-table">
+              <thead><tr><th>Backer</th><th>Fasteners</th><th>Used by</th></tr></thead>
               <tbody id="hwlib-backer-tbody"></tbody>
             </table>
           </div>
         </div>
-      </div>
-      <div class="col-12">
         <div class="card">
           <div class="card-header">
             <h3 class="card-title">Fasteners</h3>
@@ -144,13 +142,16 @@
               <button class="btn btn-sm btn-primary" onclick="hwFastenerOpenModal()" data-permission="configurator.catalog.manage"><i class="ti ti-plus me-1"></i>Add Fastener</button>
             </div>
           </div>
-          <div class="table-responsive">
-            <table class="table table-vcenter card-table">
-              <thead><tr><th>PN</th><th>Description</th><th>Active</th><th class="w-1"></th></tr></thead>
+          <div class="table-responsive hwbk-list">
+            <table class="table table-vcenter table-hover card-table">
+              <thead><tr><th>Fastener</th><th>Used on</th></tr></thead>
               <tbody id="hwlib-fastener-tbody"></tbody>
             </table>
           </div>
         </div>
+      </div>
+      <div class="col-12 col-xl-7">
+        <div class="card hwws-panel" id="hwbk-panel"></div>
       </div>
     </div>
   </div>
@@ -177,6 +178,7 @@
 
 <style>
   .hwt-scroll { max-height: 68vh; overflow: auto; }
+  .hwt-scroll.hwbk-list { max-height: 36vh; }
   .hwt-scroll thead th { position: sticky; top: 0; z-index: 2; background: var(--tblr-bg-surface, #fff); box-shadow: 0 1px 0 var(--tblr-border-color, #e6e7e9); }
   .hwt-sortable { cursor: pointer; user-select: none; white-space: nowrap; }
   .hwt-sortable:hover { color: var(--tblr-primary, #206bc4); }

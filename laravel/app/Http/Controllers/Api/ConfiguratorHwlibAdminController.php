@@ -553,21 +553,18 @@ class ConfiguratorHwlibAdminController extends Controller
         ]);
 
         DB::transaction(function () use ($item, $data) {
-            $item->backers()->delete();
-            foreach (array_values($data['backers']) as $i => $row) {
-                ConfiguratorHwlibItemBacker::create([
-                    'item_id' => $item->id,
-                    'side' => $row['side'],
-                    'series' => $row['series'],
-                    'manufacturer' => $row['manufacturer'] ?? BackerSelection::DEFAULT_MANUFACTURER,
-                    'backer_id' => $row['backer_id'] ?? null,
-                    'pn' => $row['pn'] ?? null,
-                    'description' => $row['description'] ?? null,
-                    'qty' => $row['qty'],
-                    'notes' => $row['notes'] ?? null,
-                    'sort_order' => $i,
-                ]);
-            }
+            ConfiguratorHwlibItemBacker::replace(ConfiguratorHwlibItemBacker::where('item_id', $item->id), array_map(fn ($row, $i) => [
+                'item_id' => $item->id,
+                'side' => $row['side'],
+                'series' => $row['series'],
+                'manufacturer' => $row['manufacturer'] ?? BackerSelection::DEFAULT_MANUFACTURER,
+                'backer_id' => $row['backer_id'] ?? null,
+                'pn' => $row['pn'] ?? null,
+                'description' => $row['description'] ?? null,
+                'qty' => $row['qty'],
+                'notes' => $row['notes'] ?? null,
+                'sort_order' => $i,
+            ], array_values($data['backers']), array_keys(array_values($data['backers']))));
         });
 
         return response()->json(['message' => 'Item backers updated']);
