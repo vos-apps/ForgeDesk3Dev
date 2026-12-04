@@ -243,7 +243,8 @@ class HwlibResolver
 
             return $num;
         };
-        $resolveRaw = function (string $code) use ($linkId, &$seen) {
+        // Its own copy of $seen: several branches can test the same variable.
+        $resolveRaw = function (string $code) use ($linkId, $seen) {
             return $this->resolveVar($code, $linkId, $seen)['value'];
         };
 
@@ -288,6 +289,9 @@ class HwlibResolver
                 return $branch;
             }
             if (($when['type'] ?? '') === 'var_true' && $resolveRaw((string) ($when['var'] ?? '')) === 'true') {
+                return $branch;
+            }
+            if (($when['type'] ?? '') === 'var_is' && $resolveRaw((string) ($when['var'] ?? '')) === (string) ($when['value'] ?? '')) {
                 return $branch;
             }
             if (($when['type'] ?? '') === 'category'

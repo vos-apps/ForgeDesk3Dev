@@ -19,7 +19,7 @@
         <div class="col-auto ms-auto d-print-none">
           <div class="btn-list">
             <a href="{{ $split ? '/config/classic' : '/config' }}" class="btn btn-outline-secondary" title="Switch layout"><i class="ti {{ $split ? 'ti-layout-rows' : 'ti-layout-sidebar' }} me-1"></i>{{ $split ? 'Classic Layout' : 'Split Layout' }}</a>
-            <a href="/config/admin#tab-configurator-catalog" class="btn btn-outline-secondary" data-permission="configurator.catalog.manage"><i class="ti ti-settings me-1"></i>Catalog Admin</a>
+            <a href="/config/admin" class="btn btn-outline-secondary" data-permission="configurator.catalog.manage"><i class="ti ti-settings me-1"></i>Catalog Admin</a>
             <button class="btn btn-outline-primary" onclick="fbOpenScheduleImport()" data-permission="configurator.edit"><i class="ti ti-table-import me-1"></i>Import Door Schedule</button>
             <button class="btn btn-primary" onclick="fbOpenNewModal()" data-permission="configurator.edit"><i class="ti ti-plus me-1"></i>New Configuration</button>
           </div>
@@ -107,23 +107,27 @@
               </div>
               <div class="card-actions d-flex flex-wrap align-items-center gap-2">
                 <span class="badge" id="fb-status-badge"></span>
-                <div class="btn-group" role="group">
-                  <button class="btn btn-outline-secondary" id="fb-material-btn" onclick="fbOpenMaterial()" style="display:none" data-permission="configurator.view" title="Preview the stock this draft would consume before reserving"><i class="ti ti-list-details me-1"></i>Material</button>
-                  <button class="btn btn-outline-secondary" id="fb-cost-btn" onclick="fbOpenCost()" data-permission="pricing.view" title="Material cost from the BOM and each item's net price"><i class="ti ti-currency-dollar me-1"></i>Cost</button>
-                  <button class="btn btn-outline-secondary" id="fb-reserve-toggle-btn" onclick="fbToggleReserve()" style="display:none" data-permission="configurator.release"><i class="ti ti-bookmark me-1"></i>Reserve</button>
-                  <button class="btn btn-outline-secondary" id="fb-reserve-btn" onclick="fbCreateReservation()" style="display:none" data-permission="configurator.release"><i class="ti ti-package me-1"></i>Create Reservation</button>
-                  <button class="btn btn-outline-success" id="fb-cutrelease-btn" onclick="fbOpenRelease('cut')" style="display:none" data-permission="configurator.release" title="Send the cut list to CutFlow now; hardware stays editable"><i class="ti ti-cut me-1"></i>Release to CutFlow&hellip;</button>
-                  <button class="btn btn-success" id="fb-release-btn" onclick="fbOpenRelease('full')" data-permission="configurator.release"><i class="ti ti-lock me-1"></i>Release&hellip;</button>
-                  <button class="btn btn-outline-danger" id="fb-unrelease-btn" onclick="fbUnrelease()" style="display:none" data-permission="configurator.release"><i class="ti ti-lock-open me-1"></i>Un-release</button>
-                </div>
-                <div class="btn-group" role="group">
-                  <button class="btn btn-outline-secondary" id="fb-edit-btn" onclick="fbOpenEditModal()" data-permission="configurator.edit"><i class="ti ti-pencil me-1"></i>Edit Details</button>
-                  <button class="btn btn-outline-secondary" onclick="fbOpenDuplicateModal()" data-permission="configurator.edit"><i class="ti ti-copy me-1"></i>Duplicate</button>
-                  <button class="btn btn-outline-secondary" onclick="fbOpenMergeModal()" data-permission="configurator.edit" title="Join the other leaf of a pair that has its own tag"><i class="ti ti-arrows-join me-1"></i>Merge as Pair</button>
-                  <button class="btn btn-outline-danger" id="fb-delete-btn" onclick="fbDeleteConfig()" data-permission="configurator.delete" title="Delete this configuration (admin)"><i class="ti ti-trash me-1"></i>Delete</button>
-                  <button class="btn btn-outline-primary" onclick="fbExportPdf()" data-permission="configurator.view"><i class="ti ti-file-download me-1"></i>Export PDF</button>
-                  <button class="btn btn-outline-primary" onclick="fbExportCsv()" data-permission="configurator.view"><i class="ti ti-file-spreadsheet me-1"></i>Export CSV</button>
-                  <button class="btn btn-outline-primary" onclick="window.open('/config/labels?config=' + fbSelectedId, '_blank')" data-permission="configurator.view"><i class="ti ti-tag me-1"></i>Labels</button>
+                <button class="btn btn-outline-secondary" id="fb-cost-btn" onclick="fbOpenCost()" data-permission="pricing.view" title="Material cost from the BOM and each item's net price"><i class="ti ti-currency-dollar me-1"></i>Cost</button>
+                <button class="btn btn-success" id="fb-release-btn" onclick="fbOpenRelease('full')" data-permission="configurator.release"><i class="ti ti-lock me-1"></i>Release&hellip;</button>
+                <button class="btn btn-outline-danger" id="fb-unrelease-btn" onclick="fbUnrelease()" style="display:none" data-permission="configurator.release"><i class="ti ti-lock-open me-1"></i>Un-release</button>
+                <div class="dropdown">
+                  <button type="button" class="btn dropdown-toggle" data-bs-toggle="dropdown" aria-expanded="false">More</button>
+                  <div class="dropdown-menu dropdown-menu-end">
+                    <button type="button" class="dropdown-item" id="fb-reserve-toggle-btn" onclick="fbToggleReserve()" style="display:none" data-permission="configurator.release"><i class="ti ti-bookmark me-2"></i>Reserve</button>
+                    <button type="button" class="dropdown-item" id="fb-material-btn" onclick="fbOpenMaterial()" style="display:none" data-permission="configurator.view" title="Preview the stock this draft would consume before reserving"><i class="ti ti-list-details me-2"></i>Material</button>
+                    <button type="button" class="dropdown-item" id="fb-reserve-btn" onclick="fbCreateReservation()" style="display:none" data-permission="configurator.release"><i class="ti ti-package me-2"></i>Create Reservation</button>
+                    <button type="button" class="dropdown-item" id="fb-cutrelease-btn" onclick="fbOpenRelease('cut')" style="display:none" data-permission="configurator.release" title="Send the cut list to CutFlow now; hardware stays editable"><i class="ti ti-cut me-2"></i>Release to CutFlow&hellip;</button>
+                    <div class="dropdown-divider"></div>
+                    <button type="button" class="dropdown-item" id="fb-edit-btn" onclick="fbOpenEditModal()" data-permission="configurator.edit"><i class="ti ti-pencil me-2"></i>Edit Details</button>
+                    <button type="button" class="dropdown-item" onclick="fbOpenDuplicateModal()" data-permission="configurator.edit"><i class="ti ti-copy me-2"></i>Duplicate</button>
+                    <button type="button" class="dropdown-item" onclick="fbOpenMergeModal()" data-permission="configurator.edit" title="Join the other leaf of a pair that has its own tag"><i class="ti ti-arrows-join me-2"></i>Merge as Pair</button>
+                    <div class="dropdown-divider"></div>
+                    <button type="button" class="dropdown-item" onclick="fbExportPdf()" data-permission="configurator.view"><i class="ti ti-file-download me-2"></i>Export PDF</button>
+                    <button type="button" class="dropdown-item" onclick="fbExportCsv()" data-permission="configurator.view"><i class="ti ti-file-spreadsheet me-2"></i>Export CSV</button>
+                    <button type="button" class="dropdown-item" onclick="window.open('/config/labels?config=' + fbSelectedId, '_blank')" data-permission="configurator.view"><i class="ti ti-tag me-2"></i>Labels</button>
+                    <div class="dropdown-divider"></div>
+                    <button type="button" class="dropdown-item text-danger" id="fb-delete-btn" onclick="fbDeleteConfig()" data-permission="configurator.delete" title="Delete this configuration (admin)"><i class="ti ti-trash me-2"></i>Delete</button>
+                  </div>
                 </div>
               </div>
             </div>
@@ -352,7 +356,7 @@
 
                   <hr>
                   <div class="alert alert-warning py-2 d-none" id="fb-frame-rule-stale">
-                    <i class="ti ti-alert-triangle me-1"></i>Hardware or a configurator rule changed since these parts were generated, and a rule alters this BOM.
+                    <i class="ti ti-alert-triangle me-1"></i>These parts are out of date: the opening, its hardware or the catalog changed since they were generated.
                     <a href="#" class="alert-link" onclick="fbGenerateParts(); return false;" data-permission="configurator.edit">Generate / Recalculate</a> to apply it.
                   </div>
                   <div class="d-flex justify-content-between align-items-center mb-2">
@@ -425,7 +429,7 @@
 
                   <hr>
                   <div class="alert alert-warning py-2 d-none" id="fb-door-rule-stale">
-                    <i class="ti ti-alert-triangle me-1"></i>Hardware or a configurator rule changed since these parts were generated, and a rule alters this BOM.
+                    <i class="ti ti-alert-triangle me-1"></i>These parts are out of date: the opening, its hardware or the catalog changed since they were generated.
                     <a href="#" class="alert-link" onclick="fbGenerateDoorParts(); return false;" data-permission="configurator.edit">Generate / Recalculate</a> to apply it.
                   </div>
                   <div class="d-flex justify-content-between align-items-center mb-2">
@@ -506,7 +510,7 @@
                       </div>
                       <div class="tab-pane" id="fb-hws-bom" role="tabpanel">
                         <div class="alert alert-warning py-2 d-none" id="fb-hws-bom-stale">
-                          <i class="ti ti-alert-triangle me-1"></i>A prep value, the hardware or a configurator rule changed since the BOM was last generated. Recalculate to apply it.
+                          <i class="ti ti-alert-triangle me-1"></i>These parts are out of date: the opening, its hardware or the catalog changed since they were generated. Recalculate to update them.
                         </div>
                         <div class="d-flex justify-content-between align-items-center mb-2">
                           <div class="text-muted small">Parts generated from the VOS Standard hardware on this opening. Generate / Recalculate rebuilds the whole hardware BOM, standard and custom.</div>
@@ -609,7 +613,7 @@
                       </div>
                       <div class="tab-pane" id="fb-hwc-bom" role="tabpanel">
                         <div class="alert alert-warning py-2 d-none" id="fb-hwc-bom-stale">
-                          <i class="ti ti-alert-triangle me-1"></i>A prep value, the hardware or a configurator rule changed since the BOM was last generated. Recalculate to apply it.
+                          <i class="ti ti-alert-triangle me-1"></i>These parts are out of date: the opening, its hardware or the catalog changed since they were generated. Recalculate to update them.
                         </div>
                         <div class="d-flex justify-content-between align-items-center mb-2">
                           <div class="text-muted small">The whole hardware BOM for this opening: standard and custom hardware with their backers, covers and fasteners, plus any manually added parts. Generate / Recalculate rebuilds it.</div>
@@ -1744,13 +1748,13 @@ async function fbSavePrepValue(linkId, code, value) {
 }
 
 function fbShowBomStale() {
-  const stale = fbPrepStale || !!fbRuleStatus.stale?.hardware;
+  const stale = fbPrepStale || !!(fbRuleStatus.stale?.hardware || fbRuleStatus.outdated?.hardware);
   ['hws', 'hwc'].forEach(prefix => document.getElementById(`fb-${prefix}-bom-stale`).classList.toggle('d-none', !stale));
 }
 
 // Configurator rules (Configurator Admin > Rules): which apply to this opening, their warnings /
 // errors, and whether a BOM was generated before the hardware or rule it depends on last changed.
-let fbRuleStatus = { fired: [], messages: [], stale: {} };
+let fbRuleStatus = { fired: [], messages: [], stale: {}, outdated: {} };
 
 async function fbLoadRuleStatus() {
   const id = fbSelectedId;
@@ -1759,10 +1763,10 @@ async function fbLoadRuleStatus() {
     if (id !== fbSelectedId) return; // another opening was selected meanwhile
     fbRuleStatus = status;
   } catch (err) {
-    fbRuleStatus = { fired: [], messages: [], stale: {} }; // non-fatal: release preflight checks again
+    fbRuleStatus = { fired: [], messages: [], stale: {}, outdated: {} }; // non-fatal: release preflight checks again
   }
   const editable = !!fbSelectedDetail?.can_edit;
-  ['frame', 'door'].forEach(scope => document.getElementById(`fb-${scope}-rule-stale`).classList.toggle('d-none', !(editable && fbRuleStatus.stale?.[scope])));
+  ['frame', 'door'].forEach(scope => document.getElementById(`fb-${scope}-rule-stale`).classList.toggle('d-none', !(editable && (fbRuleStatus.stale?.[scope] || fbRuleStatus.outdated?.[scope]))));
   fbShowBomStale();
   const applied = fbRuleStatus.fired.length
     ? `<div class="text-muted small mb-2"><i class="ti ti-git-branch me-1"></i>Rules applied to this opening: ${fbRuleStatus.fired.map(f => `<span class="badge bg-purple-lt me-1">${esc(f.name)}</span>`).join('')}</div>`
@@ -2043,13 +2047,9 @@ function fbRenderDetail() {
   reserveToggleBtn.style.display = isDraftOrReserved ? '' : 'none';
   document.getElementById('fb-material-btn').style.display = c.status === 'draft' ? '' : 'none';
   if (c.status === 'reserved') {
-    reserveToggleBtn.classList.remove('btn-outline-secondary');
-    reserveToggleBtn.classList.add('btn-outline-warning');
-    reserveToggleBtn.innerHTML = '<i class="ti ti-bookmark-off me-1"></i>Back to draft';
+    reserveToggleBtn.innerHTML = '<i class="ti ti-bookmark-off me-2"></i>Back to draft';
   } else {
-    reserveToggleBtn.classList.remove('btn-outline-warning');
-    reserveToggleBtn.classList.add('btn-outline-secondary');
-    reserveToggleBtn.innerHTML = '<i class="ti ti-bookmark me-1"></i>Reserve';
+    reserveToggleBtn.innerHTML = '<i class="ti ti-bookmark me-2"></i>Reserve';
   }
   const isCutReleased = c.status === 'cut_released';
   document.getElementById('fb-release-btn').style.display = ((isDraftOrReserved || isCutReleased) && c.is_complete) ? '' : 'none';
@@ -2115,7 +2115,7 @@ function fbRenderDetail() {
     schedNote.textContent = `From the door schedule (heading ${sched.heading_id}): ${said}. Check the values, hinging and finish, fill in anything missing, then save.`;
   }
   document.getElementById('fb-op-scope').value = c.job_scope || 'door_and_frame';
-  document.getElementById('fb-op-type').value = from?.opening_type || 'single';
+  document.getElementById('fb-op-type').value = from?.opening_type || (c.looks_like_pair ? 'pair' : 'single');
   fbToggleHand();
   document.getElementById('fb-op-hand-single').value = from?.hand_single || 'lh_inswing';
   document.getElementById('fb-op-hand-pair').value = from?.hand_pair || 'rhr_active';
@@ -2129,7 +2129,7 @@ function fbRenderDetail() {
   fbToggleButtHingeFields();
   fbRenderHingeLocations();
   // No stand-in size for a scheduled door: it is the schedule's or blank.
-  document.getElementById('fb-op-width').value = os ? (os.door_opening_width ?? '') : (sched ? (sched.defaults.door_opening_width ?? '') : 36);
+  document.getElementById('fb-op-width').value = os ? (os.door_opening_width ?? '') : (sched ? (sched.defaults.door_opening_width ?? '') : (c.looks_like_pair ? 72 : 36));
   fdRefresh('fb-op-width');
   document.getElementById('fb-op-height').value = os ? (os.door_opening_height ?? '') : (sched ? (sched.defaults.door_opening_height ?? '') : 84);
   fdRefresh('fb-op-height');

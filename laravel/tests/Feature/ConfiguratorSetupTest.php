@@ -46,7 +46,7 @@ class ConfiguratorSetupTest extends TestCase
 
     private function preview(array $extra = [])
     {
-        return $this->postJson('/api/v1/config/admin-beta/preview', $extra + [
+        return $this->postJson('/api/v1/config/admin/preview', $extra + [
             'manufacturer' => 'Tubelite', 'job_scope' => 'door_and_frame', 'door_series' => 'STANDARD', 'stile_width' => 'SP STILE',
             'top_rail_label' => 'SPT', 'bot_rail_label' => 'none such', 'frame_series_id' => $this->series->id, 'opening_type' => 'single',
             'hand_single' => 'lhr', 'door_opening_width' => 36, 'door_opening_height' => 84, 'hinging' => 'continuous', 'finish' => 'c2',
@@ -86,7 +86,7 @@ class ConfiguratorSetupTest extends TestCase
         $this->assertSame('error', $checks[0]['level']);
         $this->assertStringContainsString('no Kawneer doors in the door catalog yet', $checks[0]['text']);
 
-        $makers = collect($this->getJson('/api/v1/config/admin-beta/options')->assertOk()->json('manufacturers'))->keyBy('name');
+        $makers = collect($this->getJson('/api/v1/config/admin/options')->assertOk()->json('manufacturers'))->keyBy('name');
         $this->assertSame([], $makers['Kawneer']['door_types']);
         $this->assertContains('SP', array_column($makers['Tubelite']['frame_systems'], 'name'));
     }
@@ -126,7 +126,7 @@ class ConfiguratorSetupTest extends TestCase
         // The current admin only ever sees Tubelite's rows.
         $this->assertSame(['Tubelite'], collect($this->getJson('/api/v1/config/door-catalog')->json('door_types'))->pluck('manufacturer')->unique()->all());
         $add('rail-lugs', ['manufacturer' => 'Kawneer', 'rail_pn' => 'KW-RAIL2', 'lug_pn' => 'KW-LUG-0R']);
-        $this->getJson('/api/v1/config/admin-beta/missing-parts?manufacturer=Kawneer')->assertOk()->assertExactJson(['missing' => ['KW-RAIL2']]);
+        $this->getJson('/api/v1/config/admin/missing-parts?manufacturer=Kawneer')->assertOk()->assertExactJson(['missing' => ['KW-RAIL2']]);
     }
 
     public function test_parts_generated_for_another_manufacturer_block_release(): void
@@ -149,8 +149,8 @@ class ConfiguratorSetupTest extends TestCase
         $mill = fn () => collect($this->preview()->assertOk()->json('checks'))->pluck('mill_part')->filter()->values()->all();
         $this->assertSame(['SP-HEAD'], $mill());
 
-        $this->postJson('/api/v1/config/admin-beta/mill-parts', ['part_number' => 'SP-TOP'])->assertStatus(422); // not stocked in mill
-        $id = $this->postJson('/api/v1/config/admin-beta/mill-parts', ['part_number' => 'SP-HEAD'])->assertOk()->json('parts.0.id');
+        $this->postJson('/api/v1/config/admin/mill-parts', ['part_number' => 'SP-TOP'])->assertStatus(422); // not stocked in mill
+        $id = $this->postJson('/api/v1/config/admin/mill-parts', ['part_number' => 'SP-HEAD'])->assertOk()->json('parts.0.id');
         $this->assertSame([], $mill());
         $this->assertStringNotContainsString('SP-HEAD', json_encode($this->preview()->json('checks')));
 
@@ -158,7 +158,7 @@ class ConfiguratorSetupTest extends TestCase
         Product::where('part_number', 'SP-HEAD')->first()->replicate()->fill(['finish' => 'C2', 'sku' => 'SP-HEAD-X'])->save();
         $this->assertSame('0R', $this->preview()->json('sections.frame.0.finish'));
 
-        $this->deleteJson("/api/v1/config/admin-beta/mill-parts/{$id}")->assertOk();
+        $this->deleteJson("/api/v1/config/admin/mill-parts/{$id}")->assertOk();
         $this->assertSame('C2', $this->preview()->json('sections.frame.0.finish'));
     }
 
@@ -188,7 +188,7 @@ class ConfiguratorSetupTest extends TestCase
         $this->assertContains('SP Standard Strike', $hardware());
         $this->assertSame(['Lock Jamb Stop' => 83.5], $stops());
 
-        $url = "/api/v1/config/admin-beta/hardware/{$electric->id}";
+        $url = "/api/v1/config/admin/hardware/{$electric->id}";
         $this->putJson($url, ['replaces_strike_for' => [$panic->category_id]])->assertOk();
         $this->assertNotContains('SP Standard Strike', $hardware());
         $this->assertContains('SP Electric Strike', $hardware());
@@ -206,7 +206,7 @@ class ConfiguratorSetupTest extends TestCase
         $this->assertSame(['Lock Jamb Stop — Lower' => 36.0, 'Lock Jamb Stop — Upper' => 40.5], $stops());
         $this->assertContains('SP Backer', $hardware());
 
-        $choices = $this->getJson('/api/v1/config/admin-beta/hardware?manufacturer=Tubelite')->assertOk();
+        $choices = $this->getJson('/api/v1/config/admin/hardware?manufacturer=Tubelite')->assertOk();
         $this->assertContains('Lock Jamb Stop', $choices->json('parts'));
         $this->assertContains($electric->category_id, $choices->json('strike_categories'));
 
@@ -241,6 +241,32 @@ class ConfiguratorSetupTest extends TestCase
         $this->assertFalse($stale());
     }
 
+    public function test_parts_that_would_come_out_differently_now_are_flagged_but_hand_edits_are_not(): void
+    {
+        $config = DoorFrameConfiguration::create(['business_job_id' => BusinessJob::create(['job_number' => 'SP5', 'job_name' => 'SP'])->id, 'job_scope' => 'frame_only', 'status' => 'draft', 'quantity' => 1]);
+        $config->openingSpecs()->create(['opening_type' => 'single', 'hand_single' => 'lhr', 'door_opening_width' => 36, 'door_opening_height' => 84, 'hinging' => 'continuous', 'finish' => 'c2']);
+        $config->frameConfig()->create(['frame_series_id' => $this->series->id]);
+        $url = "/api/v1/door-frame-configurations/{$config->id}";
+        $outdated = fn () => $this->getJson("{$url}/rule-status")->assertOk()->json('outdated.frame');
+
+        $this->assertFalse($outdated()); // nothing generated yet
+        $part = $this->postJson("{$url}/frame-parts/generate")->assertOk()->json('parts.0.id');
+        $this->putJson("{$url}/frame-parts/{$part}", ['quantity' => 5])->assertOk();
+        $this->assertFalse($outdated());
+
+        $config->openingSpecs()->update(['door_opening_width' => 42]);
+        $this->assertTrue($outdated());
+        $this->assertStringContainsString('Frame parts are out of date', json_encode($this->getJson("{$url}/release-preflight")->json('warnings')));
+        $this->postJson("{$url}/frame-parts/generate")->assertOk();
+        $this->assertFalse($outdated());
+
+        // Generated before this was tracked: compared with the saved parts.
+        $config->update(['rule_signatures' => null]);
+        $this->assertFalse($outdated());
+        $config->update(['quantity' => 2]);
+        $this->assertTrue($outdated());
+    }
+
     public function test_panic_type_checkboxes_become_subcategories(): void
     {
         $panics = ConfiguratorHwlibCategory::firstOrCreate(['name' => 'Panic']);
@@ -257,16 +283,42 @@ class ConfiguratorSetupTest extends TestCase
         $this->assertSame(['Rim', 'CVR', 'Mortise', 'Dummy'], $panics->subcategories()->pluck('name')->all());
     }
 
-    public function test_only_admins_get_in(): void
+    public function test_the_strike_mount_becomes_one_choice_with_the_same_result(): void
     {
-        $this->get('/config/admin-beta')->assertOk()->assertSee('Test opening');
+        $variable = fn (string $code, array $extra = []) => ConfiguratorHwlibVariable::updateOrCreate(['code' => $code], $extra + ['label' => $code, 'var_type' => 'boolean', 'group_name' => 'Strike']);
+        [$frame, $stop, $mortise] = [$variable('STRIKEMNT_FRAME'), $variable('STRIKEMNT_STOP'), $variable('STRIKEMNT_MORTISE')];
+        $term = fn (float $value) => [['sign' => 1, 'kind' => 'fixed', 'value' => $value]];
+        $add = $variable('STRIKEMNT_ADD', ['var_type' => 'number', 'is_calculated' => true, 'formula_def' => ['branches' => [
+            ['when' => ['type' => 'var_true', 'var' => 'STRIKEMNT_FRAME'], 'terms' => $term(1)], ['when' => ['type' => 'var_true', 'var' => 'STRIKEMNT_STOP'], 'terms' => $term(2)]]]]);
+        $category = ConfiguratorHwlibCategory::create(['name' => 'SP Strikes']);
+        $category->variables()->sync([$frame->id, $stop->id, $mortise->id, $add->id]);
+        $item = ConfiguratorHwlibItem::create(['name' => 'SP Strike', 'category_id' => $category->id]);
+        $item->values()->createMany([['variable_id' => $frame->id, 'value_text' => 'false'], ['variable_id' => $stop->id, 'value_text' => 'true']]);
+        $config = DoorFrameConfiguration::create(['business_job_id' => BusinessJob::create(['job_number' => 'SP6', 'job_name' => 'SP'])->id, 'job_scope' => 'frame_only', 'status' => 'draft', 'quantity' => 1]);
+        $link = $config->hardwareLinks()->create(['item_id' => $item->id, 'quantity' => 1, 'series' => 'Standard', 'leaf' => 'both']);
+        $resolve = fn (string $code) => (new \App\Services\Configurator\HwlibResolver($config->fresh()))->resolveVar($code, $link->id)['value'];
+        $this->assertSame('2', $resolve('STRIKEMNT_ADD'));
 
+        (require database_path('migrations/2026_12_03_000006_make_strike_mount_a_single_choice.php'))->up();
+
+        $this->assertSame('Stop', $resolve('STRIKEMNT'));
+        $this->assertSame('2', $resolve('STRIKEMNT_ADD'));
+        $this->assertModelMissing($frame);
+        $this->putJson("/api/v1/config/hwlib-variables/{$add->id}", $add->fresh()->only(['code', 'label', 'group_name', 'var_type', 'is_calculated', 'formula_def']))->assertOk();
+    }
+
+    public function test_only_catalog_managers_get_in(): void
+    {
         $manager = User::factory()->create(['role' => 'manager', 'is_active' => true]);
         $this->assertTrue($manager->hasPermission('configurator.catalog.manage'));
         $this->actingAs($manager);
-        $this->get('/config/admin-beta')->assertNotFound();
-        $this->getJson('/api/v1/config/admin-beta/options')->assertForbidden();
+        $this->get('/config/admin')->assertOk()->assertSee('Test opening');
+        $this->get('/config/admin-beta')->assertRedirect('/config/admin');
+        $this->preview()->assertOk();
+
+        $this->actingAs(User::factory()->create(['role' => 'viewer', 'is_active' => true]));
+        $this->get('/config/admin')->assertNotFound();
+        $this->getJson('/api/v1/config/admin/options')->assertForbidden();
         $this->preview()->assertForbidden();
-        $this->get('/config')->assertDontSee('/config/admin-beta', false);
     }
 }

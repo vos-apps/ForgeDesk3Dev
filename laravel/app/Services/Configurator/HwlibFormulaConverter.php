@@ -12,6 +12,7 @@ use InvalidArgumentException;
  *   Term      = { sign: 1|-1, kind: 'var', var: CODE, mult: number }
  *             | { sign: 1|-1, kind: 'fixed', value: number }
  *   Condition = { type: 'var_true', var: CODE }       the variable resolves to "true"
+ *             | { type: 'var_is', var: CODE, value: string }   the variable resolves to that value
  *             | { type: 'category', match: string }   another item on the opening is in a
  *                                                     category whose name contains `match`
  * Branches are tried in order; the first whose condition holds wins. A branch with
@@ -199,7 +200,11 @@ class HwlibFormulaConverter
             $w = $b['when'] ?? null;
             $label = $w === null
                 ? (count($def['branches']) > 1 ? 'Otherwise' : '')
-                : ($w['type'] === 'var_true' ? 'If '.$w['var'] : 'With '.$w['match']);
+                : match ($w['type']) {
+                    'var_true' => 'If '.$w['var'],
+                    'var_is' => 'If '.$w['var'].' is '.$w['value'],
+                    default => 'With '.$w['match'],
+                };
             $parts[] = ($label !== '' ? $label.': ' : '').($text === '' ? '0' : $text);
         }
 
@@ -211,7 +216,7 @@ class HwlibFormulaConverter
     {
         $codes = [];
         foreach ($def['branches'] ?? [] as $b) {
-            if (($b['when']['type'] ?? null) === 'var_true') {
+            if (in_array($b['when']['type'] ?? null, ['var_true', 'var_is'], true)) {
                 $codes[] = $b['when']['var'];
             }
             foreach ($b['terms'] ?? [] as $t) {

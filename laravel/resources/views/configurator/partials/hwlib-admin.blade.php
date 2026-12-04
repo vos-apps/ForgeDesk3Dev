@@ -10,9 +10,11 @@
   <li class="nav-item" role="presentation">
     <a href="#hwlib-tab-variables" class="nav-link" data-bs-toggle="tab" role="tab">Variables</a>
   </li>
+  @if (\App\Models\ConfiguratorHwlibFunction::exists())
   <li class="nav-item" role="presentation">
     <a href="#hwlib-tab-functions" class="nav-link" data-bs-toggle="tab" role="tab">Functions</a>
   </li>
+  @endif
   <li class="nav-item" role="presentation">
     <a href="#hwlib-tab-items" class="nav-link" data-bs-toggle="tab" role="tab">Items &amp; Backers</a>
   </li>
@@ -22,6 +24,12 @@
   <li class="nav-item" role="presentation">
     <a href="#hwlib-tab-sets" class="nav-link" data-bs-toggle="tab" role="tab">Sets</a>
   </li>
+  @unless (\App\Models\ConfiguratorHwlibFunction::exists())
+  <li class="nav-item dropdown" role="presentation">
+    <a href="#" class="nav-link dropdown-toggle" data-bs-toggle="dropdown" role="button" aria-expanded="false">More</a>
+    <div class="dropdown-menu"><a class="dropdown-item" href="#hwlib-tab-functions" data-bs-toggle="tab" role="tab">Functions</a></div>
+  </li>
+  @endunless
 </ul>
 
 <div class="tab-content">

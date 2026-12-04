@@ -381,11 +381,13 @@
           <select class="form-select form-select-sm hw-when-type" onchange="hwVarToggleWhen(this)">
             <option value="" ${!w ? 'selected' : ''}>Always / otherwise</option>
             <option value="var_true" ${w?.type === 'var_true' ? 'selected' : ''}>If variable is true</option>
+            <option value="var_is" ${w?.type === 'var_is' ? 'selected' : ''}>If variable equals</option>
             <option value="category" ${w?.type === 'category' ? 'selected' : ''}>If opening has category</option>
           </select>
         </div>
         <div class="col-7">
-          <select class="form-select form-select-sm hw-when-var" style="${w?.type === 'var_true' ? '' : 'display:none'}">${hwVarCodeOptions(w?.var)}</select>
+          <select class="form-select form-select-sm hw-when-var" style="${['var_true', 'var_is'].includes(w?.type) ? '' : 'display:none'}">${hwVarCodeOptions(w?.var)}</select>
+          <input type="text" class="form-control form-control-sm mt-1 hw-when-value" placeholder="value (e.g. Frame)" value="${esc(w?.value || '')}" style="${w?.type === 'var_is' ? '' : 'display:none'}">
           <input type="text" class="form-control form-control-sm hw-when-match" placeholder="category name contains… (e.g. continuous hinge)" value="${esc(w?.match || '')}" style="${w?.type === 'category' ? '' : 'display:none'}">
         </div>
         <div class="col-2 text-end">
@@ -400,7 +402,8 @@
   }
   function hwVarToggleWhen(sel) {
     const b = sel.closest('.hw-branch');
-    b.querySelector('.hw-when-var').style.display = sel.value === 'var_true' ? '' : 'none';
+    b.querySelector('.hw-when-var').style.display = ['var_true', 'var_is'].includes(sel.value) ? '' : 'none';
+    b.querySelector('.hw-when-value').style.display = sel.value === 'var_is' ? '' : 'none';
     b.querySelector('.hw-when-match').style.display = sel.value === 'category' ? '' : 'none';
   }
   function hwVarAddTerm(wrap, term) {
@@ -433,6 +436,7 @@
       const type = b.querySelector('.hw-when-type').value;
       const when = !type ? null : type === 'var_true'
         ? { type, var: b.querySelector('.hw-when-var').value }
+        : type === 'var_is' ? { type, var: b.querySelector('.hw-when-var').value, value: b.querySelector('.hw-when-value').value.trim() }
         : { type, match: b.querySelector('.hw-when-match').value.trim() };
       const terms = Array.from(b.querySelectorAll('.hw-term')).map(r => {
         const kind = r.querySelector('.hw-term-kind').value;

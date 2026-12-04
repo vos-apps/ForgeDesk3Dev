@@ -1128,7 +1128,7 @@ class DoorFrameConfigurationController extends Controller
         }
 
         $config->frameConfig->load('parts.product');
-        $this->storeRuleSignature($config, 'frame');
+        $this->storeRuleSignature($config, 'frame', $result['rows']);
         $this->syncReservationIfReserved($config, $reservationBridge);
 
         return response()->json([
@@ -1422,7 +1422,7 @@ class DoorFrameConfigurationController extends Controller
         }
 
         $config->load('doorConfigs.parts.product');
-        $this->storeRuleSignature($config, 'door');
+        $this->storeRuleSignature($config, 'door', $result['rows']);
         $this->syncReservationIfReserved($config, $reservationBridge);
 
         return response()->json([
@@ -1896,6 +1896,9 @@ class DoorFrameConfigurationController extends Controller
         foreach (['frame' => $config->includesFrame(), 'door' => $config->includesDoor(), 'hardware' => ! $cutOnly] as $scope => $relevant) {
             if ($relevant && $rules['stale'][$scope]) {
                 $blockers[] = ucfirst($scope).' parts were generated before the hardware or rules they depend on changed — Generate / Recalculate them.';
+            } elseif ($relevant && $rules['outdated'][$scope]) {
+                // Only a warning: someone may have chosen to keep the parts as they are.
+                $warnings[] = ucfirst($scope).' parts are out of date: the opening, its hardware or the catalog changed since they were generated. Generate / Recalculate to update them.';
             }
         }
 
@@ -2405,6 +2408,8 @@ class DoorFrameConfigurationController extends Controller
                 : [],
             'door_tags' => $config->doors->map(fn ($d) => $d->door_tag),
             'opening_specs' => $config->openingSpecs ? $this->formatOpeningSpecs($config->openingSpecs) : null,
+            // Not set up yet, but its work order lists two leaves: start the Opening tab as a pair.
+            'looks_like_pair' => ! $config->openingSpecs && app(\App\Services\Configurator\ElevationConfigurationMatcher::class)->hasLeafLines($config),
             'manufacturing' => $this->formatManufacturing($config),
             'schedule' => $config->scheduleEntry
                 ? $config->scheduleEntry->only(['heading_id', 'hw_set', 'door_number', 'opening_width', 'opening_height', 'hand', 'degree_active', 'degree_inactive', 'source_file'])
@@ -2574,18 +2579,20 @@ class DoorFrameConfigurationController extends Controller
 
     private ?array $ruleNames = null;
 
-    /** Remembers what the rules depended on when a BOM was generated (see ruleStatus). */
-    private function storeRuleSignature(DoorFrameConfiguration $config, string $scope): void
+    /** Remembers what was generated, and what the rules depended on at the time (see ruleStatus). */
+    private function storeRuleSignature(DoorFrameConfiguration $config, string $scope, array $rows): void
     {
         $signatures = $config->rule_signatures ?? [];
         $signatures[$scope] = app(\App\Services\Configurator\ConfiguratorRuleEngine::class)->signature($config, $scope);
+        $signatures["{$scope}_bom"] = app(\App\Services\Configurator\BomDrift::class)->hash($rows);
         DoorFrameConfiguration::whereKey($config->id)->update(['rule_signatures' => json_encode($signatures)]);
         $config->setAttribute('rule_signatures', $signatures);
     }
 
     /**
      * Which configurator rules apply to this opening, their warnings / errors, and whether a BOM
-     * was generated before the hardware or rules it depends on last changed (`stale`).
+     * was generated before the hardware or rules it depends on last changed (`stale`), or would come out
+     * differently now for any other reason (`outdated`).
      */
     public function ruleStatus($id)
     {
@@ -2608,7 +2615,8 @@ class DoorFrameConfigurationController extends Controller
             $stale[$scope] = $hasAutoParts[$scope] && ($stored[$scope] ?? null) !== $signature;
         }
 
-        return ['fired' => $status['fired'], 'messages' => $status['messages'], 'stale' => $stale];
+        return ['fired' => $status['fired'], 'messages' => $status['messages'], 'stale' => $stale,
+            'outdated' => app(\App\Services\Configurator\BomDrift::class)->outdated($config)];
     }
 
     /**
@@ -3125,7 +3133,7 @@ class DoorFrameConfigurationController extends Controller
         }
 
         $config->load('hardwareParts.product');
-        $this->storeRuleSignature($config, 'hardware');
+        $this->storeRuleSignature($config, 'hardware', $result['rows']);
         $this->syncReservationIfReserved($config, $reservationBridge);
 
         return response()->json([

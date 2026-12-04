@@ -29,7 +29,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 
-/** Configurator Admin beta (route middleware `admin`): choose a setup, see what it would produce. */
+/** Configurator Admin: choose a setup, see what it would produce. */
 class ConfiguratorSetupController extends Controller
 {
     public function options()

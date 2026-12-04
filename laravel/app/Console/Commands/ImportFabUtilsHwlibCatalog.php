@@ -192,6 +192,10 @@ class ImportFabUtilsHwlibCatalog extends Command
     {
         // ForgeDesk has these as subcategories.
         $replaced = array_merge(...array_values(ConfiguratorHwlibSubcategory::REPLACES_VARIABLES));
+        // The strike mount is one choice here, with its own formula.
+        if (ConfiguratorHwlibVariable::where('code', 'STRIKEMNT')->exists()) {
+            $replaced += array_flip(['STRIKEMNT_FRAME', 'STRIKEMNT_STOP', 'STRIKEMNT_MORTISE', 'STRIKEMNT_ADD']);
+        }
         $variables = array_filter($variables, fn ($v) => ! isset($replaced[$v['code']]));
 
         $map = [];

@@ -56,7 +56,7 @@ class ElevationConfigurationMatcher
             $rows = $group['door']->merge($group['frame']);
             $tags = $rows->pluck('elevation_tag')->all();
 
-            $existing = $this->findMatchingConfiguration($workOrder->business_job_id, $tags);
+            $existing = $this->findMatchingConfiguration($workOrder->business_job_id, [...$tags, (string) $baseTag]);
             if ($existing) {
                 if ($existing->work_order_id === null) {
                     $existing->update(['work_order_id' => $workOrder->id]);
@@ -67,14 +67,14 @@ class ElevationConfigurationMatcher
                 // a config from an incomplete group (e.g. door_only, one
                 // tag). Widen the existing config to match as siblings show
                 // up; never narrows what's already there.
-                $this->widenConfigurationToGroup($existing, $group);
+                $this->widenConfigurationToGroup($existing, (string) $baseTag, $group);
                 $this->stampConfigurationOnElevations($rows, $existing);
                 $skipped++;
 
                 continue;
             }
 
-            $config = $this->createConfiguration($workOrder, $baseTag, $group);
+            $config = $this->createConfiguration($workOrder, (string) $baseTag, $group);
             $this->stampConfigurationOnElevations($rows, $config);
             $created++;
         }
@@ -85,7 +85,7 @@ class ElevationConfigurationMatcher
     /**
      * @param  array{door: Collection<int, FdWoElevation>, frame: Collection<int, FdWoElevation>}  $group
      */
-    private function widenConfigurationToGroup(DoorFrameConfiguration $config, array $group): void
+    private function widenConfigurationToGroup(DoorFrameConfiguration $config, string $baseTag, array $group): void
     {
         if (! $config->canEdit()) {
             return;
@@ -107,9 +107,19 @@ class ElevationConfigurationMatcher
         }
 
         if ($hasDoor) {
-            $config->loadMissing('doors');
+            $config->load('doors');
+            if ($config->isMergedPair()) {
+                return; // already one opening with a tag per leaf
+            }
             $existingTags = $config->doors->pluck('door_tag')->all();
-            $newTags = array_diff($group['door']->pluck('elevation_tag')->all(), $existingTags);
+            // An opening tagged with the base tag already covers its leaves.
+            $covered = in_array($baseTag, $existingTags, true) ? $group['door']->pluck('elevation_tag')->filter(fn ($t) => self::stripLeafSuffix($t) === $baseTag)->all() : [];
+            $tags = $this->openingTags($baseTag, $group['door']);
+            $newTags = array_diff($tags, $existingTags, $covered);
+            if ($newTags === [$baseTag]) {
+                // The second leaf just showed up: the first one's tag becomes the opening's.
+                $config->doors->filter(fn ($d) => self::stripLeafSuffix($d->door_tag) === $baseTag)->each->delete();
+            }
             foreach ($newTags as $tag) {
                 DoorFrameConfigurationDoor::create(['configuration_id' => $config->id, 'door_tag' => $tag]);
             }
@@ -143,7 +153,7 @@ class ElevationConfigurationMatcher
                 continue;
             }
 
-            $baseTag = $type === 'Door' ? $this->stripLeafSuffix($tag) : $tag;
+            $baseTag = $type === 'Door' ? self::stripLeafSuffix($tag) : $tag;
 
             $groups[$baseTag] ??= ['door' => collect(), 'frame' => collect()];
 
@@ -161,9 +171,31 @@ class ElevationConfigurationMatcher
      * Strips a trailing "-LH"/"-RH"/"-L"/"-R" leaf suffix so a pair's two
      * door elevations resolve to the same base opening tag as their frame.
      */
-    private function stripLeafSuffix(string $tag): string
+    public static function stripLeafSuffix(string $tag): string
     {
         return preg_replace('/-(LH|RH|L|R)$/i', '', $tag);
+    }
+
+    /**
+     * The door tags a group of Door lines stands for. A pair's two leaf lines are one opening, so they count as one
+     * tag (the base), the same as a pair made in the configurator; quantities are per opening.
+     *
+     * @param  Collection<int, FdWoElevation>  $doors
+     * @return array<int, string>
+     */
+    private function openingTags(string $baseTag, Collection $doors): array
+    {
+        [$leaves, $whole] = $doors->pluck('elevation_tag')->unique()->partition(fn ($t) => self::stripLeafSuffix($t) !== $t);
+
+        return $leaves->count() > 1 ? [$baseTag] : $leaves->merge($whole)->values()->all();
+    }
+
+    /** Whether the opening's work order lists two leaves for it. */
+    public function hasLeafLines(DoorFrameConfiguration $config): bool
+    {
+        return FdWoElevation::where('door_frame_configuration_id', $config->id)->where('work_order_id', $config->work_order_id)
+            ->whereHas('elevationType', fn ($q) => $q->where('name', 'Door'))->pluck('elevation_tag')
+            ->filter(fn ($t) => self::stripLeafSuffix((string) $t) !== (string) $t)->unique()->count() > 1;
     }
 
     /**
@@ -188,13 +220,14 @@ class ElevationConfigurationMatcher
             return null;
         }
 
-        $baseTags = array_map(fn ($t) => $this->stripLeafSuffix($t), $tags);
+        $baseTags = array_map(fn ($t) => self::stripLeafSuffix($t), $tags);
+        $leafTags = array_merge(...array_map(fn ($t) => ["{$t}-LH", "{$t}-RH"], $tags));
 
         $elevation = FdWoElevation::with('workOrder', 'elevationType')
             ->whereHas('workOrder', fn ($q) => $q->where('business_job_id', $config->business_job_id))
             ->whereHas('elevationType', fn ($q) => $q->whereIn('name', ['Door', 'Frame']))
             ->where(function ($q) use ($tags, $baseTags) {
-                $q->whereIn('elevation_tag', $tags)->orWhereIn('elevation_tag', $baseTags);
+                $q->whereIn('elevation_tag', [...$tags, ...$baseTags, ...$leafTags]);
             })
             ->first();
 
@@ -212,7 +245,7 @@ class ElevationConfigurationMatcher
             ->get();
         $groups = $this->groupByOpening($workOrderElevations);
         $matchedBaseTag = $elevation->elevationType->name === 'Door'
-            ? $this->stripLeafSuffix($elevation->elevation_tag)
+            ? self::stripLeafSuffix($elevation->elevation_tag)
             : $elevation->elevation_tag;
         if (isset($groups[$matchedBaseTag])) {
             $this->stampConfigurationOnElevations(
@@ -252,7 +285,7 @@ class ElevationConfigurationMatcher
         // shared base tag as the configuration's sole identifying tag.
         // Quantity is always just how many door tags there are — one set of
         // parts per physical opening, same invariant as manual creation.
-        $tags = $hasDoor ? $group['door']->pluck('elevation_tag')->all() : [$baseTag];
+        $tags = $hasDoor ? $this->openingTags($baseTag, $group['door']) : [$baseTag];
 
         return DB::transaction(function () use ($workOrder, $jobScope, $tags) {
             $config = DoorFrameConfiguration::create([

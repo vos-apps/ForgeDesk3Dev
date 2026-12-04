@@ -787,8 +787,8 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::put('/config/frame-fasteners/{id}', [ConfiguratorCatalogController::class, 'updateFastener'])->middleware('permission:configurator.catalog.manage');
         Route::delete('/config/frame-fasteners/{id}', [ConfiguratorCatalogController::class, 'destroyFastener'])->middleware('permission:configurator.catalog.manage');
 
-        // Configurator Admin beta: pick a setup and see the parts it would produce, plus the catalog behind it.
-        Route::middleware('admin')->prefix('config/admin-beta')->group(function () {
+        // Configurator Admin: pick a setup and see the parts it would produce, plus the catalog behind it.
+        Route::middleware('permission:configurator.catalog.manage')->prefix('config/admin')->group(function () {
             Route::get('/options', [\App\Http\Controllers\Api\ConfiguratorSetupController::class, 'options']);
             Route::post('/preview', [\App\Http\Controllers\Api\ConfiguratorSetupController::class, 'preview']);
             Route::get('/missing-parts', [\App\Http\Controllers\Api\ConfiguratorSetupController::class, 'missingParts']);
