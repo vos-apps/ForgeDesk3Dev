@@ -116,4 +116,24 @@ class CutFlowSetting extends Model
             explode(',', $this->tablet_allowed_ips)
         )));
     }
+
+    /**
+     * Devices that may run the saw: the one running tiger-bridge (the saw's own tablet), plus any added by hand.
+     * With a fake bridge there's no saw to protect, so only the hand-entered list applies.
+     *
+     * @return array<int, string>
+     */
+    public function sawAllowedIps(): array
+    {
+        $ips = $this->tabletAllowedIps();
+
+        if ($this->bridgeFake() || config('services.tiger_bridge.fake', false)) {
+            return $ips;
+        }
+
+        $host = trim((string) parse_url($this->bridgeUrl(), PHP_URL_HOST), '[]');
+
+        // An unreadable or unresolvable URL still leaves an entry that matches nobody, never an empty (open) list.
+        return array_values(array_unique([...$ips, $host === '' ? 'unknown' : gethostbyname($host)]));
+    }
 }

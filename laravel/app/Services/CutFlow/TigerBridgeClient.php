@@ -22,6 +22,9 @@ class TigerBridgeClient
      */
     public const MIN_BRIDGE_VERSION = '0.5.0';
 
+    /** How far (inches) the stop may read from the target and still be in position. Same as tiger-bridge's POSITION_TOLERANCE. */
+    public const POSITION_TOLERANCE = 0.005;
+
     protected string $baseUrl;
 
     protected string $token;
@@ -71,6 +74,11 @@ class TigerBridgeClient
     protected function client()
     {
         return Http::baseUrl($this->baseUrl)->withToken($this->token);
+    }
+
+    public static function inPosition(float $position, float $target): bool
+    {
+        return abs($position - $target) < self::POSITION_TOLERANCE + 0.00005; // float rounding
     }
 
     public function move(float $inches): array

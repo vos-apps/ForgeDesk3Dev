@@ -89,9 +89,10 @@ class CutPlanner
      * profile (part_id + finish) that fit, across all selected jobs. A
      * stick is one physical piece of raw material, so it can only ever hold
      * pieces of one profile (but that profile can be sourced from parts
-     * belonging to any of the selected jobs).
+     * belonging to any of the selected jobs). Null when no remaining piece
+     * fits: there is nothing to cut, so no stick is started.
      */
-    public function buildStick(string $lengthLabel, string $name, ?string $finish, array $cutJobIds): StickSession
+    public function buildStick(string $lengthLabel, string $name, ?string $finish, array $cutJobIds): ?StickSession
     {
         $lengthInches = Dimension::parse($lengthLabel);
 
@@ -101,12 +102,16 @@ class CutPlanner
             ? $this->pickWithNewOptimizer($pool, $lengthInches, $this->stockLengthFor($name, $finish))
             : $this->pickGreedy($pool, $lengthInches);
 
+        if ($picked->isEmpty()) {
+            return null;
+        }
+
         $remaining = $lengthInches;
         foreach ($picked->values() as $i => $part) {
             $remaining -= (float) $part->dimension_inches + ($i === 0 ? 0 : $this->kerf);
         }
 
-        $dropPlan = $picked->isEmpty() ? null : $this->planDrop($name, $finish, $remaining);
+        $dropPlan = $this->planDrop($name, $finish, $remaining);
 
         return DB::connection('cutflow')->transaction(function () use ($lengthLabel, $lengthInches, $remaining, $picked, $name, $finish, $dropPlan) {
             $session = StickSession::create([
@@ -129,25 +134,76 @@ class CutPlanner
                 ]);
             }
 
-            // Oversized drops get cut down on the saw too — after the real pieces, no part attached.
-            $sequence = $picked->count();
-            foreach ($dropPlan ?? [] as $segment) {
-                if ($segment['cut_at'] === null) {
-                    continue;
-                }
-
-                StickItem::create([
-                    'stick_session_id' => $session->id,
-                    'part_id' => null,
-                    'kind' => 'drop',
-                    'dimension_inches' => $segment['length'],
-                    'sequence' => ++$sequence,
-                    'status' => 'pending',
-                ]);
-            }
+            $this->queueDropCuts($session, $dropPlan, $picked->count());
 
             return $session->fresh(['items.part']);
         });
+    }
+
+    /** Oversized drops get cut down on the saw too — after the real pieces, no part attached. */
+    protected function queueDropCuts(StickSession $session, ?array $dropPlan, int $sequence): void
+    {
+        foreach ($dropPlan ?? [] as $segment) {
+            if ($segment['cut_at'] === null) {
+                continue;
+            }
+
+            StickItem::create([
+                'stick_session_id' => $session->id,
+                'part_id' => null,
+                'kind' => 'drop',
+                'dimension_inches' => $segment['length'],
+                'sequence' => ++$sequence,
+                'status' => 'pending',
+            ]);
+        }
+    }
+
+    /**
+     * Adds one more piece (a recut) to a stick that's already on the saw, and re-plans its drop.
+     * False, changing nothing, when it can't come off that stick: another profile, not enough
+     * material left, or the drop has already been cut or tagged.
+     */
+    public function addToStick(StickSession $session, Part $part): bool
+    {
+        if ($session->part_name !== $part->name || $session->finish !== $part->finish) {
+            return false;
+        }
+
+        $items = $session->items()->get();
+        [$drops, $pieces] = $items->partition(fn (StickItem $item) => $item->isDrop());
+
+        if ($drops->contains(fn (StickItem $item) => $item->status === 'done' || $item->isLabelPrinted())) {
+            return false;
+        }
+
+        $used = $pieces->sum(fn (StickItem $item) => (float) $item->dimension_inches + $this->kerf);
+        $remaining = round((float) $session->length_inches - $used - (float) $part->dimension_inches, 4);
+
+        if ($remaining < 0) {
+            return false;
+        }
+
+        // A null plan stays null: no drop rack, or a skipped piece already made the offcut unpredictable.
+        $dropPlan = $session->drop_plan ? $this->planDrop($session->part_name, $session->finish, $remaining) : null;
+
+        DB::connection('cutflow')->transaction(function () use ($session, $part, $pieces, $remaining, $dropPlan) {
+            $session->items()->where('kind', 'drop')->delete();
+            $sequence = (int) $pieces->max('sequence') + 1;
+
+            StickItem::create([
+                'stick_session_id' => $session->id,
+                'part_id' => $part->id,
+                'dimension_inches' => $part->dimension_inches,
+                'sequence' => $sequence,
+                'status' => 'pending',
+            ]);
+
+            $this->queueDropCuts($session, $dropPlan, $sequence);
+            $session->update(['waste_inches' => round($remaining, 3), 'drop_plan' => $dropPlan]);
+        });
+
+        return true;
     }
 
     /**

@@ -37,7 +37,7 @@
                  first. The poll interval itself is dynamic (see
                  Dashboard::bridgePollIntervalMs()) — 3s while someone's
                  actively working the tablet, 20s otherwise. --}}
-            <div wire:poll.{{ $tigerPollIntervalMs }}ms="refreshTigerBridgeStatus"
+            <div wire:poll.{{ $tigerPollIntervalMs }}ms="pollTigerBridge"
                  style="display:flex;align-items:center;gap:7px;padding:5px 10px;border-radius:999px;background:var(--surface);border:1px solid var(--border);">
                 <span style="width:8px;height:8px;border-radius:50%;background: {{ $tigerConnected ? 'var(--success)' : 'var(--danger)' }};"></span>
                 <span style="font-size:11px;color:var(--muted);">TigerStop</span>
@@ -544,7 +544,7 @@
                             @if ($printerEnabled)
                             <span wire:click="reprintEntry({{ $entry->id }})" title="Reprint label" style="cursor:pointer;display:inline-flex;align-items:center;justify-content:center;min-width:44px;min-height:44px;font-size:20px;color:var(--muted-2);">&#128424;</span>
                             @endif
-                            @if ($entry->part_id)
+                            @if ($signedIn && $entry->part_id)
                                 <span wire:click="recutEntry({{ $entry->id }})" title="Flag for recut" style="cursor:pointer;display:inline-flex;align-items:center;justify-content:center;min-width:44px;min-height:44px;font-size:20px;color:var(--accent);">&#8635;</span>
                             @endif
                         </div>
@@ -814,6 +814,10 @@
 
                 @if ($modal === 'login' && $loginError)
                     <div style="font-size:12.5px;font-weight:600;color:var(--danger);">{{ $loginError }}</div>
+                @endif
+
+                @if ($modal === 'stick' && $stickError)
+                    <div style="font-size:12.5px;font-weight:600;color:var(--danger);">{{ $stickError }}</div>
                 @endif
 
                 @if ($modal === 'stick')

@@ -23,6 +23,7 @@ use Endroid\QrCode\ErrorCorrectionLevel;
 use Endroid\QrCode\Writer\SvgWriter;
 use Illuminate\Http\Request;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\RateLimiter;
@@ -139,6 +140,13 @@ class Dashboard extends Component
 
     public string $loginError = '';
 
+    // Why the entered stick length couldn't be planned, shown in the New Stick modal.
+    public string $stickError = '';
+
+    // Unix timestamp of the last full render; see pollTigerBridge().
+    #[Locked]
+    public int $renderedAt = 0;
+
     // --- operator identity ------------------------------------------------
     // Multiple operators can be signed in at once (second-person help on
     // high-volume runs). $crew is the roster of everyone currently signed in
@@ -193,7 +201,7 @@ class Dashboard extends Component
             $this->openJobsModal();
         }
 
-        $active = StickSession::where('status', 'active')->whereNull('cancelled_at')->latest()->first();
+        $active = $this->availableSticks()->last();
         $this->activeStickId = $active?->id;
 
         if ($active) {
@@ -206,6 +214,40 @@ class Dashboard extends Component
         $firstProfile = $planner->activeProfiles($this->activeJobIds, $this->viewingCompleted())->first();
         $this->activeProfileName = $firstProfile?->name;
         $this->activeProfileFinish = $firstProfile?->finish;
+    }
+
+    /** Runs at the end of every request, polls included: keeps this device's claim on its stick alive. */
+    public function dehydrate(): void
+    {
+        if ($this->signedIn() && $this->activeStickId && ! $this->heldElsewhere($this->activeStickId)) {
+            Cache::put($this->stickHoldKey($this->activeStickId), $this->deviceKey(), now()->addMinutes((int) config('session.lifetime')));
+        }
+    }
+
+    /** Identifies this browser session, so a sign-in elsewhere can't end or pick up the stick being cut here. */
+    protected function deviceKey(): string
+    {
+        return session()->remember('cutflow_device_key', fn () => (string) Str::uuid());
+    }
+
+    protected function stickHoldKey(int $stickId): string
+    {
+        return 'cutflow:stick-held-by:'.$stickId;
+    }
+
+    protected function heldElsewhere(int $stickId): bool
+    {
+        $holder = Cache::get($this->stickHoldKey($stickId));
+
+        return $holder !== null && $holder !== $this->deviceKey();
+    }
+
+    /** Active sticks, oldest first, that no other device is working on: this device's own and abandoned ones. */
+    protected function availableSticks(): Collection
+    {
+        return StickSession::where('status', 'active')->whereNull('cancelled_at')->orderBy('id')->get()
+            ->reject(fn (StickSession $stick) => $this->heldElsewhere($stick->id))
+            ->values();
     }
 
     protected function signedIn(): bool
@@ -353,7 +395,7 @@ class Dashboard extends Component
 
         $this->modal = null;
 
-        if (! StickSession::where('status', 'active')->whereNull('cancelled_at')->exists()) {
+        if (! $this->activeStickId) {
             $first = $planner->activeProfiles($this->activeJobIds, $this->viewingCompleted())->first();
             $this->activeProfileName = $first?->name;
             $this->activeProfileFinish = $first?->finish;
@@ -550,6 +592,11 @@ class Dashboard extends Component
         if (empty($this->crew)) {
             $this->activeJobIds = [];
             $this->persistJobSelection();
+
+            // Nobody is cutting here any more, so the next sign-in anywhere may clear this stick.
+            if ($this->activeStickId && ! $this->heldElsewhere($this->activeStickId)) {
+                Cache::forget($this->stickHoldKey($this->activeStickId));
+            }
         }
 
         $this->persistCrew();
@@ -632,7 +679,7 @@ class Dashboard extends Component
         }
 
         if (! $this->authorizedTabletRequest($request)) {
-            $this->lastError = 'This action is only available from the cut station tablet.';
+            $this->lastError = $this->wrongDeviceMessage($request);
             $this->modal = null;
 
             return;
@@ -698,6 +745,7 @@ class Dashboard extends Component
 
         $this->modal = 'stick';
         $this->keypadValue = '';
+        $this->stickError = '';
     }
 
     public function dismissImportWarnings(): void
@@ -709,6 +757,7 @@ class Dashboard extends Component
     {
         $this->modal = null;
         $this->keypadValue = '';
+        $this->stickError = '';
     }
 
     // --- on-screen keypad (tablet, no physical keyboard) -------------------
@@ -845,16 +894,13 @@ class Dashboard extends Component
      * /cut-station itself stays unauthenticated on purpose (kiosk route —
      * anyone on the network can view it and sign in with a crew PIN, per
      * signedIn()/findUserByPin()). This is a separate, narrower gate: only
-     * the shop-floor tablet's IP (config('cutflow.tablet_allowed_ips')) may
-     * trigger the handful of actions below that actually move the saw or
-     * fire the printer, so a laptop elsewhere on the LAN can't drive
-     * hardware even if someone signs in there. Left unconfigured, this is a
-     * no-op (every device can command the saw) — logged so it's visible in
-     * ops that the allowlist isn't set yet.
+     * the tablet running tiger-bridge (plus any address added in System
+     * Settings) may move the saw or fire the printer. See
+     * CutFlowSetting::sawAllowedIps().
      */
     protected function authorizedTabletRequest(Request $request): bool
     {
-        $allowed = IpAllowlist::allows($request->ip(), CutFlowSetting::current()->tabletAllowedIps());
+        $allowed = IpAllowlist::allows($request->ip(), CutFlowSetting::current()->sawAllowedIps());
 
         if (! $allowed) {
             Log::warning('[cutflow] rejected saw/printer command from disallowed IP', [
@@ -863,6 +909,12 @@ class Dashboard extends Component
         }
 
         return $allowed;
+    }
+
+    /** Names the address ForgeDesk saw, so a tablet refused by mistake can be sorted out on the spot. */
+    protected function wrongDeviceMessage(Request $request): string
+    {
+        return "Only the saw's own tablet can do this. This device's address is {$request->ip()}.";
     }
 
     public function confirmModal(CutPlanner $planner, TigerBridgeClient $bridge, Request $request): void
@@ -914,7 +966,7 @@ class Dashboard extends Component
 
         if ($this->modal === 'manual') {
             if (! $this->authorizedTabletRequest($request)) {
-                $this->lastError = 'This action is only available from the cut station tablet.';
+                $this->lastError = $this->wrongDeviceMessage($request);
                 $this->modal = null;
                 $this->keypadValue = '';
 
@@ -933,6 +985,14 @@ class Dashboard extends Component
             $this->lastError = $result['ok'] ? '' : ($result['error'] ?? 'Move failed');
             $this->markBridgeActivity();
 
+            // The saw never got there: nothing was cut, so nothing to log or label.
+            if (! $result['ok']) {
+                $this->modal = null;
+                $this->keypadValue = '';
+
+                return;
+            }
+
             $entry = CutLogEntry::create([
                 'uuid' => (string) Str::uuid(),
                 'part_id' => null,
@@ -940,7 +1000,7 @@ class Dashboard extends Component
                 'operator_id' => $this->activeOperatorId(),
                 'operator_name' => $this->activeOperatorName(),
                 'dimension_inches' => $inches,
-                'saw_position_inches' => $result['ok'] ? ($result['data']['ampTarget'] ?? null) : null,
+                'saw_position_inches' => $result['data']['ampTarget'] ?? null,
                 'stick_length_label' => null,
                 'type' => 'manual',
             ]);
@@ -974,9 +1034,21 @@ class Dashboard extends Component
             }
 
             $session = $planner->buildStick($raw, $this->activeProfileName, $this->activeProfileFinish, $this->activeJobIds);
+
+            if (! $session) {
+                $shortest = $planner->unassignedPieces($this->activeProfileName, $this->activeProfileFinish, $this->activeJobIds)->last();
+                $this->stickError = $shortest
+                    ? 'Nothing left to cut fits that length. The shortest piece is '.Dimension::toFraction((float) $shortest->dimension_inches).'".'
+                    : 'There are no pieces of this part left to cut.';
+                $this->keypadValue = '';
+
+                return;
+            }
+
             $this->activeStickId = $session->id;
             $this->modal = null;
             $this->keypadValue = '';
+            $this->stickError = '';
         }
     }
 
@@ -989,7 +1061,7 @@ class Dashboard extends Component
         }
 
         if (! $this->authorizedTabletRequest($request)) {
-            $this->lastError = 'This action is only available from the cut station tablet.';
+            $this->lastError = $this->wrongDeviceMessage($request);
 
             return false;
         }
@@ -1000,13 +1072,13 @@ class Dashboard extends Component
     /**
      * Whether tiger-bridge's last confirmed position matches this item's
      * dimension — the saw-position half of the red/orange/yellow/green
-     * state (see currentItemState()). A small epsilon absorbs float
-     * round-tripping through JSON, not real-world slop.
+     * state (see currentItemState()). Uses the bridge's own tolerance, so a
+     * move it reports as good is never left waiting for another one.
      */
     protected function positionMatches(StickItem $item): bool
     {
         return $this->tigerPosition !== null
-            && abs($this->tigerPosition - (float) $item->dimension_inches) < 0.0005;
+            && TigerBridgeClient::inPosition($this->tigerPosition, (float) $item->dimension_inches);
     }
 
     /**
@@ -1328,20 +1400,24 @@ class Dashboard extends Component
 
         $this->printDropLabels($stickSession, $bridge);
 
-        $pool = app(CutPlanner::class)->unassignedPieces($this->activeProfileName, $this->activeProfileFinish, $this->activeJobIds);
+        // The stick's own profile, not the one open in the cut list: the operator may be looking at another part.
+        $pool = app(CutPlanner::class)->unassignedPieces($stickSession->part_name, $stickSession->finish, $this->activeJobIds);
 
         if ($pool->isNotEmpty()) {
+            $this->activeProfileName = $stickSession->part_name;
+            $this->activeProfileFinish = $stickSession->finish;
             $this->modal = 'stick';
             $this->keypadValue = '';
+            $this->stickError = '';
 
             return;
         }
 
         // Nothing left to cut in this profile: don't ask for another stick of it. Clear the profile; the
         // main panel then offers the remaining profiles (with photos) to pick from.
-        $this->completedProfileLabel = $this->activeProfileFinish
-            ? "{$this->activeProfileName} · {$this->activeProfileFinish}"
-            : $this->activeProfileName;
+        $this->completedProfileLabel = $stickSession->finish
+            ? "{$stickSession->part_name} · {$stickSession->finish}"
+            : $stickSession->part_name;
         $this->activeProfileName = null;
         $this->activeProfileFinish = null;
         $this->profileComplete = true;
@@ -1385,7 +1461,7 @@ class Dashboard extends Component
 
         $position = round($this->tigerPosition, 3);
 
-        if (abs($position - (float) $item->dimension_inches) >= 0.0005) {
+        if (! TigerBridgeClient::inPosition($position, (float) $item->dimension_inches)) {
             \Illuminate\Support\Facades\Log::warning('[cutflow] saw position differs from cut dimension', [
                 'stick_item_id' => $item->id,
                 'dimension_inches' => (float) $item->dimension_inches,
@@ -1472,6 +1548,23 @@ class Dashboard extends Component
         }
     }
 
+    /**
+     * The status badge's poll. Redrawing the whole page is the expensive part, so it's skipped when nothing the
+     * badge or the cut buttons depend on changed. A full redraw still happens every 30s, to pick up imports and
+     * pieces cut elsewhere.
+     */
+    public function pollTigerBridge(TigerBridgeClient $bridge): void
+    {
+        $state = fn () => [$this->tigerConnected, $this->tigerPosition, $this->tigerLimitMin, $this->tigerLimitMax, $this->tigerBridgeVersion];
+        $before = $state();
+
+        $this->refreshTigerBridgeStatus($bridge);
+
+        if ($state() === $before && now()->timestamp - $this->renderedAt < 30) {
+            $this->skipRender();
+        }
+    }
+
     /** Why the stop can't reach $inches, or null when it can (or the limits aren't known). */
     protected function rangeError(float $inches): ?string
     {
@@ -1550,11 +1643,11 @@ class Dashboard extends Component
     /**
      * A fresh sign-in never inherits a stick: whatever was left active (a previous operator walked away, or
      * the page was loaded before anyone signed in) is ended the way stopStick() does it — its pending pieces
-     * go back to the pool, cuts already made stay in the log.
+     * go back to the pool, cuts already made stay in the log. A stick being cut on another device is left alone.
      */
     protected function endActiveSticks(): void
     {
-        StickSession::where('status', 'active')->whereNull('cancelled_at')->get()->each(function (StickSession $session) {
+        $this->availableSticks()->each(function (StickSession $session) {
             $session->items()->where('status', 'pending')->delete();
             $session->update(['status' => 'complete', 'cancelled_at' => now()]);
         });
@@ -1579,7 +1672,7 @@ class Dashboard extends Component
      */
     public function stopStick(): void
     {
-        if (! $this->activeStickId || in_array($this->tigerStatus, ['positioning', 'printing'], true) || $this->awaitingSensor()) {
+        if (! $this->signedIn() || ! $this->activeStickId || in_array($this->tigerStatus, ['positioning', 'printing'], true) || $this->awaitingSensor()) {
             return;
         }
 
@@ -1716,13 +1809,16 @@ class Dashboard extends Component
     // --- recut / reprint -----------------------------------------------
 
     /**
-     * The piece came out bad (or was lost) after already being marked cut —
-     * queue a fresh pending item for the same part at the front of the
-     * active stick's remaining work, and bump qty back up since the
-     * original decrement no longer reflects one usable piece.
+     * The piece came out bad (or was lost) after already being marked cut:
+     * it goes back on the cut list, and onto the stick being cut when it is
+     * the same profile and still fits (CutPlanner::addToStick()).
      */
-    public function recutEntry(int $cutLogEntryId): void
+    public function recutEntry(int $cutLogEntryId, CutPlanner $planner): void
     {
+        if (! $this->signedIn()) {
+            return;
+        }
+
         $entry = CutLogEntry::findOrFail($cutLogEntryId);
 
         if (! $entry->part_id) {
@@ -1730,19 +1826,18 @@ class Dashboard extends Component
         }
 
         $part = $entry->part;
-        $part?->increment('qty_remaining');
 
-        if ($this->activeStickId) {
-            $maxSequence = StickItem::where('stick_session_id', $this->activeStickId)->max('sequence') ?? 0;
+        // Never more pieces to cut than the list calls for.
+        if (! $part || ! Part::whereKey($part->id)->whereColumn('qty_remaining', '<', 'qty_original')->increment('qty_remaining')) {
+            $this->lastError = 'Every piece of this part is already waiting to be cut.';
 
-            StickItem::create([
-                'stick_session_id' => $this->activeStickId,
-                'part_id' => $entry->part_id,
-                'dimension_inches' => $entry->dimension_inches,
-                'sequence' => $maxSequence + 1,
-                'status' => 'pending',
-            ]);
+            return;
         }
+
+        $stick = $this->activeStickId ? StickSession::where('status', 'active')->find($this->activeStickId) : null;
+        $this->lastError = $stick && ! $planner->addToStick($stick, $part)
+            ? "{$part->profile_label} is back on the cut list. It can't be cut from the stick on the saw."
+            : '';
 
         CutLogEntry::create([
             'uuid' => (string) Str::uuid(),
@@ -1815,7 +1910,7 @@ class Dashboard extends Component
     public function reprintEntry(int $cutLogEntryId, TigerBridgeClient $bridge, Request $request): void
     {
         if (! $this->authorizedTabletRequest($request)) {
-            $this->lastError = 'This action is only available from the cut station tablet.';
+            $this->lastError = $this->wrongDeviceMessage($request);
 
             return;
         }
@@ -1879,6 +1974,7 @@ class Dashboard extends Component
 
     public function render(CutPlanner $planner)
     {
+        $this->renderedAt = now()->timestamp;
         $signedIn = $this->signedIn();
 
         $parts = ($signedIn && $this->activeProfileName)

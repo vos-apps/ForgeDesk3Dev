@@ -137,9 +137,9 @@
                                   </label>
                                 </div>
                                 <div class="col-md-6 mb-3">
-                                  <label class="form-label">Tablet IP Allowlist</label>
+                                  <label class="form-label">Other Devices Allowed to Run the Saw</label>
                                   <input type="text" class="form-control" id="cfTabletAllowedIps" placeholder="192.168.1.60, 192.168.1.0/24">
-                                  <small class="form-text">Comma-separated IPs / IPv4 CIDR ranges. Blank = unrestricted.</small>
+                                  <small class="form-text">The device at the bridge URL is always allowed. Leave blank to allow only that one.</small>
                                 </div>
                               </div>
                               <button class="btn btn-primary" onclick="saveCutFlowBridgeSettings()">

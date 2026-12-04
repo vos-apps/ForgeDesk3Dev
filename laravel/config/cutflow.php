@@ -30,21 +30,13 @@ return [
 
     /*
     |--------------------------------------------------------------------------
-    | Cut-station tablet IP allowlist
+    | Other devices allowed to run the saw
     |--------------------------------------------------------------------------
     |
-    | /cut-station is an intentionally unauthenticated kiosk route (see
-    | routes/web.php) — anyone on the network can load it and see the cut
-    | list. This does NOT gate that. It gates the handful of Dashboard
-    | actions that actually move the saw or fire the printer
-    | (App\Livewire\CutFlow\Dashboard::assertAuthorizedTablet()), so that
-    | even though the page is visible network-wide, only the one shop-floor
-    | tablet physically at the saw can make those specific actions succeed.
-    |
-    | Comma-separated IPs and/or IPv4 CIDR ranges, e.g.
-    | "192.168.1.60" or "192.168.1.60/32". Left empty, this check is
-    | skipped (every device can command the saw) — set it as soon as the
-    | tablet's IP is known.
+    | /cut-station is an unauthenticated kiosk route, but only the device at
+    | the tiger-bridge URL can move the saw or fire its printer (see
+    | CutFlowSetting::sawAllowedIps()). List any extra devices here as
+    | comma-separated IPs and/or IPv4 CIDR ranges. Normally left empty.
     |
     */
 

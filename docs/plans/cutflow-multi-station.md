@@ -28,7 +28,8 @@ Status: **on hold until the Saw 1 printer is approved** (written 2026-10-09, upd
   or second bridge. Port the label layouts from `tiger-bridge/server.js` to PHP and scale them to the printer's resolution
   (they are drawn for 203 dpi; the ZT411 also comes in 300 and 600). Needs a printer address setting for Saw 1, a fixed
   address for the printer, and a network route from the ForgeDesk server to it.
-- **Do first:** bugs 1, 3 and 6 in [cutflow-fixes.md](cutflow-fixes.md).
+- **Already done:** the bugs in [cutflow-fixes.md](cutflow-fixes.md). A stick now belongs to the device cutting it (a cache
+  entry); replace that with the station.
 
 ## Goal
 

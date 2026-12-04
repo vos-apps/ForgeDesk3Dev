@@ -1,13 +1,15 @@
 # CutFlow: bug fixes and lighter refresh
 
-Status: **not started** (written 2026-12-04). Every bug below was reproduced with a fake saw. The code is in
+Status: **bugs 1-6 and the lighter refresh are fixed** (2026-12-04; tests in `CutStationStickTest`). Saw access is
+limited to the device at the bridge URL.
+Every bug below was reproduced with a fake saw. The code is in
 `laravel/app/Livewire/CutFlow/Dashboard.php` unless noted.
 
-## Before anything else: saw access
+## Saw access
 
-`/cut-station` opens without signing in, Manual Override works there, and an empty tablet allowlist lets any device
-move the saw. Set `CUTFLOW_TABLET_ALLOWED_IPS` to the tablet's address on every server that can reach a TigerStop.
-Consider refusing saw commands when the list is empty, instead of allowing them all.
+Only the device whose address matches the bridge URL can move the saw or use its printer (`CutFlowSetting::sawAllowedIps()`).
+The Saw 2 tablet must reach ForgeDesk by a route that shows that address: through a public web address, ForgeDesk sees the
+building's public IP instead and refuses it. The refusal message shows the address it saw.
 
 ## Bugs
 
