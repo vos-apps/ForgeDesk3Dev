@@ -286,8 +286,8 @@
                             <button class="btn btn-accent" wire:click="openStick" style="margin-top:4px;">Enter Stick Length</button>
                         </div>
                     @elseif ($nextProfiles->isNotEmpty())
-                        <div style="flex:1 1 0;min-width:0;display:flex;flex-direction:column;gap:12px;">
-                            <div>
+                        <div style="align-self:stretch;min-width:0;display:flex;flex-direction:column;gap:12px;">
+                            <div style="display:flex;flex-direction:column;align-items:center;">
                                 @if ($profileComplete && $completedProfileLabel)
                                     <div class="title">{{ $completedProfileLabel }} complete</div>
                                     <p>Select another part.</p>
@@ -296,7 +296,7 @@
                                     <p>Tap the next profile to cut.</p>
                                 @endif
                             </div>
-                            <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px;max-height:340px;overflow-y:auto;">
+                            <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:10px;max-height:340px;overflow-y:auto;">
                                 @foreach ($nextProfiles as $p)
                                     <div wire:click="pickProfile('{{ $p->name }}', '{{ $p->finish }}')"
                                          style="cursor:pointer;min-height:150px;display:flex;flex-direction:column;align-items:center;justify-content:space-between;gap:6px;padding:10px;border-radius:12px;background:var(--surface);text-align:center;">

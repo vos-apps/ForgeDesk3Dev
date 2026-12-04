@@ -1,6 +1,24 @@
 # CutFlow: multiple cut stations (TigerStop + manual saw)
 
-Status: **idea / not started** (written 2026-10-09). Revisit later.
+Status: **proposed / not started** (written 2026-10-09, updated 2026-12-04).
+
+## Update 2026-12-04: what is needed first
+
+The second station has no saw attached: stick planner and label printer only. Operators on each station sign in
+separately, and neither can change the cut list the other is using.
+
+- **One page, one ForgeDesk.** Both stations use `/cut-station` and the same database. Each tablet is asked once which
+  station it is and remembers it. A second copy of the app is not needed: with its own database the cut lists would
+  drift apart, and on the same database it would still need everything below.
+- **Locking (proposed, to confirm):** a station claims a part (profile + finish) on its selected work orders when it
+  starts working on it. The other station sees it as "In use at Saw 1" and can't plan sticks, recut or stop sticks for
+  it, but can cut other parts of the same job. Locking whole work orders is simpler, but "Select all open" would then
+  shut the other station out. Check the claim on the server when a stick is built, not only in the page.
+- **Releasing a claim:** when the operator moves to another part, the last operator signs out, or the station has been
+  idle for a while. A manager can release it by hand.
+- **Printing:** `tiger-bridge` keeps running and can print with no saw connected, so a second copy with its own
+  `PRINTER_HOST` works without code changes (it retries the serial port every 3 seconds). This answers step 5 below.
+- **Do first:** bugs 1, 3 and 6 in [cutflow-fixes.md](cutflow-fixes.md).
 
 ## Goal
 
