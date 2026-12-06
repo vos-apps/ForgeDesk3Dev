@@ -6,25 +6,36 @@
 <style>
   .pk-pages { max-width: 900px; margin: 0 auto; padding-bottom: 48px; }
   .xpage { background: #fff; color: #111; margin-bottom: 20px; padding: 28px 36px; box-shadow: 0 1px 6px rgba(0,0,0,.14); font-family: 'Calibri','Carlito',Arial,Helvetica,sans-serif; font-size: 13px; line-height: 1.5; }
-  .xpage-hdr { border-bottom: 2.5px solid #1a1a2e; padding-bottom: 8px; margin-bottom: 14px; display: flex; justify-content: space-between; align-items: baseline; gap: 16px; }
-  .xpage-job { font-size: .85rem; font-weight: 700; color: #444; text-align: right; }
-  .xpage-title { font-size: 1rem; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: #1a1a2e; }
-  /* block grid: 12 columns, native wrap — ported from fab_utils' ReportBlocks */
-  .rb-grid { display: grid; grid-template-columns: repeat(12, 1fr); grid-auto-flow: row dense; gap: 8px 14px; margin-bottom: 6px; }
-  .rb-cell, .rb-block { min-width: 0; }
-  .rb-title { font-size: 10px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: #444; border-bottom: 1px solid #ccc; padding-bottom: 2px; margin-bottom: 3px; }
-  .rb-table { width: 100%; border-collapse: collapse; font-size: 10.5px; line-height: 1.15; table-layout: auto; }
-  .rb-table th { background: #1a1a2e; color: #e8ecf4; text-align: left; padding: 3px 6px; font-size: 8.5px; letter-spacing: .05em; text-transform: uppercase; white-space: nowrap; }
-  .rb-table td { padding: 1.5px 6px; border-bottom: 1px solid #eef0f4; vertical-align: middle; word-break: break-word; }
-  .rb-table tr:last-child td { border-bottom: none; }
-  .rb-table tr:nth-child(even) td { background: #fafbff; }
-  .rb-bold { font-weight: 700; }
-  .rb-highlight { display: inline-block; background: #000; color: #fff; padding: 1px 6px; border-radius: 2px; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
-  .rb-empty { font-size: 10.5px; color: #999; font-style: italic; }
-  .rb-pills { display: grid; grid-template-columns: repeat(auto-fill, minmax(100px, 1fr)); gap: 7px 10px; background: #f7f8fa; border: 1px solid #dde0e8; padding: 8px 12px; }
-  .rb-pill-lbl { font-size: 8px; text-transform: uppercase; letter-spacing: .06em; color: #999; }
-  .rb-pill-val { font-size: 11.5px; font-weight: 700; color: #111; font-family: monospace; }
-  .rb-initial-box { display: inline-block; width: 44px; height: 15px; border: 1px solid #999; border-radius: 2px; vertical-align: middle; }
+  .xpage-hdr { border-bottom: 3px solid #000; padding-bottom: 8px; margin-bottom: 10px; display: flex; justify-content: space-between; align-items: center; gap: 16px; }
+  .xpage-job { font-size: 14px; font-weight: 700; text-align: right; line-height: 1.25; }
+  .xpage-title { font-size: 18px; font-weight: 700; }
+  /* Door = solid, frame = outline, so a stack of sheets sorts at a glance in black and white. */
+  .rb-id { display: flex; align-items: center; gap: 12px; }
+  .rb-kind { border: 3px solid #000; padding: 2px 10px; font-size: 17px; font-weight: 800; letter-spacing: .04em; }
+  .rb-kind.door { background: #000; color: #fff; }
+  .rb-tag { font-size: 34px; font-weight: 800; line-height: 1; }
+  .rb-leaf { font-size: 16px; font-weight: 700; }
+  .rb-specs { display: flex; flex-wrap: wrap; gap: 6px 24px; margin-bottom: 14px; }
+  .rb-spec-lbl { font-size: 10.5px; color: #555; line-height: 1.2; }
+  .rb-spec-val { font-size: 15px; font-weight: 700; line-height: 1.25; }
+  /* Two columns as a table: unlike flex/grid it can split across printed pages in Safari too. */
+  .rb-cols { display: table; table-layout: fixed; width: 100%; }
+  .rb-col { display: table-cell; width: 50%; vertical-align: top; }
+  .rb-col:first-child { padding-right: 10px; }
+  .rb-col:last-child { padding-left: 10px; }
+  .rb-block { margin-bottom: 14px; }
+  .rb-title { font-size: 14px; font-weight: 800; border-bottom: 2px solid #000; padding-bottom: 1px; break-after: avoid; }
+  .rb-table { width: 100%; border-collapse: collapse; font-size: 13px; line-height: 1.2; }
+  .rb-table th { text-align: left; padding: 3px 8px 2px 0; font-size: 10.5px; font-weight: 400; color: #555; white-space: nowrap; border-bottom: 1px solid #999; }
+  .rb-table td { padding: 3px 8px 3px 0; border-bottom: 1px solid #ddd; vertical-align: baseline; overflow-wrap: break-word; }
+  .rb-table .num { white-space: nowrap; font-weight: 700; font-variant-numeric: tabular-nums; }
+  .rb-table .group td { font-weight: 700; padding-top: 7px; }
+  .rb-sub { font-size: 10px; font-weight: 400; color: #555; }
+  .rb-highlight { display: inline-block; background: #000; color: #fff; padding: 0 6px; }
+  .rb-highlight .rb-sub { color: #fff; }
+  .rb-note { font-size: 10.5px; color: #555; margin: 3px 0 0; }
+  .rb-empty { font-size: 12px; color: #555; margin: 3px 0 0; }
+  .rb-initial-box { display: inline-block; width: 56px; height: 20px; border: 1.5px solid #000; vertical-align: middle; }
 
   @media print {
     /* Safari (all iOS browsers) ignores page breaks inside absolutely positioned, flex or grid
@@ -36,15 +47,11 @@
       height: auto !important; min-height: 0 !important; width: auto !important; max-width: none !important;
       margin: 0 !important; padding: 0 !important;
     }
-    .xpage { box-shadow: none; margin: 0; padding: 18px 24px; font-size: 10.5px; }
+    .xpage { box-shadow: none; margin: 0; padding: 0; }
     .xpage + .xpage { break-before: page; page-break-before: always; }
-    /* Full-width blocks are plain blocks so long tables can split; narrower ones sit side by side. */
-    .rb-grid { display: block; margin: 0 -7px 6px; }
-    .rb-cell { display: inline-block; vertical-align: top; box-sizing: border-box; width: calc(var(--span) * 100% / 12); padding: 0 7px; margin-bottom: 8px; }
-    .rb-cell.rb-full { display: block; width: auto; }
     thead { display: table-header-group; }
-    tr, .rb-pills { break-inside: avoid; page-break-inside: avoid; }
-    .rb-table th, .rb-pills { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+    tr, .rb-specs { break-inside: avoid; page-break-inside: avoid; }
+    .rb-kind, .rb-highlight { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
   }
 </style>
 @endsection
@@ -110,7 +117,7 @@
         <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
       </div>
       <div class="modal-body">
-        <p class="text-muted">Order, width (1&ndash;12 columns; 6 = half a page) and visibility of the blocks on each door / frame sheet. Narrow blocks sit side by side. Only the format changes &mdash; the data is always live.</p>
+        <p class="text-muted">Order, width and visibility of the blocks on each door / frame sheet. Half-width blocks sit side by side. Only the format changes &mdash; the data is always live.</p>
         <ul class="nav nav-tabs mb-3" id="pk-ed-tabs">
           <li class="nav-item"><a href="#" class="nav-link active" onclick="pkEdSwitch('door'); return false;">Door sheet</a></li>
           <li class="nav-item"><a href="#" class="nav-link" onclick="pkEdSwitch('frame'); return false;">Frame sheet</a></li>
@@ -129,22 +136,42 @@
 let pkJobs = [];
 
 const PK_TITLES = {
-  hinge_prep: 'HINGE PREP LOCATIONS', extrusion: 'EXTRUSION OUTPUT', component: 'COMPONENT OUTPUT', weatherstrip: 'WEATHERSTRIPPING & GASKETS', hardware: 'HARDWARE & COMPONENTS',
-  hwlib_hardware: 'HWLIB CUSTOM / STANDARD HARDWARE', hwlib_backers: 'HWLIB BACKERS & FASTENERS', hwlib_variables: 'HARDWARE VARIABLES', hwlib_inspection: 'INSPECTION SIGN-OFF',
+  hinge_prep: 'Hinge locations', extrusion: 'Cut parts', component: 'Components', weatherstrip: 'Weatherstripping & gaskets', hardware: 'Frame parts',
+  hwlib_hardware: 'Hardware', hwlib_backers: 'Backers & fasteners', hwlib_variables: 'Prep dimensions', hwlib_inspection: 'Inspection sign-off',
 };
+
+// Too wide for half a page, whatever the saved layout says.
+const PK_FULL = ['summary', 'hinge_prep'];
 
 function pkEsc(s) {
   return String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 }
 
+// A dimension as read off a tape, with the exact decimal beside it: 25 13/16" 25.8125
+function pkInches(text) {
+  const m = String(text).match(/^(\d+(?:\.\d+)?)"$/) || String(text).match(/^[\d /]+" \((\d+(?:\.\d+)?)\)$/);
+  if (!m) return null;
+  const value = parseFloat(m[1]);
+  let whole = Math.floor(value), n = Math.round((value - whole) * 32), d = 32;
+  if (n === 32) { whole++; n = 0; }
+  while (n && n % 2 === 0) { n /= 2; d /= 2; }
+  const tape = n ? `${whole ? whole + ' ' : ''}${n}/${d}"` : `${whole}"`;
+  return tape + (value % 1 ? ` <span class="rb-sub">${pkEsc(m[1])}</span>` : '');
+}
+
+function pkText(c) {
+  // "EPT centreline (EPT_CL_BOH)": the part in brackets is secondary
+  const m = String(c ?? '').trim().match(/^(.+) (\([^()]+\))$/);
+  return m ? `${pkEsc(m[1])} <span class="rb-sub">${pkEsc(m[2])}</span>` : pkEsc(String(c ?? '').trim());
+}
+
 function pkCell(c) {
-  if (c && typeof c === 'object' && 'content' in c) {
-    const cls = c.bold ? 'rb-bold' : '';
-    const bg = c.fill ? ' style="background:#f4f5f8;"' : '';
-    const span = c.colSpan ? ` colspan="${c.colSpan}"` : '';
-    return `<td class="${cls}"${span}${bg}>${c.highlight ? `<span class="rb-highlight">${pkEsc(c.content)}</span>` : pkEsc(c.content)}</td>`;
-  }
-  return `<td>${pkEsc(c)}</td>`;
+  const obj = c && typeof c === 'object' ? c : { content: c };
+  const inches = pkInches(obj.content);
+  const html = inches || pkText(obj.content);
+  // Short text (part numbers, quantities) stays on one line; descriptions wrap.
+  const cls = inches ? 'num' : (String(obj.content ?? '').length <= 12 ? 'text-nowrap' : '');
+  return `<td class="${cls}"${obj.colSpan ? ` colspan="${obj.colSpan}"` : ''}>${obj.highlight ? `<span class="rb-highlight">${html}</span>` : html}</td>`;
 }
 
 // cols: optional booleans aligned with head — a column is shown unless cols[i] === false.
@@ -155,29 +182,35 @@ function pkTable(title, head, rows, empty, cols) {
     h = idx.map(i => head[i]);
     r = (rows || []).map(row => idx.map(i => row[i]));
   }
+  // Columns nobody filled in (notes, mostly) only take room from the others.
+  if (r && r.length && !r.some(row => row.some(c => c && c.colSpan))) {
+    const used = h.map((_, i) => i).filter(i => r.some(row => row[i] !== '' && row[i] != null));
+    h = used.map(i => h[i]);
+    r = r.map(row => used.map(i => row[i]));
+  }
   if (!r || !r.length) return `<div class="rb-block"><div class="rb-title">${pkEsc(title)}</div><p class="rb-empty">${pkEsc(empty || 'None')}</p></div>`;
   return `<div class="rb-block"><div class="rb-title">${pkEsc(title)}</div><table class="rb-table">
     <thead><tr>${h.map(x => `<th>${pkEsc(x)}</th>`).join('')}</tr></thead>
-    <tbody>${r.map(row => `<tr>${row.map(pkCell).join('')}</tr>`).join('')}</tbody></table></div>`;
+    <tbody>${r.map(row => `<tr${row[0]?.colSpan ? ' class="group"' : ''}>${row.map(pkCell).join('')}</tr>`).join('')}</tbody></table></div>`;
 }
 
 function pkPills(pills) {
   if (!pills || !pills.length) return '';
-  return `<div class="rb-block"><div class="rb-pills">${pills.map(([l, v]) => `<div><div class="rb-pill-lbl">${pkEsc(l)}</div><div class="rb-pill-val">${pkEsc(v)}</div></div>`).join('')}</div></div>`;
+  return `<div class="rb-specs">${pills.map(([l, v]) => `<div><div class="rb-spec-lbl">${pkEsc(l)}</div><div class="rb-spec-val">${pkEsc(v)}</div></div>`).join('')}</div>`;
 }
 
 function pkInspection(rows) {
-  return `<div class="rb-block"><div class="rb-title">INSPECTION SIGN-OFF</div><table class="rb-table">
-    <thead><tr><th>Variable</th><th>Value</th><th>Initials</th></tr></thead>
-    <tbody>${rows.map(r => `<tr><td>${pkEsc(r[0])}</td><td>${pkEsc(r[1])}</td><td><span class="rb-initial-box"></span></td></tr>`).join('')}</tbody></table></div>`;
+  return `<div class="rb-block"><div class="rb-title">${PK_TITLES.hwlib_inspection}</div><table class="rb-table">
+    <thead><tr><th>Check</th><th>Should be</th><th>Initials</th></tr></thead>
+    <tbody>${rows.map(r => `<tr><td>${pkText(r[0])}</td><td class="num">${pkEsc(r[1])}</td><td><span class="rb-initial-box"></span></td></tr>`).join('')}</tbody></table></div>`;
 }
 
 function pkBlock(kind, key, record, blocks, cols) {
-  if (key === 'summary') return pkPills(record.pills);
   if (key === 'hwlib_inspection') return pkInspection(record.data[key]);
-  const columns = blocks[kind][key][2];
-  const head = key === 'hwlib_variables' ? ['Hardware Item / Variable (CNC Code)', 'Value'] : columns;
-  return pkTable(PK_TITLES[key], head, record.data[key], undefined, key === 'hwlib_variables' ? undefined : cols);
+  if (key !== 'hwlib_variables') return pkTable(PK_TITLES[key], blocks[kind][key][2], record.data[key], undefined, cols);
+  const rows = record.data[key];
+  const note = rows.some(r => r.some(c => c && c.highlight)) ? '<p class="rb-note">Black = different from standard, or verify by hand.</p>' : '';
+  return pkTable(PK_TITLES[key], ['Dimension', 'Value'], rows).replace(/<\/div>$/, `${note}</div>`);
 }
 
 function pkHasData(kind, key, record, blocks) {
@@ -188,19 +221,43 @@ function pkHasData(kind, key, record, blocks) {
 }
 
 let pkJobName = '';
+let pkWorkOrder = '';
 
 function pkHdr(title) {
   return `<div class="xpage-hdr"><div class="xpage-title">${pkEsc(title)}</div>${pkJobName ? `<div class="xpage-job">${pkEsc(pkJobName)}</div>` : ''}</div>`;
 }
 
+// Half-width blocks fill two columns, each going to whichever is shorter so far. A full-width block starts below them.
+function pkArrange(blocks) {
+  let html = '', cols = [[], []], heights = [0, 0];
+  const flush = () => {
+    if (cols[1].length) html += `<div class="rb-cols"><div class="rb-col">${cols[0].join('')}</div><div class="rb-col">${cols[1].join('')}</div></div>`;
+    else html += cols[0].join('');
+    cols = [[], []]; heights = [0, 0];
+  };
+  blocks.forEach(b => {
+    if (b.full) { flush(); html += b.html; return; }
+    const i = heights[1] < heights[0] ? 1 : 0;
+    cols[i].push(b.html);
+    heights[i] += b.rows + 3;
+  });
+  flush();
+  return html;
+}
+
 function pkRecordPage(record, layouts, blocks) {
-  const layout = layouts[record.kind] || [];
-  const cells = layout.filter(it => blocks[record.kind][it.key] && it.enabled !== false && pkHasData(record.kind, it.key, record, blocks))
-    .map(it => {
-      const span = Math.min(12, Math.max(1, it.span || 12));
-      return `<div class="rb-cell${span === 12 ? ' rb-full' : ''}" style="--span: ${span}; grid-column: span ${span};">${pkBlock(record.kind, it.key, record, blocks, it.cols)}</div>`;
-    }).join('');
-  return `<div class="xpage">${pkHdr(record.title)}<div class="rb-grid">${cells}</div></div>`;
+  const layout = (layouts[record.kind] || []).filter(it => it.enabled !== false && pkHasData(record.kind, it.key, record, blocks));
+  const pill = label => (record.pills.find(([l]) => l === label) || [])[1];
+  const header = `<div class="xpage-hdr">
+    <div class="rb-id"><span class="rb-kind ${record.kind}">${record.kind.toUpperCase()}</span><span class="rb-tag">${pkEsc(pill('TAG'))}</span>${pill('LEAF') ? `<span class="rb-leaf">${pkEsc(pill('LEAF'))}</span>` : ''}</div>
+    <div class="xpage-job">${pkEsc(pkJobName)}${pkWorkOrder ? `<br>${pkEsc(pkWorkOrder)}` : ''}</div></div>`;
+  const specs = layout.some(it => it.key === 'summary') ? pkPills(record.pills.filter(([l]) => l !== 'TAG' && l !== 'LEAF')) : '';
+  const body = pkArrange(layout.filter(it => it.key !== 'summary').map(it => ({
+    html: pkBlock(record.kind, it.key, record, blocks, it.cols),
+    rows: (record.data[it.key] || []).length,
+    full: (it.span || 12) > 6 || PK_FULL.includes(it.key),
+  })));
+  return `<div class="xpage">${header}${specs}${body}</div>`;
 }
 
 function pkSimplePage(title, inner) {
@@ -210,17 +267,18 @@ function pkSimplePage(title, inner) {
 function pkRender(data) {
   const m = data.meta;
   pkJobName = m.job || '';
+  pkWorkOrder = (m.work_order || '').includes(',') ? '' : m.work_order || '';   // several: can't tell which is this sheet's
   // The summary page only earns its own sheet when it carries the cut list or stock tables.
-  let html = !data.cut_list.length && !data.stock.length ? '' : pkSimplePage('Fabrication Package — Export Summary',
+  let html = !data.cut_list.length && !data.stock.length ? '' : pkSimplePage('Fabrication package',
     pkPills([['JOB', m.job || '—'], ['WORK ORDER', m.work_order || '—'], ['DATE', m.date], ['OPENINGS', String(m.records)]])
-    + (data.cut_list.length ? pkTable('CUT LIST — ALL EXTRUSIONS', ['Part Number', 'Cut Length', 'Qty', 'Source'], data.cut_list) : '')
-    + (data.stock.length ? pkTable('STOCK LENGTH REQUIREMENTS', ['Part Number', 'Stock Length', 'Total Lineal', 'Sticks Required'], data.stock) : ''));
+    + (data.cut_list.length ? pkTable('Cut list', ['Part Number', 'Cut Length', 'Qty', 'Source'], data.cut_list) : '')
+    + (data.stock.length ? pkTable('Stock lengths', ['Part Number', 'Stock Length', 'Total Lineal', 'Sticks Required'], data.stock) : ''));
 
   // Doors and frames in opening order; an opening's door sheet prints right above its frame.
   html += data.records.map(r => pkRecordPage(r, data.layouts, data.blocks)).join('');
 
-  if (data.bom.length) html += pkSimplePage('Hardware Bill of Materials — Whole Set', pkTable('BILL OF MATERIALS', ['Type', 'Category', 'Item', 'Ref', 'Model / PN', 'Total Qty'], data.bom));
-  if (data.field_install.length) html += pkSimplePage('Field Install Pick List', pkTable('FIELD INSTALL PICK LIST', ['Item', 'Model / PN', 'Qty', 'Door / Opening'], data.field_install));
+  if (data.bom.length) html += pkSimplePage('Hardware for the whole set', pkTable('Bill of materials', ['Type', 'Category', 'Item', 'Ref', 'Model / PN', 'Total Qty'], data.bom));
+  if (data.field_install.length) html += pkSimplePage('Field install', pkTable('Pick list', ['Item', 'Model / PN', 'Qty', 'Door / Opening'], data.field_install));
   document.getElementById('pk-pages').innerHTML = html;
 }
 
@@ -313,11 +371,9 @@ function pkEdRender() {
       <div class="d-flex align-items-center gap-2 flex-wrap">
         <label class="form-check mb-0"><input class="form-check-input" type="checkbox" ${it.enabled !== false ? 'checked' : ''} onchange="pkEdSet(${i}, 'enabled', this.checked)"><span class="form-check-label fw-bold">${pkEsc(def[0])}</span></label>
         <span class="ms-auto d-flex align-items-center gap-2">
-          <span class="text-muted small">Width</span>
-          <select class="form-select form-select-sm" style="width:auto" onchange="pkEdSet(${i}, 'span', parseInt(this.value, 10))">
-            ${[3,4,6,8,9,12].map(n => `<option value="${n}" ${it.span === n ? 'selected' : ''}>${n}/12${n === 12 ? ' (full)' : n === 6 ? ' (half)' : ''}</option>`).join('')}
-            ${[1,2,5,7,10,11].includes(it.span) ? `<option value="${it.span}" selected>${it.span}/12</option>` : ''}
-          </select>
+          ${PK_FULL.includes(it.key) ? '' : `<select class="form-select form-select-sm" style="width:auto" aria-label="Width" onchange="pkEdSet(${i}, 'span', parseInt(this.value, 10))">
+            <option value="6">Half width</option><option value="12" ${(it.span || 12) > 6 ? 'selected' : ''}>Full width</option>
+          </select>`}
           <button class="btn btn-sm btn-icon" ${i === 0 ? 'disabled' : ''} onclick="pkEdMove(${i}, -1)"><i class="ti ti-arrow-up"></i></button>
           <button class="btn btn-sm btn-icon" ${i === layout.length - 1 ? 'disabled' : ''} onclick="pkEdMove(${i}, 1)"><i class="ti ti-arrow-down"></i></button>
         </span>
