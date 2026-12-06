@@ -192,31 +192,45 @@ class CutFlowExportService
      * based) frame + door extrusions for this work order — the same "cut
      * list only" filter DoorFrameConfigurationController::exportCsv() uses
      * (component/fastener rows and hardware are never lineal stock cuts).
+     *
+     * Pre-released doors are cut on the list of the work order they were pre-released on (usually the
+     * job's holding work order), whatever work order the opening is on now: they are listed there, and
+     * never again on the opening's own list when its frame is released.
      */
     private function buildRows(FdWorkOrder $workOrder, int $sequence = 1): \Illuminate\Support\Collection
     {
-        $configs = DoorFrameConfiguration::with([
-            'doors', 'frameConfig.parts.product', 'doorConfigs.parts.product',
-        ])
+        $inSequence = fn ($q) => $q->when(
+            $sequence > 1,
+            fn ($q) => $q->where('cutflow_supplement', $sequence),
+            fn ($q) => $q->where(fn ($w) => $w->whereNull('cutflow_supplement')->orWhere('cutflow_supplement', 1)),
+        );
+        $with = ['doors', 'frameConfig.parts.product', 'doorConfigs.parts.product'];
+
+        $released = DoorFrameConfiguration::with($with)
             ->where('work_order_id', $workOrder->id)
             ->whereIn('status', ['cut_released', 'released', 'in_progress', 'completed'])
-            ->when(
-                $sequence > 1,
-                fn ($q) => $q->where('cutflow_supplement', $sequence),
-                fn ($q) => $q->where(fn ($w) => $w->whereNull('cutflow_supplement')->orWhere('cutflow_supplement', 1)),
-            )
+            ->tap($inSequence)
             ->get();
+
+        // Pre-released doors always sit on the main list (sequence 1) of the work order they went out on.
+        $preReleased = $sequence > 1 ? collect() : DoorFrameConfiguration::with($with)
+            ->where('pre_release_work_order_id', $workOrder->id)
+            ->whereNotNull('doors_pre_released_at')
+            ->where('cutflow_include_door', true)
+            ->get();
+
+        $sections = $released->map(fn ($config) => [$config, collect()
+            ->concat($config->cutflow_include_frame ? ($config->frameConfig?->parts ?? []) : [])
+            // Withheld sections (e.g. doors ordered precut) never reach CutFlow.
+            ->concat($config->cutflow_include_door && ! $config->doorsPreReleased() ? $config->doorConfigs->flatMap(fn ($dc) => $dc->parts) : []),
+        ])->concat($preReleased->map(fn ($config) => [$config, $config->doorConfigs->flatMap(fn ($dc) => $dc->parts)]));
 
         $rows = collect();
 
-        foreach ($configs as $config) {
+        foreach ($sections as [$config, $parts]) {
             $elevation = $config->doors->pluck('door_tag')->implode('/');
 
-            // Withheld sections (e.g. doors ordered precut) never reach CutFlow.
-            $parts = collect()
-                ->concat($config->cutflow_include_frame ? ($config->frameConfig?->parts ?? []) : [])
-                ->concat($config->cutflow_include_door ? $config->doorConfigs->flatMap(fn ($dc) => $dc->parts) : [])
-                ->filter(fn ($p) => $p->source_type !== 'component' && $p->unit_type === 'length' && $p->calculated_length > 0);
+            $parts = $parts->filter(fn ($p) => $p->source_type !== 'component' && $p->unit_type === 'length' && $p->calculated_length > 0);
 
             foreach ($parts as $part) {
                 $product = $part->product;
@@ -237,5 +251,44 @@ class CutFlowExportService
         }
 
         return $rows;
+    }
+
+    /**
+     * Pulls an opening's pre-released door lines off the list they were sent to (undoing a
+     * pre-release). Refused once any of them has been cut. Other openings' lines are untouched.
+     */
+    public function removePreReleasedDoors(DoorFrameConfiguration $config): void
+    {
+        $workOrder = $config->preReleaseWorkOrder;
+        if (! $workOrder) {
+            return;
+        }
+
+        $phase = $config->doors()->pluck('door_tag')->implode('/');
+        $jobIds = CutJob::where('work_order_id', $workOrder->id)->pluck('id');
+        if ($jobIds->isEmpty() || $phase === '') {
+            return;
+        }
+
+        if (CutLogEntry::whereIn('cut_job_id', $jobIds)->where('phase', $phase)->exists()) {
+            throw new \RuntimeException('Cutting has started on these doors — the pre-release can no longer be undone.');
+        }
+
+        $partIds = Part::whereIn('cut_job_id', $jobIds)->where('phase', $phase)->where('source', 'configurator')->pluck('id');
+        StickItem::whereIn('part_id', $partIds)->delete();
+        Part::whereIn('id', $partIds)->delete();
+    }
+
+    /** Whether any of an opening's pre-released door lines has been cut. */
+    public function preReleasedDoorsCut(DoorFrameConfiguration $config): bool
+    {
+        if (! $config->pre_release_work_order_id) {
+            return false;
+        }
+        $phase = $config->doors()->pluck('door_tag')->implode('/');
+        $jobIds = CutJob::where('work_order_id', $config->pre_release_work_order_id)->pluck('id');
+
+        return $phase !== '' && $jobIds->isNotEmpty()
+            && CutLogEntry::whereIn('cut_job_id', $jobIds)->where('phase', $phase)->exists();
     }
 }

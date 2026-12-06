@@ -1679,6 +1679,7 @@
 
         function doorConfigStatusBadgeClass(status) {
             if (status === 'reserved') return 'bg-blue-lt';
+            if (status === 'pre_released') return 'bg-cyan-lt';
             if (status === 'released' || status === 'in_progress' || status === 'completed') return 'bg-green-lt';
             return 'bg-yellow-lt';
         }

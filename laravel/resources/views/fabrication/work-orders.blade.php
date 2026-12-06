@@ -4657,7 +4657,7 @@ async function loadAvailableConfigurations() {
             linkedBody.innerHTML = linked.map(c => `
                 <div class="d-flex align-items-center gap-2 py-1 border-bottom">
                     <span class="flex-grow-1">${configRowLabel(c)}${c.archived ? ' <span class="badge bg-secondary-lt ms-1">Archived</span>' : ''}</span>
-                    <button class="btn btn-sm btn-ghost-danger" onclick="detachConfiguration(${c.id})">
+                    <button class="btn btn-sm btn-ghost-danger" onclick="detachConfiguration(${c.id}, ${c.status === 'pre_released'})">
                         <i class="ti ti-unlink me-1"></i>Detach
                     </button>
                 </div>`).join('');
@@ -4677,9 +4677,12 @@ async function loadAvailableConfigurations() {
     }
 }
 
-async function detachConfiguration(configId) {
+async function detachConfiguration(configId, preReleased = false) {
     if (!currentWO) return;
-    if (!confirm('Detach this opening from the work order? Its door/frame rows here will be removed.')) return;
+    const msg = preReleased
+        ? 'Send these pre-released doors back to the pre-release work order? Their door rows move back with their progress; the frame row here is removed.'
+        : 'Detach this opening from the work order? Its door/frame rows here will be removed.';
+    if (!confirm(msg)) return;
     try {
         const r = await API(`/work-orders/${currentWO.id}/detach-configuration/${configId}`, { method: 'POST' });
         if (!r.ok) {

@@ -23,6 +23,8 @@ class DoorFrameConfiguration extends Model
         'cutflow_include_frame',
         'cutflow_include_door',
         'cutflow_supplement',
+        'pre_release_work_order_id',
+        'doors_pre_released_at',
         'notes',
         'created_by_id',
     ];
@@ -34,6 +36,7 @@ class DoorFrameConfiguration extends Model
         'cutflow_include_door' => 'boolean',
         'inventory_reserved' => 'boolean',
         'archived_at' => 'datetime',
+        'doors_pre_released_at' => 'datetime',
         'rule_signatures' => 'array',
     ];
 
@@ -53,6 +56,7 @@ class DoorFrameConfiguration extends Model
     public static $statuses = [
         'draft' => 'Draft',
         'reserved' => 'Reserved',
+        'pre_released' => 'Pre-released',
         'cut_released' => 'Cut Released',
         'released' => 'Released',
         'in_progress' => 'In Progress',
@@ -82,6 +86,41 @@ class DoorFrameConfiguration extends Model
     public function workOrder()
     {
         return $this->belongsTo(FdWorkOrder::class, 'work_order_id');
+    }
+
+    /**
+     * The work order whose CutFlow list took this opening's door cuts when its doors were pre-released —
+     * the job's holding work order, or the real one if the opening already had it. Stays set after the
+     * opening moves on, so the door lines stay where they were cut.
+     */
+    public function preReleaseWorkOrder()
+    {
+        return $this->belongsTo(FdWorkOrder::class, 'pre_release_work_order_id');
+    }
+
+    /** Whether this opening's doors went to the shop ahead of the rest (see preRelease). */
+    public function doorsPreReleased(): bool
+    {
+        return $this->doors_pre_released_at !== null;
+    }
+
+    /** Pre-released and still on the job's holding work order: waiting for its real work order. */
+    public function awaitingWorkOrder(): bool
+    {
+        return $this->status === 'pre_released'
+            && $this->work_order_id !== null
+            && $this->work_order_id === $this->pre_release_work_order_id
+            && (bool) $this->workOrder?->is_pre_release;
+    }
+
+    /** The status an un-release goes back to: pre-released doors stay locked; otherwise reserved/draft. */
+    public function unreleasedStatus(): string
+    {
+        if ($this->doorsPreReleased()) {
+            return 'pre_released';
+        }
+
+        return $this->inventory_reserved ? 'reserved' : 'draft';
     }
 
     /**
@@ -293,6 +332,15 @@ class DoorFrameConfiguration extends Model
     public function canEdit()
     {
         return in_array($this->status, ['draft', 'reserved', 'on_hold']);
+    }
+
+    /**
+     * The frame (series, transom, threshold, frame parts) stays editable while only the doors are
+     * pre-released; the opening sizes, door and hardware are locked with the doors.
+     */
+    public function canEditFrame()
+    {
+        return $this->canEdit() || $this->status === 'pre_released';
     }
 
     /**

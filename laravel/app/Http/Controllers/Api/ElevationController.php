@@ -45,8 +45,12 @@ class ElevationController extends Controller
     {
         $wo = FdWorkOrder::findOrFail($workOrderId);
 
+        // Openings with no work order yet, and pre-released doors waiting on the job's holding work
+        // order. A holding work order itself takes openings only by pre-releasing them.
         $configurations = DoorFrameConfiguration::where('business_job_id', $wo->business_job_id)
-            ->whereNull('work_order_id')
+            ->when($wo->is_pre_release, fn ($q) => $q->whereRaw('1 = 0'))
+            ->where(fn ($q) => $q->whereNull('work_order_id')->orWhere(fn ($w) => $w->where('status', 'pre_released')
+                ->whereHas('workOrder', fn ($h) => $h->where('is_pre_release', true))))
             ->with('doors')
             ->orderByDesc('id')
             ->get()
@@ -56,6 +60,7 @@ class ElevationController extends Controller
                 'status' => $c->status,
                 'status_label' => $c->status_label,
                 'quantity' => $c->quantity,
+                'pre_released' => $c->status === 'pre_released',
                 'door_tags' => $c->doors->pluck('door_tag')->values(),
             ]);
 
@@ -87,9 +92,13 @@ class ElevationController extends Controller
         }
 
         try {
+            $holding = $config->preReleaseWorkOrder;
             $this->matcher->detachConfigurationFromWorkOrder($config);
 
             $wo->recalcDueDateFromElevations();
+            if ($holding?->is_pre_release) {
+                $holding->recalcDueDateFromElevations();
+            }
             FdWorkOrder::resequencePriorities();
 
             return response()->json(['detached' => $configId]);
@@ -111,7 +120,23 @@ class ElevationController extends Controller
     public function attachConfiguration(int $workOrderId, int $configId)
     {
         $wo = FdWorkOrder::findOrFail($workOrderId);
-        $config = DoorFrameConfiguration::with('doors')->findOrFail($configId);
+        $config = DoorFrameConfiguration::with(['doors', 'workOrder'])->findOrFail($configId);
+
+        // Pre-released doors waiting on the holding work order move here with their progress.
+        if ($config->status === 'pre_released' && $config->workOrder?->is_pre_release) {
+            try {
+                $holding = $config->workOrder;
+                $rows = $this->matcher->assignPreRelease($config, $wo);
+                $holding->recalcDueDateFromElevations();
+                $wo->recalcDueDateFromElevations();
+                FdWorkOrder::resequencePriorities();
+                $rows->each->load(['elevationType', 'doorFrameConfiguration', 'completedBy', 'templateSet', 'stages.assignedTo']);
+
+                return response()->json(['elevations' => $rows->map(fn ($e) => $this->formatElevation($e))], 201);
+            } catch (\RuntimeException $e) {
+                return response()->json(['error' => $e->getMessage()], 422);
+            }
+        }
 
         if ($config->work_order_id) {
             return response()->json(['error' => 'This configuration is already tied to a work order.'], 422);

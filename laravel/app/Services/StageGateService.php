@@ -82,6 +82,11 @@ class StageGateService
             return null;
         }
 
+        // Pre-released doors go to the shop ahead of the rest; the frame waits for the release.
+        if ($config->doorsPreReleased() && $stage->elevation->elevationType?->name === 'Door') {
+            return null;
+        }
+
         return "Configurator: opening is still {$config->status_label} — release it before starting production.";
     }
 

@@ -75,6 +75,8 @@ class DoorFrameConfigurationController extends Controller
                         'is_complete' => $config->isComplete(),
                         'can_edit' => $config->canEdit(),
                         'can_edit_hardware' => $config->canEditHardware(),
+                        'can_edit_frame' => $config->canEditFrame(),
+                        'awaiting_work_order' => $config->awaitingWorkOrder(),
                         'work_order_id' => $config->work_order_id,
                         'work_order_release_token' => $config->workOrder?->release_token,
                         'created_at' => $config->created_at->format('Y-m-d H:i:s'),
@@ -924,7 +926,7 @@ class DoorFrameConfigurationController extends Controller
                 ], 422);
             }
 
-            if (! $config->canEdit()) {
+            if (! $config->canEditFrame()) {
                 return response()->json([
                     'error' => 'Cannot edit configuration',
                     'message' => 'Configuration is not in editable status',
@@ -997,7 +999,7 @@ class DoorFrameConfigurationController extends Controller
                 ], 422);
             }
 
-            if (! $config->canEdit()) {
+            if (! $config->canEditFrame()) {
                 return response()->json([
                     'error' => 'Cannot edit configuration',
                     'message' => 'Configuration is not in editable status',
@@ -1074,7 +1076,7 @@ class DoorFrameConfigurationController extends Controller
     {
         $config = DoorFrameConfiguration::with(['frameConfig', 'openingSpecs'])->findOrFail($id);
 
-        if (! $config->canEdit()) {
+        if (! $config->canEditFrame()) {
             return response()->json([
                 'error' => 'Cannot edit configuration',
                 'message' => 'Configuration is not in editable status',
@@ -1145,7 +1147,7 @@ class DoorFrameConfigurationController extends Controller
     {
         $config = DoorFrameConfiguration::with('frameConfig')->findOrFail($id);
 
-        if (! $config->canEdit()) {
+        if (! $config->canEditFrame()) {
             return response()->json([
                 'error' => 'Cannot edit configuration',
                 'message' => 'Configuration is not in editable status',
@@ -1220,7 +1222,7 @@ class DoorFrameConfigurationController extends Controller
     {
         $config = DoorFrameConfiguration::with('frameConfig')->findOrFail($id);
 
-        if (! $config->canEdit()) {
+        if (! $config->canEditFrame()) {
             return response()->json([
                 'error' => 'Cannot edit configuration',
                 'message' => 'Configuration is not in editable status',
@@ -1519,10 +1521,10 @@ class DoorFrameConfigurationController extends Controller
                 'doors',
             ])->findOrFail($id);
 
-            if (! in_array($config->status, ['draft', 'reserved', 'cut_released'])) {
+            if (! in_array($config->status, ['draft', 'reserved', 'pre_released', 'cut_released'])) {
                 return response()->json([
                     'error' => 'Invalid status',
-                    'message' => 'Only draft, reserved or cut-released configurations can be released',
+                    'message' => 'Only draft, reserved, pre-released or cut-released configurations can be released',
                 ], 422);
             }
 
@@ -1573,6 +1575,12 @@ class DoorFrameConfigurationController extends Controller
                 return response()->json([
                     'error' => 'No work order',
                     'message' => 'Configuration must be tied to a work order before it can be released.',
+                ], 422);
+            }
+            if ($workOrder?->is_pre_release) {
+                return response()->json([
+                    'error' => 'No work order',
+                    'message' => 'These doors are waiting on the pre-release work order — assign the opening to its work order before releasing it.',
                 ], 422);
             }
 
@@ -1653,12 +1661,190 @@ class DoorFrameConfigurationController extends Controller
     }
 
     /**
+     * Pre-release the doors: lock the opening sizes, door and hardware and send the doors to the shop
+     * ahead of the work order that will carry the opening, so they can be cut, prepped and have their
+     * hardware applied. The door rows go on the opening's work order when it already has one, else on
+     * the job's pre-release holding work order until it is assigned to its own. Only the door cut list
+     * goes to CutFlow (and only if asked); the frame stays editable until the normal release.
+     */
+    public function preRelease(
+        Request $request,
+        $id,
+        \App\Services\Configurator\ElevationConfigurationMatcher $matcher,
+        \App\Services\Configurator\ConfigurationReservationBridge $reservationBridge,
+        \App\Services\Configurator\CutFlowExportService $cutFlow
+    ) {
+        $config = DoorFrameConfiguration::with(['openingSpecs', 'frameConfig', 'doorConfigs', 'doors', 'workOrder'])->findOrFail($id);
+
+        if (! in_array($config->status, ['draft', 'reserved'], true)) {
+            return response()->json(['error' => 'Invalid status', 'message' => 'Only a draft or reserved opening can have its doors pre-released.'], 422);
+        }
+        if (! $config->includesDoor()) {
+            return response()->json(['error' => 'No doors', 'message' => 'This opening has no doors to pre-release.'], 422);
+        }
+        if (! $request->boolean('confirm_dimensions') || ! $request->boolean('confirm_hardware')) {
+            return response()->json([
+                'error' => 'Confirmation required',
+                'message' => 'Confirm that the door dimensions are final and all hardware has been added — both lock with the doors.',
+            ], 422);
+        }
+
+        if ($request->has('cutflow_include_door')) {
+            $config->cutflow_include_door = $request->boolean('cutflow_include_door');
+        }
+
+        $preflight = $this->releasePreflightData($config, 'pre');
+        if (! empty($preflight['blockers'])) {
+            return response()->json(['error' => 'Cannot pre-release', 'message' => implode(' ', $preflight['blockers']), 'blockers' => $preflight['blockers']], 422);
+        }
+
+        $config->refresh()->load(['doors', 'openingSpecs', 'workOrder']);
+        if ($request->has('cutflow_include_door')) {
+            $config->cutflow_include_door = $request->boolean('cutflow_include_door');
+        }
+        $workOrder = $config->workOrder && ! $config->workOrder->is_pre_release ? $config->workOrder : \App\Models\FdWorkOrder::preReleaseFor($config->business_job_id);
+
+        DB::transaction(function () use ($config, $workOrder, $matcher) {
+            $config->fill([
+                'status' => 'pre_released',
+                'work_order_id' => $workOrder->id,
+                'pre_release_work_order_id' => $workOrder->id,
+                'doors_pre_released_at' => now(),
+            ])->save();
+            $matcher->createPreReleaseElevations($config, $workOrder);
+        });
+        $workOrder->recalcDueDateFromElevations();
+
+        try {
+            $reservationBridge->reserve($config, auth()->user());
+        } catch (\Throwable $e) {
+            Log::warning('Failed to sync job reservation on pre-release', ['config_id' => $id, 'message' => $e->getMessage()]);
+        }
+
+        $cutFlowResult = null;
+        if ($config->cutflow_include_door) {
+            try {
+                $cutFlowResult = $cutFlow->exportWorkOrder($workOrder);
+            } catch (\Throwable $e) {
+                Log::warning('Failed to export door cut list to CutFlow on pre-release', ['config_id' => $id, 'work_order_id' => $workOrder->id, 'message' => $e->getMessage()]);
+            }
+        }
+
+        Log::info('Configuration doors pre-released', [
+            'config_id' => $id,
+            'released_by' => auth()->id(),
+            'work_order_id' => $workOrder->id,
+            'holding' => $workOrder->is_pre_release,
+            'cutflow_sent' => $cutFlowResult['sent'] ?? false,
+        ]);
+
+        return response()->json([
+            'message' => $workOrder->is_pre_release
+                ? "Doors pre-released on {$workOrder->release_token}. Assign the opening to its work order once it is issued."
+                : "Doors pre-released on {$workOrder->release_token}. The frame stays editable until the release.",
+            'configuration' => [
+                'id' => $config->id,
+                'status' => $config->status,
+                'status_label' => $config->status_label,
+                'work_order_id' => $workOrder->id,
+                'work_order_release_token' => $workOrder->release_token,
+                'cutflow_sent' => $cutFlowResult['sent'] ?? false,
+            ],
+        ]);
+    }
+
+    /**
+     * Undo a pre-release (e.g. done by mistake): the opening goes back to reserved/draft. Refused once
+     * any of its doors has been cut or has work logged. Rows made for it on the holding work order and
+     * its lines on the pre-release cut list are removed.
+     */
+    public function undoPreRelease($id, \App\Services\Configurator\CutFlowExportService $cutFlow)
+    {
+        $config = DoorFrameConfiguration::with(['workOrder', 'preReleaseWorkOrder', 'businessJob', 'doors'])->findOrFail($id);
+
+        if ($config->status !== 'pre_released') {
+            return response()->json(['error' => 'Invalid status', 'message' => 'Only a pre-released opening can have its pre-release undone.'], 422);
+        }
+
+        $rows = \App\Models\FdWoElevation::where('door_frame_configuration_id', $config->id)
+            ->where('work_order_id', $config->work_order_id)->with(['elevationType', 'stages'])->get();
+        $started = $rows->filter(fn ($e) => $e->date_completed
+            || $e->stages->contains(fn ($s) => in_array($s->status, ['in_progress', 'complete', 'blocked'], true)));
+        if ($started->isNotEmpty()) {
+            return response()->json([
+                'error' => 'Work has started',
+                'message' => 'Production has started on '.$started->pluck('elevation_tag')->unique()->implode(', ').', so the pre-release can no longer be undone.',
+            ], 422);
+        }
+
+        try {
+            DB::transaction(function () use ($config, $rows, $cutFlow) {
+                $cutFlow->removePreReleasedDoors($config);
+                $onHolding = (bool) $config->workOrder?->is_pre_release;
+                if ($onHolding) {
+                    $rows->each->delete();
+                }
+                $config->fill([
+                    'status' => $config->inventory_reserved ? 'reserved' : 'draft',
+                    'work_order_id' => $onHolding ? null : $config->work_order_id,
+                    'pre_release_work_order_id' => null,
+                    'doors_pre_released_at' => null,
+                ])->save();
+            });
+        } catch (RuntimeException $e) {
+            return response()->json(['error' => 'Cannot undo', 'message' => $e->getMessage()], 422);
+        }
+
+        try {
+            app(\App\Services\Configurator\ConfigurationReservationBridge::class)->syncJob($config->businessJob, auth()->user());
+        } catch (\Throwable $e) {
+            Log::warning('Failed to resync reservation after undoing a pre-release', ['config_id' => $config->id, 'message' => $e->getMessage()]);
+        }
+
+        return response()->json([
+            'message' => 'Pre-release undone — the opening is editable again.',
+            'configuration' => ['id' => $config->id, 'status' => $config->status, 'status_label' => $config->status_label],
+        ]);
+    }
+
+    /**
+     * Move pre-released doors waiting on the job's holding work order onto the work order now issued
+     * for the opening (the same as attaching them from that work order's Door Schedule).
+     */
+    public function assignWorkOrder(Request $request, $id, \App\Services\Configurator\ElevationConfigurationMatcher $matcher)
+    {
+        $data = $request->validate(['work_order_id' => 'required|integer|exists:fd_work_orders,id']);
+        $config = DoorFrameConfiguration::with(['workOrder', 'doors', 'openingSpecs'])->findOrFail($id);
+        $target = \App\Models\FdWorkOrder::findOrFail($data['work_order_id']);
+        $holding = $config->workOrder;
+
+        try {
+            $matcher->assignPreRelease($config, $target);
+        } catch (RuntimeException $e) {
+            return response()->json(['error' => 'Cannot assign', 'message' => $e->getMessage()], 422);
+        }
+
+        $holding?->recalcDueDateFromElevations();
+        $target->recalcDueDateFromElevations();
+        \App\Models\FdWorkOrder::resequencePriorities();
+
+        return response()->json([
+            'message' => "Assigned to {$target->release_token}. Release the opening when the frame is ready.",
+            'configuration' => ['id' => $config->id, 'status' => $config->status, 'work_order_id' => $target->id, 'work_order_release_token' => $target->release_token],
+        ]);
+    }
+
+    /**
      * Read the "send frame / send door to CutFlow" choices from the request (each defaults to
      * whatever is already stored) and set them on the configuration; the caller saves.
      */
     private function applyCutflowFlags(DoorFrameConfiguration $config): void
     {
         foreach (['cutflow_include_frame', 'cutflow_include_door'] as $flag) {
+            // Pre-released doors already went out on their own list; that choice stands.
+            if ($flag === 'cutflow_include_door' && $config->doorsPreReleased()) {
+                continue;
+            }
             if (request()->has($flag)) {
                 $config->{$flag} = request()->boolean($flag);
             }
@@ -1678,10 +1864,10 @@ class DoorFrameConfigurationController extends Controller
     ) {
         $config = DoorFrameConfiguration::with(['openingSpecs', 'frameConfig', 'doorConfigs', 'doors'])->findOrFail($id);
 
-        if (! in_array($config->status, ['draft', 'reserved'], true)) {
+        if (! in_array($config->status, ['draft', 'reserved', 'pre_released'], true)) {
             return response()->json([
                 'error' => 'Invalid status',
-                'message' => 'Only draft or reserved configurations can be released to CutFlow.',
+                'message' => 'Only draft, reserved or pre-released configurations can be released to CutFlow.',
             ], 422);
         }
 
@@ -1693,6 +1879,12 @@ class DoorFrameConfigurationController extends Controller
         }
 
         $this->applyCutflowFlags($config);
+        if ($config->doorsPreReleased() && ! ($config->includesFrame() && $config->cutflow_include_frame)) {
+            return response()->json([
+                'error' => 'Nothing to send',
+                'message' => 'The doors were already sent when they were pre-released, and there is no frame cut list to send.',
+            ], 422);
+        }
         if (! $config->cutflow_include_frame && ! $config->cutflow_include_door) {
             return response()->json([
                 'error' => 'Nothing to send',
@@ -1700,7 +1892,7 @@ class DoorFrameConfigurationController extends Controller
             ], 422);
         }
 
-        $preflight = $this->releasePreflightData($config, true);
+        $preflight = $this->releasePreflightData($config, 'cut');
         if (! empty($preflight['blockers'])) {
             return response()->json([
                 'error' => 'Cannot release',
@@ -1710,10 +1902,10 @@ class DoorFrameConfigurationController extends Controller
         }
 
         $workOrder = $config->workOrder;
-        if (! $workOrder) {
+        if (! $workOrder || $workOrder->is_pre_release) {
             return response()->json([
                 'error' => 'No work order',
-                'message' => 'Configuration must be tied to a work order before it can be released to CutFlow.',
+                'message' => 'Configuration must be tied to its work order before it can be released to CutFlow.',
             ], 422);
         }
 
@@ -1772,6 +1964,9 @@ class DoorFrameConfigurationController extends Controller
             'cutflow_include_frame' => 'required|boolean',
             'cutflow_include_door' => 'required|boolean',
         ]);
+        if ($config->doorsPreReleased()) {
+            $data['cutflow_include_door'] = (bool) $config->cutflow_include_door; // went out with the pre-release
+        }
         if (! $data['cutflow_include_frame'] && ! $data['cutflow_include_door']) {
             return response()->json(['error' => 'Nothing to send', 'message' => 'Leave at least one of the frame or door cut lists to send.'], 422);
         }
@@ -1820,30 +2015,47 @@ class DoorFrameConfigurationController extends Controller
     {
         $config = DoorFrameConfiguration::findOrFail($id);
 
-        return response()->json($this->releasePreflightData($config, request()->query('mode') === 'cut'));
+        $mode = in_array(request()->query('mode'), ['cut', 'pre'], true) ? request()->query('mode') : 'full';
+
+        return response()->json($this->releasePreflightData($config, $mode));
     }
 
     /**
-     * @param  bool  $cutOnly  Preflight for the CutFlow-only release: hardware isn't locked, so it
-     *                         is neither a blocker nor attested.
+     * @param  string  $mode  'full' release; 'cut' = CutFlow-only release (hardware isn't locked, so it is
+     *                        neither a blocker nor attested); 'pre' = pre-release of the doors (the frame
+     *                        isn't checked, and no work order is needed).
      */
-    private function releasePreflightData(DoorFrameConfiguration $config, bool $cutOnly = false): array
+    private function releasePreflightData(DoorFrameConfiguration $config, string $mode = 'full'): array
     {
         $config->load(['openingSpecs', 'frameConfig.parts', 'doorConfigs.parts', 'hardwareLinks', 'hardwareParts', 'workOrder', 'businessJob']);
+        $cutOnly = $mode === 'cut';
+        $pre = $mode === 'pre';
 
         $blockers = [];
         $warnings = [];
 
-        $allowed = $cutOnly ? ['draft', 'reserved'] : ['draft', 'reserved', 'cut_released'];
+        $allowed = match ($mode) {
+            'pre' => ['draft', 'reserved'],
+            'cut' => ['draft', 'reserved', 'pre_released'],
+            default => ['draft', 'reserved', 'pre_released', 'cut_released'],
+        };
         if (! in_array($config->status, $allowed, true)) {
-            $blockers[] = $cutOnly
-                ? 'Only a draft or reserved configuration can be released to CutFlow.'
-                : 'Only a draft, reserved or cut-released configuration can be released.';
+            $blockers[] = match ($mode) {
+                'pre' => 'Only a draft or reserved configuration can have its doors pre-released.',
+                'cut' => 'Only a draft, reserved or pre-released configuration can be released to CutFlow.',
+                default => 'Only a draft, reserved, pre-released or cut-released configuration can be released.',
+            };
+        }
+        if ($pre && ! $config->includesDoor()) {
+            $blockers[] = 'This opening has no doors to pre-release.';
         }
         foreach ($config->getValidationErrors() as $error) {
+            if ($pre && $error === 'Frame configuration is required') {
+                continue;
+            }
             $blockers[] = $error.'.';
         }
-        if ($config->includesFrame() && ! $config->frameConfig?->parts->count()) {
+        if (! $pre && $config->includesFrame() && ! $config->frameConfig?->parts->count()) {
             $blockers[] = 'Frame parts have not been generated.';
         }
         if ($config->includesDoor() && $config->doorConfigs->flatMap(fn ($dc) => $dc->parts)->isEmpty()) {
@@ -1893,7 +2105,7 @@ class DoorFrameConfigurationController extends Controller
             $line = "{$m['rule']}: {$m['text']}";
             $m['severity'] === 'error' ? $blockers[] = $line : $warnings[] = $line;
         }
-        foreach (['frame' => $config->includesFrame(), 'door' => $config->includesDoor(), 'hardware' => ! $cutOnly] as $scope => $relevant) {
+        foreach (['frame' => $config->includesFrame() && ! $pre, 'door' => $config->includesDoor(), 'hardware' => ! $cutOnly] as $scope => $relevant) {
             if ($relevant && $rules['stale'][$scope]) {
                 $blockers[] = ucfirst($scope).' parts were generated before the hardware or rules they depend on changed — Generate / Recalculate them.';
             } elseif ($relevant && $rules['outdated'][$scope]) {
@@ -1911,8 +2123,17 @@ class DoorFrameConfigurationController extends Controller
                 // reported below
             }
         }
-        if (! $config->work_order_id) {
+        if ($pre) {
+            if ($config->workOrder?->isClosed()) {
+                $blockers[] = 'Its work order is complete — the doors can\'t be pre-released onto it.';
+            }
+            $warnings[] = $config->work_order_id
+                ? "The doors go on {$config->workOrder?->release_token}; the frame stays editable until the release."
+                : 'No work order yet: the doors go on the job\'s pre-release work order. Assign the opening to its work order once it is issued.';
+        } elseif (! $config->work_order_id) {
             $blockers[] = 'Not tied to a work order yet — create the work order\'s elevation for this opening first.';
+        } elseif ($config->workOrder?->is_pre_release) {
+            $blockers[] = 'These doors are waiting on the pre-release work order — assign the opening to its work order first.';
         }
 
         $shortages = [];
@@ -1929,11 +2150,11 @@ class DoorFrameConfigurationController extends Controller
             $warnings[] = "{$specialOrder} special-order hardware item(s) will print on the package but are not reserved from stock.";
         }
 
-        $cutList = $config->workOrder ? app(\App\Services\Configurator\CutFlowExportService::class)->status($config->workOrder, (int) $config->cutflow_supplement) : null;
+        $cutList = $config->workOrder && ! $pre ? app(\App\Services\Configurator\CutFlowExportService::class)->status($config->workOrder, (int) $config->cutflow_supplement) : null;
         if ($cutList && $cutList['diverged']) {
             $warnings[] = 'This work order\'s cut list has hand edits; releasing adds generated lines alongside them.';
         }
-        if ($config->workOrder?->isClosed() && ! $config->cutflow_supplement) {
+        if (! $pre && $config->workOrder?->isClosed() && ! $config->cutflow_supplement) {
             $warnings[] = 'This work order is complete, so releasing this opening starts a new add-on cut list for it; the finished cut list is not changed.';
         }
 
@@ -1949,6 +2170,7 @@ class DoorFrameConfigurationController extends Controller
             ])),
             'cutflow_include_frame' => (bool) $config->cutflow_include_frame,
             'cutflow_include_door' => (bool) $config->cutflow_include_door,
+            'doors_pre_released' => $config->doorsPreReleased(),
         ];
     }
 
@@ -1984,8 +2206,9 @@ class DoorFrameConfigurationController extends Controller
         }
 
         DB::transaction(function () use ($config, $reservationBridge, $cutFlow) {
-            // An opening that was never reserved goes back to plain draft, not "reserved".
-            $config->status = $config->inventory_reserved ? 'reserved' : 'draft';
+            // An opening that was never reserved goes back to plain draft, not "reserved"; one whose
+            // doors were pre-released goes back to pre-released (the doors stay locked).
+            $config->status = $config->unreleasedStatus();
             $config->save();
             $reservationBridge->syncJob($config->businessJob, auth()->user());
             if ($config->workOrder) {
@@ -1994,7 +2217,11 @@ class DoorFrameConfigurationController extends Controller
         });
 
         return response()->json([
-            'message' => $config->status === 'reserved' ? 'Configuration is editable again (reserved).' : 'Configuration is editable again.',
+            'message' => match ($config->status) {
+                'reserved' => 'Configuration is editable again (reserved).',
+                'pre_released' => 'Back to pre-released: the frame is editable again; the doors stay locked.',
+                default => 'Configuration is editable again.',
+            },
             'configuration' => ['id' => $config->id, 'status' => $config->status, 'status_label' => $config->status_label],
         ]);
     }
@@ -2242,7 +2469,7 @@ class DoorFrameConfigurationController extends Controller
         DoorFrameConfiguration $config,
         \App\Services\Configurator\ConfigurationReservationBridge $reservationBridge
     ): void {
-        if (! in_array($config->status, ['reserved', 'cut_released'], true)) {
+        if (! in_array($config->status, ['reserved', 'pre_released', 'cut_released'], true)) {
             return;
         }
 
@@ -2387,7 +2614,22 @@ class DoorFrameConfigurationController extends Controller
                 'id' => $config->workOrder->id,
                 'release_token' => $config->workOrder->release_token,
                 'status' => $config->workOrder->status,
+                'is_pre_release' => (bool) $config->workOrder->is_pre_release,
             ] : null,
+            'doors_pre_released_at' => $config->doors_pre_released_at?->toIso8601String(),
+            'pre_release_work_order' => $config->preReleaseWorkOrder ? [
+                'id' => $config->preReleaseWorkOrder->id,
+                'release_token' => $config->preReleaseWorkOrder->release_token,
+                'is_pre_release' => (bool) $config->preReleaseWorkOrder->is_pre_release,
+            ] : null,
+            'awaiting_work_order' => $config->awaitingWorkOrder(),
+            // The job's work orders the pre-released doors can move to.
+            'assignable_work_orders' => $config->awaitingWorkOrder()
+                ? \App\Models\FdWorkOrder::where('business_job_id', $config->business_job_id)->notPreRelease()
+                    ->where('archived', false)->where('status', '!=', 'complete')->orderBy('release_number')->get()
+                    ->map(fn ($wo) => ['id' => $wo->id, 'release_token' => $wo->release_token])->values()
+                : [],
+            'pre_release_doors_cut' => $config->doorsPreReleased() && app(\App\Services\Configurator\CutFlowExportService::class)->preReleasedDoorsCut($config),
             'job_reservation' => $config->jobReservation ? [
                 'id' => $config->jobReservation->id,
                 'reservation_id' => $config->jobReservation->reservation_id,
@@ -2428,6 +2670,7 @@ class DoorFrameConfigurationController extends Controller
             'is_complete' => $config->isComplete(),
             'can_edit' => $config->canEdit(),
             'can_edit_hardware' => $config->canEditHardware(),
+            'can_edit_frame' => $config->canEditFrame(),
             'cutflow_include_frame' => (bool) $config->cutflow_include_frame,
             'cutflow_include_door' => (bool) $config->cutflow_include_door,
             'applied_hardware_sets' => $config->appliedHardwareSets->map(fn ($set) => ['id' => $set->id, 'name' => $set->name, 'is_pair' => (bool) $set->is_pair])->values(),

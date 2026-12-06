@@ -42,6 +42,11 @@ class ElevationConfigurationMatcher
      */
     public function syncWorkOrder(FdWorkOrder $workOrder): array
     {
+        // A pre-release holding work order only ever holds rows made from a configuration.
+        if ($workOrder->is_pre_release) {
+            return ['created' => 0, 'skipped' => 0, 'groups' => []];
+        }
+
         $elevations = FdWoElevation::where('work_order_id', $workOrder->id)
             ->with('elevationType')
             ->whereHas('elevationType', fn ($q) => $q->whereIn('name', ['Door', 'Frame']))
@@ -57,6 +62,13 @@ class ElevationConfigurationMatcher
             $tags = $rows->pluck('elevation_tag')->all();
 
             $existing = $this->findMatchingConfiguration($workOrder->business_job_id, [...$tags, (string) $baseTag]);
+            // Pre-released doors waiting on the holding work order are moved in by assigning them
+            // (assignPreRelease), which takes these rows over; matching here would half-link them.
+            if ($existing && $existing->workOrder?->is_pre_release) {
+                $skipped++;
+
+                continue;
+            }
             if ($existing) {
                 if ($existing->work_order_id === null) {
                     $existing->update(['work_order_id' => $workOrder->id]);
@@ -224,7 +236,7 @@ class ElevationConfigurationMatcher
         $leafTags = array_merge(...array_map(fn ($t) => ["{$t}-LH", "{$t}-RH"], $tags));
 
         $elevation = FdWoElevation::with('workOrder', 'elevationType')
-            ->whereHas('workOrder', fn ($q) => $q->where('business_job_id', $config->business_job_id))
+            ->whereHas('workOrder', fn ($q) => $q->where('business_job_id', $config->business_job_id)->where('is_pre_release', false))
             ->whereHas('elevationType', fn ($q) => $q->whereIn('name', ['Door', 'Frame']))
             ->where(function ($q) use ($tags, $baseTags) {
                 $q->whereIn('elevation_tag', [...$tags, ...$baseTags, ...$leafTags]);
@@ -341,6 +353,15 @@ class ElevationConfigurationMatcher
      */
     public function detachConfigurationFromWorkOrder(DoorFrameConfiguration $config): void
     {
+        if ($config->workOrder?->is_pre_release) {
+            throw new \RuntimeException('These doors are pre-released. Assign them to their work order, or undo the pre-release in the configurator.');
+        }
+        if ($config->status === 'pre_released' && $config->preReleaseWorkOrder?->is_pre_release) {
+            $this->returnToPreRelease($config);
+
+            return;
+        }
+
         $elevations = FdWoElevation::where('door_frame_configuration_id', $config->id)->with('stages')->get();
 
         $started = $elevations->filter(fn ($e) => $e->date_completed
@@ -353,6 +374,147 @@ class ElevationConfigurationMatcher
             $elevations->each->delete();
             $config->update(['work_order_id' => null, 'archived' => false, 'archived_at' => null]);
         });
+    }
+
+    /**
+     * Pre-release: the opening's Door rows go on the work order its doors are released on, ready
+     * for production (stages seeded). On the job's holding work order these are the only rows it
+     * gets; on a real work order the usual sync fills in whatever is missing.
+     *
+     * @return Collection<int, FdWoElevation>
+     */
+    public function createPreReleaseElevations(DoorFrameConfiguration $config, FdWorkOrder $workOrder): Collection
+    {
+        if (! $workOrder->is_pre_release) {
+            return $this->syncElevationsForConfiguration($config)['created'];
+        }
+
+        $doorTypeId = FdElevationType::where('name', 'Door')->value('id');
+        if (! $doorTypeId) {
+            return collect();
+        }
+        $existing = FdWoElevation::where('door_frame_configuration_id', $config->id)->where('work_order_id', $workOrder->id)
+            ->pluck('elevation_tag')->all();
+
+        $rows = collect();
+        foreach ($config->desiredElevationLines() as $line) {
+            if ($line['type'] !== 'Door' || in_array($line['tag'], $existing, true)) {
+                continue;
+            }
+            $rows->push($this->createElevationRow($workOrder, [
+                'elevation_tag' => $line['tag'],
+                'elevation_type_id' => $doorTypeId,
+                'door_frame_configuration_id' => $config->id,
+            ]));
+        }
+
+        return $rows;
+    }
+
+    /**
+     * Moves a pre-released opening from the job's holding work order onto the real work order now
+     * issued for it. Its Door rows move across with their stage progress (and onto that work
+     * order's draft shipment); its Frame row is taken from the work order's schedule when one was
+     * already entered there, else created. A row the work order already had for one of the doors
+     * gives way to the moved one when no work has been logged on it.
+     *
+     * @return Collection<int, FdWoElevation> the rows now on the work order for this opening
+     */
+    public function assignPreRelease(DoorFrameConfiguration $config, FdWorkOrder $target): Collection
+    {
+        $holding = $config->workOrder;
+        if ($config->status !== 'pre_released' || ! $holding?->is_pre_release) {
+            throw new \RuntimeException('Only pre-released doors waiting for their work order can be assigned to one.');
+        }
+        if ($target->is_pre_release) {
+            throw new \RuntimeException('Choose the work order issued for this opening, not a pre-release one.');
+        }
+        if ($target->business_job_id !== $config->business_job_id) {
+            throw new \RuntimeException('This opening belongs to a different job.');
+        }
+        if ($target->status === 'complete' || $target->archived) {
+            throw new \RuntimeException('That work order is complete or archived.');
+        }
+
+        return DB::transaction(function () use ($config, $holding, $target) {
+            $moving = FdWoElevation::where('door_frame_configuration_id', $config->id)->where('work_order_id', $holding->id)
+                ->with(['elevationType', 'stages'])->get();
+            $wanted = collect($config->desiredElevationLines())->map(fn ($l) => $l['type'].'|'.$l['tag'])->all();
+
+            // Rows the target already lists for this opening, typed in or imported before the assignment.
+            $present = FdWoElevation::where('work_order_id', $target->id)->with(['elevationType', 'stages'])->get()
+                ->filter(fn ($e) => in_array($e->elevationType?->name.'|'.$e->elevation_tag, $wanted, true)
+                    && in_array($e->door_frame_configuration_id, [null, $config->id], true));
+
+            foreach ($moving as $row) {
+                $twin = $present->first(fn ($e) => $e->elevation_type_id === $row->elevation_type_id && $e->elevation_tag === $row->elevation_tag);
+                if ($twin) {
+                    if (! $this->hasProgress($twin)) {
+                        $twin->delete();
+                    } elseif (! $this->hasProgress($row)) {
+                        $row->delete(); // keep the target's row, which has the work on it
+
+                        continue;
+                    } else {
+                        throw new \RuntimeException("{$row->elevation_tag} has work logged on both the pre-release and the target work order — clear one before assigning.");
+                    }
+                }
+                $row->update(['work_order_id' => $target->id]);
+                try {
+                    app(\App\Services\Shipping\WorkOrderShipmentService::class)->attachElevation($row);
+                } catch (\Throwable $e) {
+                    \Illuminate\Support\Facades\Log::warning('Failed to attach moved pre-release door to draft shipment', ['elevation_id' => $row->id, 'message' => $e->getMessage()]);
+                }
+            }
+
+            // The rest of the opening's rows already entered on the target (its frame) are taken over.
+            $present->filter(fn ($e) => $e->door_frame_configuration_id === null && FdWoElevation::whereKey($e->id)->exists())
+                ->each(fn ($e) => $e->update(['door_frame_configuration_id' => $config->id]));
+
+            $config->update(['work_order_id' => $target->id]);
+            $config->setRelation('workOrder', $target);
+            $this->syncElevationsForConfiguration($config);
+
+            return FdWoElevation::where('door_frame_configuration_id', $config->id)->where('work_order_id', $target->id)->get();
+        });
+    }
+
+    /**
+     * Reverses assignPreRelease(): a pre-released opening goes back to the job's holding work order
+     * (e.g. it was assigned to the wrong one). The Door rows move back with their progress; the
+     * other rows it got on the work order are removed, refused once work is logged on any of them.
+     */
+    public function returnToPreRelease(DoorFrameConfiguration $config): void
+    {
+        $holding = $config->preReleaseWorkOrder;
+        if (! $holding?->is_pre_release || $config->status !== 'pre_released') {
+            throw new \RuntimeException('Only pre-released doors can go back to the pre-release work order.');
+        }
+
+        $rows = FdWoElevation::where('door_frame_configuration_id', $config->id)->where('work_order_id', $config->work_order_id)
+            ->with(['elevationType', 'stages'])->get();
+        [$doors, $others] = $rows->partition(fn ($e) => $e->elevationType?->name === 'Door');
+        $started = $others->filter(fn ($e) => $this->hasProgress($e));
+        if ($started->isNotEmpty()) {
+            throw new \RuntimeException('Production has started on '.$started->pluck('elevation_tag')->unique()->implode(', ')." — it can't be moved off this work order.");
+        }
+
+        DB::transaction(function () use ($config, $holding, $doors, $others) {
+            $others->each->delete();
+            $drafts = \App\Models\Shipment::where('work_order_id', $config->work_order_id)->where('status', 'draft')->get();
+            foreach ($doors as $row) {
+                $drafts->each(fn ($shipment) => $shipment->elevations()->detach($row->id));
+                $row->update(['work_order_id' => $holding->id]);
+            }
+            $config->update(['work_order_id' => $holding->id, 'archived' => false, 'archived_at' => null]);
+            $config->setRelation('workOrder', $holding);
+        });
+    }
+
+    private function hasProgress(FdWoElevation $elevation): bool
+    {
+        return (bool) $elevation->date_completed
+            || $elevation->stages->contains(fn ($s) => in_array($s->status, ['in_progress', 'complete', 'blocked'], true));
     }
 
     /**

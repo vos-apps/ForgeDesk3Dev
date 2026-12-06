@@ -29,6 +29,13 @@ class FdWorkOrder extends Model
         parent::boot();
 
         static::created(function (FdWorkOrder $wo) {
+            // A job's pre-release holding work order only carries pre-released door rows: no job steps, no shipment.
+            if ($wo->is_pre_release) {
+                $wo->refreshPhase(log: false); // nothing to wait for: active
+
+                return;
+            }
+
             // Steps come from the admin-managed templates; later template edits don't touch existing work orders.
             $templates = FdJobStepTemplate::where('active', true)->orderBy('sort_order')->orderBy('id')->get();
             $needsPe = (bool) $wo->businessJob?->requiresPeReview();
@@ -59,7 +66,7 @@ class FdWorkOrder extends Model
         'business_job_id', 'release_number', 'release_code', 'date_issued', 'due_date',
         'planned_start_date', 'planned_completion_date', 'planned_start_quarter', 'planned_completion_quarter',
         'material_delivery', 'estimated_minutes_override', 'notes', 'archived', 'priority', 'priority_locked',
-        'status', 'completed_at', 'completed_by_user_id', 'completion_email_sent_at',
+        'status', 'completed_at', 'completed_by_user_id', 'completion_email_sent_at', 'is_pre_release',
     ];
 
     protected $casts = [
@@ -68,11 +75,53 @@ class FdWorkOrder extends Model
         'planned_start_date' => 'date',
         'planned_completion_date' => 'date',
         'archived' => 'boolean',
+        'is_pre_release' => 'boolean',
         'priority_locked' => 'boolean',
         'estimated_minutes_override' => 'integer',
         'completed_at' => 'datetime',
         'completion_email_sent_at' => 'datetime',
     ];
+
+    /** The number given to a job's pre-release holding work order ("WO PRE"). */
+    public const PRE_RELEASE_CODE = 'PRE';
+
+    /**
+     * The job's open pre-release holding work order — where doors released ahead of their real work
+     * order are tracked (stages, CutFlow list, labels) until that work order exists — created on first
+     * use. A completed or archived one is left alone and a fresh one ("WO PRE 2", …) is started.
+     */
+    public static function preReleaseFor(int $businessJobId): self
+    {
+        $open = static::where('business_job_id', $businessJobId)->where('is_pre_release', true)
+            ->where('archived', false)->where('status', '!=', 'complete')->orderBy('id')->first();
+        if ($open) {
+            return $open;
+        }
+
+        $code = self::PRE_RELEASE_CODE;
+        for ($n = 2; static::numberTaken($businessJobId, $code); $n++) {
+            $code = self::PRE_RELEASE_CODE.' '.$n;
+        }
+
+        $wo = static::create([
+            'business_job_id' => $businessJobId,
+            'release_number' => (int) static::where('business_job_id', $businessJobId)->max('release_number') + 1,
+            'release_code' => $code,
+            'date_issued' => now()->toDateString(),
+            'notes' => 'Holds doors pre-released ahead of their work order. Assign each opening to its work order once it is issued.',
+            'priority' => (int) static::where('archived', false)->max('priority') + 1,
+            'is_pre_release' => true,
+        ]);
+        static::resequencePriorities();
+
+        return $wo;
+    }
+
+    /** Real work orders only — not a job's pre-release holding work order. */
+    public function scopeNotPreRelease($query)
+    {
+        return $query->where('is_pre_release', false);
+    }
 
     /**
      * A complete or archived work order archives its door/frame configurations (off the configurator, label

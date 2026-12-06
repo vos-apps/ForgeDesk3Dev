@@ -739,6 +739,9 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::post('/door-frame-configurations/{id}/unreserve', [DoorFrameConfigurationController::class, 'unreserveConfiguration'])->middleware('permission:configurator.release');
         Route::get('/door-frame-configurations/{id}/release-preflight', [DoorFrameConfigurationController::class, 'releasePreflight'])->middleware('permission:configurator.view');
         Route::post('/door-frame-configurations/{id}/release', [DoorFrameConfigurationController::class, 'release'])->middleware('permission:configurator.release');
+        Route::post('/door-frame-configurations/{id}/pre-release', [DoorFrameConfigurationController::class, 'preRelease'])->middleware('permission:configurator.release');
+        Route::post('/door-frame-configurations/{id}/undo-pre-release', [DoorFrameConfigurationController::class, 'undoPreRelease'])->middleware('permission:configurator.release');
+        Route::post('/door-frame-configurations/{id}/assign-work-order', [DoorFrameConfigurationController::class, 'assignWorkOrder'])->middleware('permission:configurator.release');
         Route::post('/door-frame-configurations/{id}/cut-release', [DoorFrameConfigurationController::class, 'cutRelease'])->middleware('permission:configurator.release');
         Route::put('/door-frame-configurations/{id}/cutflow-options', [DoorFrameConfigurationController::class, 'updateCutflowOptions'])->middleware('permission:configurator.release');
         Route::post('/door-frame-configurations/{id}/unrelease', [DoorFrameConfigurationController::class, 'unrelease'])->middleware('permission:configurator.release');

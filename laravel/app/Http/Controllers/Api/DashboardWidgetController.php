@@ -454,7 +454,7 @@ class DashboardWidgetController extends Controller
     /** Recently updated, non-archived configurations. */
     public function configuratorRecent(Request $request)
     {
-        $badge = ['draft' => 'bg-secondary-lt', 'reserved' => 'bg-blue-lt', 'released' => 'bg-azure-lt', 'in_progress' => 'bg-yellow-lt',
+        $badge = ['draft' => 'bg-secondary-lt', 'reserved' => 'bg-blue-lt', 'pre_released' => 'bg-cyan-lt', 'cut_released' => 'bg-teal-lt', 'released' => 'bg-azure-lt', 'in_progress' => 'bg-yellow-lt',
             'completed' => 'bg-green-lt', 'on_hold' => 'bg-orange-lt', 'cancelled' => 'bg-red-lt'];
 
         $items = DoorFrameConfiguration::notArchived()

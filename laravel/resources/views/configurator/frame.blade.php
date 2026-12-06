@@ -71,6 +71,8 @@
                   <option value="">All statuses</option>
                   <option value="draft">Draft</option>
                   <option value="reserved">Reserved</option>
+                  <option value="pre_released">Pre-released (doors)</option>
+                  <option value="awaiting_wo">Pre-released, awaiting WO</option>
                   <option value="cut_released">Cut released</option>
                   <option value="released">Released</option>
                   <option value="in_progress">In progress</option>
@@ -109,6 +111,10 @@
                 <span class="badge" id="fb-status-badge"></span>
                 <button class="btn btn-outline-secondary" id="fb-cost-btn" onclick="fbOpenCost()" data-permission="pricing.view" title="Material cost from the BOM and each item's net price"><i class="ti ti-currency-dollar me-1"></i>Cost</button>
                 <button class="btn btn-success" id="fb-release-btn" onclick="fbOpenRelease('full')" data-permission="configurator.release"><i class="ti ti-lock me-1"></i>Release&hellip;</button>
+                <div class="dropdown" id="fb-assign-wrap" style="display:none" data-permission="configurator.release">
+                  <button type="button" class="btn btn-primary dropdown-toggle" data-bs-toggle="dropdown" aria-expanded="false" title="Move the pre-released doors onto the work order issued for this opening"><i class="ti ti-arrow-right me-1"></i>Assign to WO</button>
+                  <div class="dropdown-menu dropdown-menu-end" id="fb-assign-menu"></div>
+                </div>
                 <button class="btn btn-outline-danger" id="fb-unrelease-btn" onclick="fbUnrelease()" style="display:none" data-permission="configurator.release"><i class="ti ti-lock-open me-1"></i>Un-release</button>
                 <div class="dropdown">
                   <button type="button" class="btn dropdown-toggle" data-bs-toggle="dropdown" aria-expanded="false">More</button>
@@ -116,6 +122,8 @@
                     <button type="button" class="dropdown-item" id="fb-reserve-toggle-btn" onclick="fbToggleReserve()" style="display:none" data-permission="configurator.release"><i class="ti ti-bookmark me-2"></i>Reserve</button>
                     <button type="button" class="dropdown-item" id="fb-material-btn" onclick="fbOpenMaterial()" style="display:none" data-permission="configurator.view" title="Preview the stock this draft would consume before reserving"><i class="ti ti-list-details me-2"></i>Material</button>
                     <button type="button" class="dropdown-item" id="fb-reserve-btn" onclick="fbCreateReservation()" style="display:none" data-permission="configurator.release"><i class="ti ti-package me-2"></i>Create Reservation</button>
+                    <button type="button" class="dropdown-item" id="fb-prerelease-btn" onclick="fbOpenRelease('pre')" style="display:none" data-permission="configurator.release" title="Release only the doors to the shop ahead of the work order; the frame stays editable"><i class="ti ti-door-enter me-2"></i>Pre-release doors&hellip;</button>
+                    <button type="button" class="dropdown-item" id="fb-undo-prerelease-btn" onclick="fbUndoPreRelease()" style="display:none" data-permission="configurator.release"><i class="ti ti-arrow-back-up me-2"></i>Undo pre-release</button>
                     <button type="button" class="dropdown-item" id="fb-cutrelease-btn" onclick="fbOpenRelease('cut')" style="display:none" data-permission="configurator.release" title="Send the cut list to CutFlow now; hardware stays editable"><i class="ti ti-cut me-2"></i>Release to CutFlow&hellip;</button>
                     <div class="dropdown-divider"></div>
                     <button type="button" class="dropdown-item" id="fb-edit-btn" onclick="fbOpenEditModal()" data-permission="configurator.edit"><i class="ti ti-pencil me-2"></i>Edit Details</button>
@@ -1881,6 +1889,7 @@ async function fbLoadList() {
 
 function fbStatusBadgeClass(status) {
   if (status === 'reserved') return 'bg-blue-lt';
+  if (status === 'pre_released') return 'bg-cyan-lt';
   if (status === 'cut_released') return 'bg-teal-lt';
   if (status === 'released' || status === 'in_progress' || status === 'completed') return 'bg-green-lt';
   return 'bg-yellow-lt';
@@ -1946,7 +1955,7 @@ function fbRenderTree() {
 
   const jobs = new Map();
   fbConfigs.forEach(c => {
-    if (status && c.status !== status) return;
+    if (status === 'awaiting_wo' ? !c.awaiting_work_order : (status && c.status !== status)) return;
     const jobHit = fdSearch.match(q, c.job_number, c.job_name);
     const entryHit = jobHit || fdSearch.match(q, c.door_tags, c.scope_label, c.work_order_release_token);
     if (!entryHit) return;
@@ -2052,8 +2061,23 @@ function fbRenderDetail() {
     reserveToggleBtn.innerHTML = '<i class="ti ti-bookmark me-2"></i>Reserve';
   }
   const isCutReleased = c.status === 'cut_released';
-  document.getElementById('fb-release-btn').style.display = ((isDraftOrReserved || isCutReleased) && c.is_complete) ? '' : 'none';
-  document.getElementById('fb-cutrelease-btn').style.display = (isDraftOrReserved && c.is_complete) ? '' : 'none';
+  const isPreReleased = c.status === 'pre_released';
+  const awaiting = !!c.awaiting_work_order;
+  const hasDoors = ['door_and_frame', 'door_only'].includes(c.job_scope);
+  document.getElementById('fb-release-btn').style.display = ((isDraftOrReserved || isCutReleased || (isPreReleased && !awaiting)) && c.is_complete) ? '' : 'none';
+  document.getElementById('fb-cutrelease-btn').style.display = ((isDraftOrReserved || (isPreReleased && !awaiting && ['door_and_frame', 'frame_only'].includes(c.job_scope))) && c.is_complete) ? '' : 'none';
+  document.getElementById('fb-prerelease-btn').style.display = (isDraftOrReserved && hasDoors) ? '' : 'none';
+  const undoPre = document.getElementById('fb-undo-prerelease-btn');
+  undoPre.style.display = isPreReleased ? '' : 'none';
+  undoPre.disabled = !!c.pre_release_doors_cut;
+  undoPre.title = c.pre_release_doors_cut ? 'The doors have been cut — the pre-release can no longer be undone.' : 'Unlock the doors and hardware again (before any work on them)';
+  document.getElementById('fb-assign-wrap').style.display = awaiting ? '' : 'none';
+  if (awaiting) {
+    const wos = c.assignable_work_orders || [];
+    document.getElementById('fb-assign-menu').innerHTML = wos.length
+      ? wos.map(w => `<button type="button" class="dropdown-item" onclick="fbAssignWorkOrder(${w.id}, '${esc(w.release_token)}')">${esc(w.release_token)}</button>`).join('')
+      : '<span class="dropdown-item-text text-muted small">No open work orders on this job yet.</span>';
+  }
   document.getElementById('fb-reserve-btn').style.display = (c.status === 'released' && !c.job_reservation) ? '' : 'none';
   const unreleaseBtn = document.getElementById('fb-unrelease-btn');
   unreleaseBtn.style.display = (c.status === 'released' || isCutReleased) ? '' : 'none';
@@ -2066,6 +2090,12 @@ function fbRenderDetail() {
     ? `<div class="alert alert-warning mb-0"><strong>Incomplete:</strong> ${c.validation_errors.map(esc).join(', ')}</div>` : '';
   if (c.status === 'released') {
     errBox.innerHTML += `<div class="alert alert-secondary mb-0 mt-2"><i class="ti ti-lock me-1"></i>Released and locked. ${cutStarted ? 'Cutting has started.' : 'Un-release to edit (until cutting starts).'}</div>`;
+  }
+  if (isPreReleased) {
+    const where = awaiting
+      ? `They are on <strong>${esc(c.work_order?.release_token || 'the pre-release work order')}</strong> until you assign this opening to its work order (<em>Assign to WO</em>, or attach it from the work order's Door Schedule).`
+      : `Then release the opening as usual once the frame is final — only the frame is sent to CutFlow then.`;
+    errBox.innerHTML += `<div class="alert alert-info mb-0 mt-2"><i class="ti ti-door-enter me-1"></i><strong>Doors pre-released</strong>${c.doors_pre_released_at ? ' ' + esc(c.doors_pre_released_at.slice(0, 10)) : ''}. The opening sizes, door and hardware are locked; <strong>the frame is still editable</strong>. ${c.cutflow_include_door ? 'Door cuts went to CutFlow' + (c.pre_release_work_order ? ' on ' + esc(c.pre_release_work_order.release_token) : '') + '.' : 'Door cuts were withheld from CutFlow.'} ${where}</div>`;
   }
   if (isCutReleased) {
     errBox.innerHTML += `<div class="alert alert-info mb-0 mt-2"><i class="ti ti-cut me-1"></i>Released to CutFlow. The opening, frame and door are locked; <strong>hardware is still editable</strong> until the full release. ${fbCutflowSentText(c)}${cutStarted ? '' : ' <a href="#" onclick="fbOpenRelease(\'options\'); return false;">Change what is sent</a>'}</div>`;
@@ -2101,7 +2131,9 @@ function fbRenderDetail() {
   }
 
   const editable = c.can_edit;
-  document.querySelectorAll('#fb-opening-form input, #fb-opening-form select, #fb-frame-form input, #fb-frame-form select, #fb-door-form input, #fb-door-form select').forEach(el => el.disabled = !editable);
+  document.querySelectorAll('#fb-opening-form input, #fb-opening-form select, #fb-door-form input, #fb-door-form select').forEach(el => el.disabled = !editable);
+  // Pre-released doors: the frame stays editable on its own.
+  document.querySelectorAll('#fb-frame-form input, #fb-frame-form select').forEach(el => el.disabled = !c.can_edit_frame);
 
   // Opening specs. Until they're saved, a schedule-created opening starts from what the schedule said.
   const os = c.opening_specs;
@@ -3122,9 +3154,9 @@ async function fbOpenRelease(mode = 'full') {
   const c = fbSelectedDetail;
   body.textContent = 'Checking…';
   confirmBtn.disabled = true;
-  document.getElementById('fb-release-title').textContent = mode === 'cut' ? 'Release to CutFlow' : (mode === 'options' ? 'CutFlow cut lists' : 'Release to production');
-  confirmBtn.innerHTML = mode === 'cut' ? '<i class="ti ti-cut me-1"></i>Release to CutFlow'
-    : (mode === 'options' ? '<i class="ti ti-check me-1"></i>Save &amp; rebuild' : '<i class="ti ti-lock me-1"></i>Release &amp; lock');
+  document.getElementById('fb-release-title').textContent = { cut: 'Release to CutFlow', options: 'CutFlow cut lists', pre: 'Pre-release doors' }[mode] || 'Release to production';
+  confirmBtn.innerHTML = { cut: '<i class="ti ti-cut me-1"></i>Release to CutFlow', options: '<i class="ti ti-check me-1"></i>Save &amp; rebuild', pre: '<i class="ti ti-door-enter me-1"></i>Pre-release doors' }[mode]
+    || '<i class="ti ti-lock me-1"></i>Release &amp; lock';
   bootstrap.Modal.getOrCreateInstance(document.getElementById('fb-release-modal')).show();
 
   if (mode === 'options') {
@@ -3135,12 +3167,21 @@ async function fbOpenRelease(mode = 'full') {
   }
 
   try {
-    fbPreflight = await authenticatedFetch(`/door-frame-configurations/${fbSelectedId}/release-preflight${mode === 'cut' ? '?mode=cut' : ''}`);
+    fbPreflight = await authenticatedFetch(`/door-frame-configurations/${fbSelectedId}/release-preflight${mode === 'full' ? '' : '?mode=' + mode}`);
   } catch (err) { body.innerHTML = `<div class="alert alert-danger">${esc(err.message)}</div>`; return; }
 
   const p = fbPreflight;
   const list = (items, cls) => items.length ? `<div class="alert alert-${cls}"><ul class="mb-0 ps-3">${items.map(i => `<li>${esc(i)}</li>`).join('')}</ul></div>` : '';
-  const intro = mode === 'cut'
+  const preSent = c.doors_pre_released_at ? `<p class="text-muted">The doors were pre-released; ${c.cutflow_include_door ? 'their cuts are already in CutFlow' : 'their cuts were withheld'}. Only the frame is sent now.</p>` : '';
+  const intro = mode === 'pre'
+    ? `<p>Releases <strong>only the doors</strong> to the shop ahead of the work order, so they can be cut, prepped and have hardware applied. The opening sizes, door and hardware <strong>lock</strong>; <strong>the frame stays editable</strong> until the normal release.</p>
+       <div class="mb-3"><label class="form-check"><input class="form-check-input" type="checkbox" id="fb-pre-cut-door" ${c.cutflow_include_door ? 'checked' : ''}><span class="form-check-label">Send the door cut list to CutFlow</span></label>
+       <div class="form-text">Uncheck for precut doors that only need prep and hardware.</div></div>`
+    : mode === 'cut' && c.doors_pre_released_at
+    ? `<p>Sends this opening's frame cut list to CutFlow so cutting can start. The frame <strong>locks</strong>.</p>${preSent}`
+    : mode === 'full' && c.doors_pre_released_at && c.status !== 'cut_released'
+    ? `<p>Releasing <strong>locks</strong> this opening and sends the frame's extrusions to the cut list.</p>${preSent}${['door_and_frame', 'frame_only'].includes(c.job_scope) ? `<label class="form-check mb-3"><input class="form-check-input fb-cf-flag" type="checkbox" id="fb-cf-frame" ${c.cutflow_include_frame ? 'checked' : ''}><span class="form-check-label">Send the frame cut list to CutFlow</span></label>` : ''}`
+    : mode === 'cut'
     ? `<p>Sends this opening's cut list to CutFlow so cutting can start. The opening, frame and door <strong>lock</strong>; <strong>hardware stays editable</strong> until you do the full release.</p>${fbCutflowCheckboxesHtml(c)}`
     : `<p>Releasing <strong>locks</strong> this opening, sends its extrusions to the cut list. Inventory is only held if this opening was <strong>Reserved</strong> first — release does not reserve on its own.</p>${c.status === 'cut_released' ? `<p class="text-muted">${esc(fbCutflowSentText(c))}</p>` : fbCutflowCheckboxesHtml(c, true)}`;
   body.innerHTML =
@@ -3166,11 +3207,10 @@ function fbReleaseCheck() {
 async function fbConfirmRelease() {
   const payload = {};
   document.querySelectorAll('.fb-rel-confirm').forEach(b => { payload[b.dataset.key] = b.checked; });
-  if (document.getElementById('fb-cf-frame')) {
-    payload.cutflow_include_frame = document.getElementById('fb-cf-frame').checked;
-    payload.cutflow_include_door = document.getElementById('fb-cf-door').checked;
-  }
-  const path = { full: 'release', cut: 'cut-release', options: 'cutflow-options' }[fbReleaseMode];
+  if (document.getElementById('fb-cf-frame')) payload.cutflow_include_frame = document.getElementById('fb-cf-frame').checked;
+  if (document.getElementById('fb-cf-door')) payload.cutflow_include_door = document.getElementById('fb-cf-door').checked;
+  if (document.getElementById('fb-pre-cut-door')) payload.cutflow_include_door = document.getElementById('fb-pre-cut-door').checked;
+  const path = { full: 'release', cut: 'cut-release', options: 'cutflow-options', pre: 'pre-release' }[fbReleaseMode];
   const method = fbReleaseMode === 'options' ? 'PUT' : 'POST';
   const discard = !!(fbSelectedDetail.cut_list && fbSelectedDetail.cut_list.diverged);
   if (fbReleaseMode === 'options') {
@@ -3178,9 +3218,10 @@ async function fbConfirmRelease() {
     payload.confirm_discard_cut_edits = discard;
   }
   try {
-    await authenticatedFetch(`/door-frame-configurations/${fbSelectedId}/${path}`, { method, body: JSON.stringify(payload) });
+    const res = await authenticatedFetch(`/door-frame-configurations/${fbSelectedId}/${path}`, { method, body: JSON.stringify(payload) });
     bootstrap.Modal.getInstance(document.getElementById('fb-release-modal')).hide();
-    showNotification({ full: 'Configuration released and locked', cut: 'Released to CutFlow — hardware is still editable', options: 'CutFlow cut lists updated' }[fbReleaseMode], 'success');
+    showNotification(fbReleaseMode === 'pre' ? (res.message || 'Doors pre-released')
+      : { full: 'Configuration released and locked', cut: 'Released to CutFlow', options: 'CutFlow cut lists updated' }[fbReleaseMode], 'success');
     await fbLoadList();
     await fbLoadDetail();
   } catch (err) { showNotification(err.message, 'danger'); }
@@ -3188,12 +3229,34 @@ async function fbConfirmRelease() {
 
 async function fbUnrelease() {
   const diverged = fbSelectedDetail.cut_list && fbSelectedDetail.cut_list.diverged;
-  const msg = 'Un-release this opening? It becomes fully editable again (still reserved) and its generated cut-list lines are rebuilt.'
+  const msg = (fbSelectedDetail.doors_pre_released_at
+      ? 'Un-release this opening? It goes back to pre-released: the frame becomes editable again, the doors stay locked, and the frame\'s cut-list lines are rebuilt.'
+      : 'Un-release this opening? It becomes fully editable again (still reserved) and its generated cut-list lines are rebuilt.')
     + (diverged ? '\n\nThe work order\'s cut list has hand edits — rebuilding discards edits to the generated lines.' : '');
   if (!confirm(msg)) return;
   try {
     await authenticatedFetch(`/door-frame-configurations/${fbSelectedId}/unrelease`, { method: 'POST', body: JSON.stringify({ confirm_discard_cut_edits: !!diverged }) });
-    showNotification('Configuration is editable again (reserved)', 'success');
+    showNotification(fbSelectedDetail.doors_pre_released_at ? 'Back to pre-released — the frame is editable again' : 'Configuration is editable again (reserved)', 'success');
+    await fbLoadList();
+    await fbLoadDetail();
+  } catch (err) { showNotification(err.message, 'danger'); }
+}
+
+async function fbUndoPreRelease() {
+  if (!confirm('Undo the pre-release? The doors and hardware become editable again, their rows on the pre-release work order are removed and their lines come off the CutFlow list.')) return;
+  try {
+    await authenticatedFetch(`/door-frame-configurations/${fbSelectedId}/undo-pre-release`, { method: 'POST' });
+    showNotification('Pre-release undone', 'success');
+    await fbLoadList();
+    await fbLoadDetail();
+  } catch (err) { showNotification(err.message, 'danger'); }
+}
+
+async function fbAssignWorkOrder(workOrderId, label) {
+  if (!confirm(`Move these pre-released doors onto ${label}? Their production progress moves with them, and the opening's frame row is added there.`)) return;
+  try {
+    const res = await authenticatedFetch(`/door-frame-configurations/${fbSelectedId}/assign-work-order`, { method: 'POST', body: JSON.stringify({ work_order_id: workOrderId }) });
+    showNotification(res.message || `Assigned to ${label}`, 'success');
     await fbLoadList();
     await fbLoadDetail();
   } catch (err) { showNotification(err.message, 'danger'); }
