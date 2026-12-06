@@ -119,6 +119,7 @@ Route::prefix('v1')->group(function () {
     Route::post('/shop/elevations/{elevation}/label', [\App\Http\Controllers\Api\DoorLabelController::class, 'printElevation'])->middleware('throttle:30,1');
     Route::patch('/shop/elevations/{id}/complete-stages', [\App\Http\Controllers\Api\ShopFloorController::class, 'bulkCompleteStages'])->middleware('throttle:120,1');
     Route::patch('/shop/work-orders/{id}/stages/bulk-complete', [\App\Http\Controllers\Api\ShopFloorController::class, 'bulkCompleteWoStage'])->middleware('throttle:120,1');
+    Route::post('/shop/undo', [\App\Http\Controllers\Api\ShopFloorController::class, 'undo'])->middleware('throttle:120,1');
     // ─────────────────────────────────────────────────────────────────────────
 
     // Photo links inside shipment report PDFs: a click from a PDF viewer carries no session, so these are

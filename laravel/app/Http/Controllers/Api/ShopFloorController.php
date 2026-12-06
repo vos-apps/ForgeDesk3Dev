@@ -13,9 +13,11 @@ use App\Services\KioskToken;
 use App\Services\StageGateService;
 use App\Services\StageOverrideResolver;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 
 class ShopFloorController extends Controller
@@ -102,6 +104,7 @@ class ShopFloorController extends Controller
         );
 
         try {
+            $before = [$this->undoSnapshot($stage, $stage->elevation)];
             $stage->status = $next;
             if ($next === 'in_progress') {
                 $stage->started_at = now();
@@ -117,7 +120,7 @@ class ShopFloorController extends Controller
             }
             $stage->save();
 
-            return response()->json(['status' => $next]);
+            return response()->json(['status' => $next, 'undo_token' => $this->rememberUndo($before, $next)]);
         } catch (\Exception $e) {
             Log::error('ShopFloorController@cycleStage failed', ['id' => $id, 'message' => $e->getMessage()]);
 
@@ -189,8 +192,9 @@ class ShopFloorController extends Controller
 
         try {
             $updated = 0;
+            $before = [];
 
-            DB::transaction(function () use ($elevation, $resolution, $fabUserId, &$updated) {
+            DB::transaction(function () use ($elevation, $resolution, $fabUserId, &$updated, &$before) {
                 // Complete in order so each stage's blocking predecessors are
                 // already terminal by the time we reach it. A 'blocked'/'on_hold'
                 // predecessor is skipped by this sweep, so a later stage that
@@ -207,6 +211,7 @@ class ShopFloorController extends Controller
                         $this->overrides->stageLogger($stage, $resolution),
                     );
 
+                    $before[] = $this->undoSnapshot($stage, $elevation);
                     $stage->status = 'complete';
                     $stage->completed_at = now();
                     $stage->completed_by_id = $fabUserId;
@@ -215,7 +220,7 @@ class ShopFloorController extends Controller
                 }
             });
 
-            return response()->json(['updated' => $updated]);
+            return response()->json(['updated' => $updated, 'undo_token' => $this->rememberUndo($before, 'complete')]);
         } catch (StageGatedException $e) {
             return $e->render();
         } catch (\Exception $e) {
@@ -231,7 +236,8 @@ class ShopFloorController extends Controller
      * WorkOrderStageController@bulkComplete, including closing any elevation whose
      * last outstanding stage this sweep completes.
      *
-     * Body: { stage_name, fab_user_id?, override? }
+     * Body: { stage_name, fab_user_id?, override?, today? } — today is the tablet's
+     * local date; the server runs in UTC, which is already tomorrow in the evening.
      */
     public function bulkCompleteWoStage(Request $request, int $id)
     {
@@ -239,6 +245,7 @@ class ShopFloorController extends Controller
             'stage_name' => 'required|string|max:255',
             'fab_user_id' => 'nullable|integer|exists:fd_users,id',
             'override' => 'sometimes|boolean',
+            'today' => 'sometimes|date_format:Y-m-d',
         ]);
 
         $wo = FdWorkOrder::with('elevations.stages')->findOrFail($id);
@@ -246,12 +253,14 @@ class ShopFloorController extends Controller
         $actor = $resolution['actor_label'] ?: 'Shop floor';
         $fabUserId = $data['fab_user_id'] ?? null;
         $target = mb_strtolower($data['stage_name']);
+        $today = $data['today'] ?? now()->toDateString();
 
         try {
             $updated = 0;
             $elevationsClosed = 0;
+            $before = [];
 
-            DB::transaction(function () use ($wo, $target, $fabUserId, $resolution, $actor, &$updated, &$elevationsClosed) {
+            DB::transaction(function () use ($wo, $target, $fabUserId, $resolution, $actor, $today, &$updated, &$elevationsClosed, &$before) {
                 foreach ($wo->elevations as $elevation) {
                     $stages = $elevation->stages
                         ->filter(fn ($s) => mb_strtolower($s->name) === $target)
@@ -266,6 +275,7 @@ class ShopFloorController extends Controller
                             $this->overrides->stageLogger($stage, $resolution),
                         );
 
+                        $before[] = $this->undoSnapshot($stage, $elevation);
                         $stage->status = 'complete';
                         $stage->completed_at = now();
                         $stage->completed_by_id = $fabUserId;
@@ -286,7 +296,7 @@ class ShopFloorController extends Controller
                         fn ($s) => in_array($s->status, ['complete', 'not_required'], true)
                     );
                     if ($allTerminal && ! $elevation->date_completed) {
-                        $elevation->date_completed = now()->toDateString();
+                        $elevation->date_completed = $today;
                         $elevation->completed_by_id = $fabUserId;
                         $elevation->save();
                         $elevationsClosed++;
@@ -302,6 +312,7 @@ class ShopFloorController extends Controller
             return response()->json([
                 'updated' => $updated,
                 'elevations_completed' => $elevationsClosed,
+                'undo_token' => $this->rememberUndo($before, 'complete'),
             ]);
         } catch (StageGatedException $e) {
             return $e->render();
@@ -310,6 +321,94 @@ class ShopFloorController extends Controller
 
             return response()->json(['error' => 'Failed to complete stages'], 500);
         }
+    }
+
+    /**
+     * Put stages back exactly as they were before a kiosk change. The token comes
+     * from that change's response, works once and expires, so this public route
+     * can only reverse something the same tablet just did. Stages someone has
+     * changed since are left alone.
+     *
+     * Body: { token, fab_user_id? }
+     */
+    public function undo(Request $request)
+    {
+        $data = $request->validate([
+            'token' => 'required|string|max:64',
+            'fab_user_id' => 'nullable|integer|exists:fd_users,id',
+        ]);
+
+        $undo = Cache::pull('shop-undo:'.$data['token']);
+        if (! $undo) {
+            return response()->json(['message' => 'Too late to undo that change.'], 409);
+        }
+
+        $fabUserId = $data['fab_user_id'] ?? null;
+        $restored = 0;
+        $reopened = 0;
+
+        DB::transaction(function () use ($undo, $fabUserId, &$restored, &$reopened) {
+            $stages = FdWoStage::whereIn('id', array_column($undo['stages'], 'id'))->lockForUpdate()->get()->keyBy('id');
+            $reopen = [];
+
+            foreach ($undo['stages'] as $was) {
+                $stage = $stages->get($was['id']);
+                if (! $stage || $stage->status !== $undo['to']) {
+                    continue;
+                }
+
+                $stage->forceFill($was['attributes'])->save();
+                FdStageLog::create([
+                    'stage_id' => $stage->id,
+                    'user_id' => $fabUserId,
+                    'message' => "Undone from the shop floor: {$undo['to']} back to {$stage->status}",
+                ]);
+                $restored++;
+
+                // An elevation closed on the back of this change can't stay closed with open work.
+                if ($was['elevation_open'] && ! in_array($stage->status, ['complete', 'not_required'], true)) {
+                    $reopen[] = $stage->elevation_id;
+                }
+            }
+
+            $reopened = FdWoElevation::whereIn('id', $reopen)->whereNotNull('date_completed')
+                ->update(['date_completed' => null, 'completed_by_id' => null]);
+        });
+
+        if (! $restored) {
+            return response()->json(['message' => 'Someone has changed this since, so it was not undone.'], 409);
+        }
+        if ($reopened) {
+            FdWorkOrder::resequencePriorities();
+        }
+
+        return response()->json(['restored' => $restored]);
+    }
+
+    private function undoSnapshot(FdWoStage $stage, ?FdWoElevation $elevation): array
+    {
+        return [
+            'id' => $stage->id,
+            'elevation_open' => $elevation !== null && $elevation->date_completed === null,
+            'attributes' => [
+                'status' => $stage->status,
+                'started_at' => $stage->getRawOriginal('started_at'),
+                'completed_at' => $stage->getRawOriginal('completed_at'),
+                'completed_by_id' => $stage->completed_by_id,
+            ],
+        ];
+    }
+
+    private function rememberUndo(array $stages, string $to): ?string
+    {
+        if (! $stages) {
+            return null;
+        }
+
+        $token = Str::random(40);
+        Cache::put("shop-undo:{$token}", ['to' => $to, 'stages' => $stages], now()->addMinutes(2));
+
+        return $token;
     }
 
     /**

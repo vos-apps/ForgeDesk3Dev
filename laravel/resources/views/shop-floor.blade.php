@@ -71,7 +71,6 @@
       padding: .45rem .9rem;
       border-bottom: 2px solid var(--tblr-border-color);
       background: var(--tblr-bg-surface);
-      position: sticky; top: 0; z-index: 10; /* JS sets real top after measuring */
     }
 
     /* ── WO summary row ── */
@@ -92,18 +91,25 @@
     }
     .wo-row.expanded .wo-chevron { transform: rotate(90deg); }
 
-    /* ── Progress bar ── */
-    .sf-progress {
-      height: 6px; border-radius: var(--tblr-border-radius-sm);
-      background: var(--tblr-border-color);
-      overflow: hidden; width: 80px;
+    /* ── Progress by step ── */
+    .sf-steps { display: flex; flex-wrap: wrap; gap: .3rem; }
+    .sf-steps .sf-chip { font-size: .85rem; font-weight: 500; }
+    .sf-steps .sf-chip b { font-weight: 700; font-variant-numeric: tabular-nums; }
+
+    /* ── Connection problem / undo ── */
+    .sf-error {
+      flex: 0 0 100%; align-items: center; gap: .75rem;
+      padding: .4rem .75rem; border-radius: var(--tblr-border-radius);
+      background: var(--tblr-danger); color: var(--tblr-danger-fg); font-weight: 600;
     }
-    .sf-progress-fill {
-      height: 100%; border-radius: var(--tblr-border-radius-sm);
-      background: var(--tblr-success);
-      transition: width .3s;
+    .sf-undo {
+      position: fixed; left: 50%; bottom: 1.25rem; transform: translateX(-50%); z-index: 4500;
+      align-items: center; gap: 1rem; max-width: 92vw;
+      padding: .6rem .6rem .6rem 1.1rem; border-radius: var(--tblr-border-radius-lg);
+      background: var(--tblr-body-color); color: var(--tblr-bg-surface);
+      box-shadow: 0 8px 28px rgba(0,0,0,.35); font-weight: 500;
     }
-    .sf-progress-frac { font-size: .9rem; font-weight: 600; color: var(--tblr-body-color); white-space: nowrap; }
+    .sf-undo .btn { min-height: 2.75rem; }
 
     /* ── Expanded detail panel ── */
     .wo-detail-row { display: none; }
@@ -123,7 +129,7 @@
     .elev-block:last-child { border-bottom: none; }
     .elev-meta { min-width: 150px; padding-top: .15rem; }
     .elev-tag { font-weight: 700; font-size: .95rem; }
-    .elev-stages { display: flex; gap: .4rem; flex-wrap: wrap; align-items: center; padding-top: .1rem; }
+    .elev-stages { flex: 1 1 200px; display: flex; gap: .4rem; flex-wrap: wrap; align-items: center; padding-top: .1rem; }
 
     /* ── Stage buttons (big tap targets) ── */
     .stage-btn {
@@ -279,6 +285,12 @@
   </div>
 </div>
 
+<!-- ── Undo bar ── -->
+<div id="sf-undo" class="sf-undo" style="display:none" role="status">
+  <span id="sf-undo-text"></span>
+  <button class="btn btn-primary" onclick="sfUndo()"><i class="ti ti-arrow-back-up me-1"></i>Undo</button>
+</div>
+
 <!-- ── Header ── -->
 <div class="sf-header">
   <div class="sf-logo">Forge<span class="accent">Desk</span><span class="sub">Shop Floor</span></div>
@@ -301,6 +313,10 @@
 
 <!-- ── Filter bar ── -->
 <div class="sf-filters">
+  <div class="sf-error" id="sf-error" style="display:none" role="alert">
+    <span id="sf-error-text"></span>
+    <button class="btn btn-sm ms-auto" onclick="reload()">Try again</button>
+  </div>
   <div class="d-flex gap-1 me-2">
     <button class="pill active" id="view-all" onclick="sfSetView('all', this)">All Work Orders</button>
     <button class="pill" id="view-mine" onclick="sfSetView('mine', this)">My Work</button>
@@ -333,8 +349,7 @@
         <th style="width:110px">Work Order</th>
         <th>Job</th>
         <th class="hide-sm" style="width:130px">Assigned</th>
-        <th style="width:110px">Elevations</th>
-        <th style="width:130px">Progress</th>
+        <th style="width:42%">Progress</th>
         <th class="hide-sm" style="width:120px">Status</th>
       </tr>
     </thead>
@@ -362,6 +377,7 @@ const expandedWOs = new Set();
 let sfSearch = '';
 let sfVisibleWoIds = [];
 let sfSearchTimer = null;
+let sfLoadedAt = null;   // when the board last loaded; null until the first success
 
 // Remember the board filters on this device (kiosk reloads / tablet sleeps)
 const sfPref = {
@@ -412,10 +428,6 @@ function calibrateSticky() {
   if (!header || !filters) return;
   const hH = header.getBoundingClientRect().height;
   filters.style.top = hH + 'px';
-  const fH = filters.getBoundingClientRect().height;
-  document.querySelectorAll('.sf-table th').forEach(th => {
-    th.style.top = (hH + fH) + 'px';
-  });
 }
 // Run after fonts/layout settle, and on resize
 window.addEventListener('load',   calibrateSticky);
@@ -460,7 +472,9 @@ async function pinLogin() {
     if (!r.ok) { errEl.textContent = 'Invalid PIN. Try again.'; document.getElementById('sf-pin-input').value = ''; return; }
     sfFabUser = await r.json();
     sessionStorage.setItem('sf_fab_user', JSON.stringify(sfFabUser));
+    document.getElementById('sf-pin-input').value = '';
     sfApplySession();
+    reload();
   } catch (e) {
     errEl.textContent = 'Login failed. Try again.';
   } finally {
@@ -471,6 +485,10 @@ async function pinLogin() {
 function sfLogout() {
   sfFabUser = null;
   sessionStorage.removeItem('sf_fab_user');
+  // Never leave one person's queue up for the next to tap on
+  sfQueue = [];
+  document.getElementById('sf-myqueue').innerHTML = '';
+  sfHideUndo();
   sfApplySession();
 }
 
@@ -478,19 +496,20 @@ function sfLogout() {
 async function init() {
   sfLoadSession();
   sfApplySession();
-  const [woRes, userRes] = await Promise.all([API('/shop/work-orders'), API('/shop/fab-users')]);
-  sfWOs   = (await woRes.json()).work_orders || [];
-  sfUsers = (await userRes.json()).users      || [];
-  buildUserPills();
   if (sfPref.get('hide_done') === '1') { hideDone = true; document.getElementById('btn-hide-done').classList.add('active'); }
+  await reload();
+}
+
+async function sfLoadUsers() {
+  const users = (await sfGet('/shop/fab-users')).users || [];
+  if (!users.length) return;
+  sfUsers = users;
+  buildUserPills();
   const savedUser = sfPref.get('user');
   if (savedUser && sfUsers.some(u => String(u.id) === savedUser)) {
     const btn = document.querySelector(`.pill[data-uid="${savedUser}"]`);
     if (btn) { activeUser = savedUser; document.querySelectorAll('.pill[data-uid]').forEach(p => p.classList.remove('active')); btn.classList.add('active'); }
   }
-  document.getElementById('sf-loading').style.display  = 'none';
-  document.getElementById('sf-content').style.display  = '';
-  render();
 }
 
 // ── User pills ─────────────────────────────────────────────────────────────
@@ -541,6 +560,7 @@ function toggleHideDone(btn) {
 
 // ── Render ─────────────────────────────────────────────────────────────────
 function render() {
+  if (!sfLoadedAt) return;   // nothing loaded yet: an empty board would be a lie
   document.getElementById('sf-myqueue').style.display = 'none';
   document.getElementById('sf-content').style.display = '';
   const tbody = document.getElementById('sf-tbody');
@@ -604,19 +624,15 @@ function render() {
         </td>
         <td class="hide-sm">${priorityBadge}</td>
         <td><strong>${esc(wo.release_label)}</strong></td>
-        <td>${esc(wo.job_name)}${dueHtml}</td>
+        <td>${esc(wo.job_name)}${dueHtml}<div class="wo-due">${wo.elevations.length} elevation${wo.elevations.length !== 1 ? 's' : ''}</div></td>
         <td class="hide-sm">${assignedBadges}</td>
-        <td>${wo.elevations.length} elevation${wo.elevations.length !== 1 ? 's' : ''}</td>
         <td>
-          <div class="d-flex align-items-center gap-2">
-            <div class="sf-progress"><div class="sf-progress-fill" style="width:${pct}%"></div></div>
-            <span class="sf-progress-frac">${doneStages}/${totalStages}</span>
-          </div>
+          <div class="sf-steps">${sfStepProgress(allStages)}</div>
         </td>
         <td class="hide-sm">${chips || '<span class="text-secondary small">—</span>'}</td>
       </tr>
       <tr class="wo-detail-row${isOpen ? ' open' : ''}" id="wo-detail-${wo.id}">
-        <td colspan="8" class="wo-detail-cell">
+        <td colspan="7" class="wo-detail-cell">
           ${wo.elevations.map(e => elevBlock(e)).join('')}
         </td>
       </tr>`);
@@ -638,6 +654,25 @@ function render() {
     tbody.innerHTML = rows.join('');
   }
   calibrateSticky();
+}
+
+// "Cut 12/30" per step, in shop order. Steps marked N/R aren't counted.
+function sfStepProgress(stages) {
+  const steps = new Map();
+  stages.forEach(s => {
+    if (s.status === 'not_required') return;
+    const key = s.name.trim().toLowerCase();
+    const st = steps.get(key) || { name: s.name, order: Infinity, total: 0, done: 0, active: 0 };
+    st.order = Math.min(st.order, s.sort_order);
+    st.total++;
+    if (s.status === 'complete') st.done++;
+    if (s.status === 'in_progress') st.active++;
+    steps.set(key, st);
+  });
+  return [...steps.values()].sort((a, b) => a.order - b.order).map(st => {
+    const cls = st.done === st.total ? 'complete' : (st.done || st.active ? 'in_progress' : 'pending');
+    return `<span class="sf-chip ${cls}">${esc(st.name)} <b>${st.done}/${st.total}</b></span>`;
+  }).join('') || '<span class="text-secondary small">—</span>';
 }
 
 function elevBlock(e) {
@@ -679,11 +714,33 @@ function elevBlock(e) {
       <div class="d-flex gap-1 mt-1 flex-wrap">${typeBadge}${dateLabel}</div>
     </div>
     <div class="elev-stages">${stagesBtns || '<span class="text-secondary small">No stages</span>'}</div>
+    <button class="btn ms-auto align-self-center flex-shrink-0" onclick="sfPrintLabel(this, ${e.id})"><i class="ti ti-tag me-1"></i>Print label</button>
   </div>`;
 }
 
+async function sfPrintLabel(btn, elevId) {
+  btn.disabled = true;
+  try {
+    const r = await API(`/shop/elevations/${elevId}/label`, { method: 'POST' });
+    const data = await r.json().catch(() => ({}));
+    const sent = data.fake ? 'Simulated print (printer disabled).' : 'Label sent to the shop printer.';
+    fabToast(r.ok ? sent : (data.message || 'Could not print the label.'), r.ok ? 'success' : 'error');
+  } catch (e) {
+    console.error(e);
+    fabToast('Could not print — check your connection.', 'error');
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+// Today as YYYY-MM-DD on this tablet's clock. toISOString() would give the UTC date.
+function sfToday() {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
 function isPast(dateStr) {
-  return dateStr && new Date(dateStr) < new Date(new Date().toDateString());
+  return !!dateStr && dateStr < sfToday();
 }
 
 // The first earlier blocking stage in the same elevation that isn't done yet,
@@ -811,6 +868,14 @@ async function cycleStage(event, stageId) {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ date_completed: null, completed_by_id: null }),
     });
+  } else if (btn.classList.contains('complete')) {
+    const ok = await fabConfirm({
+      title: 'Step is complete',
+      message: `Set “${gStage?.name || 'this step'}” back to pending?`,
+      confirmLabel: 'Set to Pending',
+      confirmClass: 'btn-warning',
+    });
+    if (!ok) return;
   }
 
   btn.disabled = true; btn.style.opacity = '.55';
@@ -833,6 +898,7 @@ async function cycleStage(event, stageId) {
     }
     _sfLastCycledStageId = stageId;
     _sfLastCycledStatus  = result.status;
+    sfShowUndo(result.undo_token, `${gElev ? gElev.elevation_tag + ' · ' : ''}${gStage?.name || 'Step'}: ${STATUS_LABEL[result.status] || result.status}`);
     await reload();
     sfCheckElevationCompletion();
   } catch (e) {
@@ -931,8 +997,20 @@ async function sfSendBulk(url, basePayload) {
 
 async function sfBulkCompleteWoStage(woId, stageName) {
   sfCloseStageMenu();
+
+  const wo = sfWOs.find(w => w.id === woId);
+  const open = (wo?.elevations || []).flatMap(e => e.stages || []).filter(s =>
+    s.name.toLowerCase() === stageName.toLowerCase() && ['pending', 'in_progress'].includes(s.status)).length;
+  const ok = await fabConfirm({
+    title: `Complete “${stageName}”`,
+    message: `Mark ${open} “${stageName}” step${open !== 1 ? 's' : ''} complete on ${wo?.release_label || 'this work order'}?`,
+    confirmLabel: `Complete ${open}`,
+    confirmClass: 'btn-success',
+  });
+  if (!ok) return;
+
   try {
-    const { r, data } = await sfSendBulk(`/shop/work-orders/${woId}/stages/bulk-complete`, { stage_name: stageName });
+    const { r, data } = await sfSendBulk(`/shop/work-orders/${woId}/stages/bulk-complete`, { stage_name: stageName, today: sfToday() });
     if (!r.ok) {
       fabToast(data.code === 'stage_gated'
         ? `Blocked by “${data.blocking_stage?.name || 'an earlier stage'}”.`
@@ -941,10 +1019,12 @@ async function sfBulkCompleteWoStage(woId, stageName) {
     }
     await reload();
     const closed = data.elevations_completed || 0;
-    fabToast(data.updated
-      ? `Completed ${data.updated} “${stageName}” step${data.updated !== 1 ? 's' : ''}.` +
-        (closed ? ` ${closed} elevation${closed !== 1 ? 's' : ''} done.` : '')
-      : 'No open steps matched.', data.updated ? 'success' : 'info');
+    if (data.updated) {
+      sfShowUndo(data.undo_token, `Completed ${data.updated} “${stageName}” step${data.updated !== 1 ? 's' : ''}.` +
+        (closed ? ` ${closed} elevation${closed !== 1 ? 's' : ''} done.` : ''));
+    } else {
+      fabToast('No open steps matched.', 'info');
+    }
   } catch (e) {
     console.error(e);
     fabToast('Failed to complete steps — check your connection and try again.', 'error');
@@ -975,7 +1055,7 @@ async function sfBulkCompleteElev(elevId) {
     }
     await reload();
     sfCheckElevationCompletionById(elevId);
-    fabToast('Stages marked complete.', 'success');
+    sfShowUndo(data.undo_token, `${tag}: ${data.updated} stage${data.updated !== 1 ? 's' : ''} marked complete.`);
   } catch (e) {
     console.error(e);
     fabToast('Failed to complete stages — check your connection and try again.', 'error');
@@ -1073,7 +1153,7 @@ async function sfConfirmElevComplete() {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        date_completed:  new Date().toISOString().slice(0, 10),
+        date_completed:  sfToday(),
         completed_by_id: fabId,
       }),
     });
@@ -1120,19 +1200,84 @@ function sfDismissHold() {
   if (_sfHoldResolve) { _sfHoldResolve(false); _sfHoldResolve = null; }
 }
 
-async function reload() {
+// ── Undo ───────────────────────────────────────────────────────────────────
+let _sfUndoToken = null;
+let _sfUndoTimer = null;
+
+function sfShowUndo(token, text) {
+  sfHideUndo();
+  if (!token) return;
+  _sfUndoToken = token;
+  document.getElementById('sf-undo-text').textContent = text;
+  document.getElementById('sf-undo').style.display = 'flex';
+  _sfUndoTimer = setTimeout(sfHideUndo, 10000);
+}
+
+function sfHideUndo() {
+  clearTimeout(_sfUndoTimer);
+  _sfUndoToken = null;
+  document.getElementById('sf-undo').style.display = 'none';
+}
+
+async function sfUndo() {
+  const token = _sfUndoToken;
+  if (!token) return;
+  sfHideUndo();
+  sfDismissElevComplete();   // the step that finished the elevation is being taken back
   try {
-    if (sfView === 'mine' && sfFabUser) {
-      const r = await API(`/shop/my-queue?fab_user_id=${sfFabUser.user_id}`);
-      sfQueue = (await r.json()).queue || [];
-      renderMyQueue();
-      return;
-    }
-    const r = await API('/shop/work-orders');
-    sfWOs = (await r.json()).work_orders || [];
-    render();
+    const r = await API('/shop/undo', {
+      method: 'POST',
+      body: JSON.stringify({ token, fab_user_id: sfFabUser?.user_id || null }),
+    });
+    const data = await r.json().catch(() => ({}));
+    fabToast(r.ok ? 'Undone.' : (data.message || 'Could not undo that change.'), r.ok ? 'success' : 'error');
   } catch (e) {
     console.error(e);
+    fabToast('Could not undo — check your connection.', 'error');
+  }
+  await reload();
+}
+
+// ── Loading ────────────────────────────────────────────────────────────────
+async function sfGet(path) {
+  const r = await API(path);
+  if (!r.ok) throw new Error(`${path} returned ${r.status}`);
+  return r.json();
+}
+
+function sfShowError(text) {
+  document.getElementById('sf-error-text').textContent = text;
+  document.getElementById('sf-error').style.display = text ? 'flex' : 'none';
+  calibrateSticky();
+}
+
+async function reload() {
+  const uid = sfView === 'mine' && sfFabUser ? sfFabUser.user_id : null;
+  try {
+    // My Work needs the board too: gate checks and the "elevation done" prompt read it.
+    const [board, mine] = await Promise.all([
+      sfGet('/shop/work-orders'),
+      uid ? sfGet(`/shop/my-queue?fab_user_id=${uid}`) : null,
+      sfUsers.length ? null : sfLoadUsers().catch(console.error),
+    ]);
+    sfWOs = board.work_orders || [];
+    sfLoadedAt = new Date();
+    sfShowError('');
+    // The view or the person may have changed while this was loading
+    if (uid !== (sfView === 'mine' && sfFabUser ? sfFabUser.user_id : null)) return;
+    if (uid) {
+      sfQueue = mine.queue || [];
+      renderMyQueue();
+    } else {
+      render();
+    }
+  } catch (e) {
+    console.error(e);
+    sfShowError(sfLoadedAt
+      ? `Can’t reach the server. Showing work as of ${sfLoadedAt.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}.`
+      : 'Can’t load the work orders.');
+  } finally {
+    document.getElementById('sf-loading').style.display = 'none';
   }
 }
 
@@ -1191,7 +1336,7 @@ function sfSetAllExpanded(open) {
 
 // Don't rebuild the board under an operator who is mid-interaction
 function sfBusy() {
-  return ['sf-elev-complete-prompt', 'sf-elev-reopen-prompt', 'sf-hold-prompt', 'sf-stage-menu', 'sf-pin-overlay']
+  return ['sf-elev-complete-prompt', 'sf-elev-reopen-prompt', 'sf-hold-prompt', 'sf-stage-menu', 'sf-pin-overlay', 'fab-confirm-overlay']
     .some(id => { const el = document.getElementById(id); return el && getComputedStyle(el).display !== 'none'; })
     || document.activeElement === document.getElementById('sf-search');
 }
