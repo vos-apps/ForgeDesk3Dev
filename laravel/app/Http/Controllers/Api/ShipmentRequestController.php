@@ -25,10 +25,14 @@ class ShipmentRequestController extends Controller
             'shipment:id,shipment_number,destination,custom_jobs', 'shipment.jobs:id,job_number,job_name', 'shipment.loads.type:id,name'])
             ->whereIn('status', $status)->orderBy('requested_date')->orderBy('id')->limit(500)->get();
         $types = ShipmentType::pluck('name', 'id');
+        $jobs = \App\Models\BusinessJob::whereIn('id', $rows->flatMap(fn ($r) => $r->job_ids ?? [])->unique()->all())->get(['id', 'job_number', 'job_name'])->keyBy('id');
 
         return response()->json($rows->map(fn (ShipmentRequest $r) => $r->toArray() + [
             'mine' => $r->requested_by === $request->user()->id,
             'type_names' => collect($r->shipment_type_ids ?? [])->map(fn ($id) => $types[$id] ?? null)->filter()->values(),
+            // Field-app requests can name several jobs; job stays the first one.
+            'jobs' => collect($r->job_ids ?? [])->map(fn ($id) => $jobs->get($id))->filter()->values(),
+            'load_lines' => collect($r->shipment_type_ids ?? [])->map(fn ($id) => trim(($types[$id] ?? '').(isset($r->load_counts[(string) $id]) ? ' × '.$r->load_counts[(string) $id] : '')))->filter()->values(),
         ])->values());
     }
 
@@ -141,15 +145,15 @@ class ShipmentRequestController extends Controller
 
             $s = Shipment::create([
                 'shipment_number' => Shipment::nextNumber(), 'status' => 'draft', 'created_by' => $r->requested_by ?? $request->user()->id,
-                'ship_date' => $data['ship_date'] ?? $r->requested_date, 'destination' => $r->destination,
+                'ship_date' => $data['ship_date'] ?? $r->requested_date, 'destination' => $r->destination, 'carrier' => $r->carrier,
                 'custom_jobs' => $r->custom_job ? [$r->custom_job] : null,
                 'notes' => $r->notes,
             ]);
-            if ($r->job_id) {
-                $s->jobs()->sync([$r->job_id]);
+            if ($jobIds = $r->jobIds()) {
+                $s->jobs()->sync($jobIds);
             }
             foreach ($r->shipment_type_ids ?? [] as $typeId) {
-                $s->loads()->create(['shipment_type_id' => $typeId]);
+                $s->loads()->create(['shipment_type_id' => $typeId, 'piece_count' => $r->load_counts[(string) $typeId] ?? null]);
             }
             $r->clearNotification($request->user()->id);
             $r->update($decision + ['shipment_id' => $s->id]);

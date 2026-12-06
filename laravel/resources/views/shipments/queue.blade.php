@@ -140,13 +140,14 @@ function sqRender() {
   document.getElementById('sq-help-approval').classList.toggle('d-none', !sqNeedsApproval());
   const late = rows.filter(r => r.ship_date && r.ship_date < days[0]);
   const unsched = rows.filter(r => !r.ship_date);
+  const unschedReqs = sqReqs.filter(r => r.kind !== 'reschedule' && !r.requested_date && sqReqVisible(r));
   const byDay = {};
   rows.filter(r => r.ship_date && r.ship_date >= days[0]).forEach(r => (byDay[r.ship_date] ||= []).push(r));
 
   document.getElementById('sq-late').innerHTML = late.length ? `<div class="sq-panel border-danger"><div class="subheader text-danger mb-1">Past due — not shipped (${late.length}) · drag onto a day to reschedule</div><div class="cards">${late.map(r => sqCard(r, true)).join('')}</div></div>` : '';
   document.getElementById('sq-unsched').innerHTML = `<div class="sq-panel" ondragover="sqOver(event)" ondragleave="sqLeave(event)" ondrop="sqDrop(event, null)">
-    <div class="subheader mb-1">Not scheduled (${unsched.length}) <span class="text-secondary fw-normal">· drop here to clear the ship date</span></div>
-    <div class="cards">${unsched.map(r => sqCard(r)).join('') || '<span class="text-muted small">Nothing waiting for a date.</span>'}</div></div>`;
+    <div class="subheader mb-1">Not scheduled (${unsched.length + unschedReqs.length}) <span class="text-secondary fw-normal">· drop here to clear the ship date</span></div>
+    <div class="cards">${unsched.map(r => sqCard(r)).join('') + unschedReqs.map(sqReqCard).join('') || '<span class="text-muted small">Nothing waiting for a date.</span>'}</div></div>`;
 
   const dayLabel = d => { const dt = parseYmd(d); return `${dt.toLocaleDateString([], { weekday: 'short' })} <span class="fw-normal">${dt.toLocaleDateString([], { month: 'short', day: 'numeric' })}</span>`; };
   // Holidays / meetings: all-day ones hatch the whole day, partial ones only their label. Days stay usable.
@@ -175,10 +176,12 @@ function sqReqVisible(r) {
 // A reschedule is described by the shipment it moves; a new request carries its own details.
 const reqJob = r => {
   if (r.kind === 'reschedule') return (r.shipment?.jobs || []).map(j => `${j.job_name} (${j.job_number})`).concat(r.shipment?.custom_jobs || []).join(', ') || 'No job';
+  if ((r.jobs || []).length) return r.jobs.map(j => `${j.job_name} (${j.job_number})`).join(', ');
   return r.job ? `${r.job.job_name} (${r.job.job_number})` : (r.custom_job || 'No job');
 };
 const reqDest = r => (r.kind === 'reschedule' ? r.shipment?.destination : r.destination) || '';
-const reqTypes = r => r.kind === 'reschedule' ? (r.shipment?.loads || []).map(l => l.type.name) : (r.type_names || []);
+const reqTypes = r => r.kind === 'reschedule' ? (r.shipment?.loads || []).map(l => l.type.name) : (r.load_lines || r.type_names || []);
+const reqFromField = r => r.source === 'field';
 function sqReqCard(r) {
   if (r.kind === 'reschedule') {
     const drag = sqNeedsApproval() && r.mine;
@@ -187,9 +190,9 @@ function sqReqCard(r) {
       <small>${esc(reqTypes(r).join(', '))}${reqDest(r) ? ' · ' + esc(reqDest(r)) : ''}</small>
       <small>Moved from ${esc(sqShortDate(r.previous_date))}</small></div>`;
   }
-  return `<div class="sq-card req" oncontextmenu="sqReqMenu(event, ${r.id})" onclick="sqReqDetail(${r.id})" title="Shipping request, awaiting approval">
-    <strong><i class="ti ti-hourglass-high me-1"></i>Request</strong><small>${esc(reqJob(r))}</small>
-    <small>${esc((r.type_names || []).join(', '))}${r.destination ? ' · ' + esc(r.destination) : ''}</small></div>`;
+  return `<div class="sq-card req" oncontextmenu="sqReqMenu(event, ${r.id})" onclick="sqReqDetail(${r.id})" title="${reqFromField(r) ? 'Added on the field app' : 'Shipping request'}, awaiting approval">
+    <strong><i class="ti ti-hourglass-high me-1"></i>${reqFromField(r) ? 'Pending · <i class="ti ti-device-mobile" title="Field app"></i>' : 'Request'}</strong><small>${esc(reqJob(r))}</small>
+    <small>${esc(reqTypes(r).join(', '))}${r.destination ? ' · ' + esc(r.destination) : ''}</small></div>`;
 }
 
 function sqMenu(e, items) {
@@ -259,9 +262,10 @@ function sqReqDetail(id) {
   const approver = sqCan('shipments.approve');
   const row = (k, v) => v ? `<div class="col-12"><div class="subheader">${k}</div><div>${v}</div></div>` : '';
   const move = r.kind === 'reschedule';
-  flModal(move ? 'Reschedule request' : 'Shipping request',
+  flModal(move ? 'Reschedule request' : (reqFromField(r) ? 'New shipment from the field app' : 'Shipping request'),
     (move ? row('Shipment', `<a href="/shipments/${r.shipment_id}">${esc(r.shipment?.shipment_number || '')}</a>`) + row('Current date', r.previous_date ? flDate(r.previous_date) : 'Not scheduled') : '') +
-    row('Job', esc(reqJob(r))) + row('Requested date', flDate(r.requested_date)) + row('Destination', esc(reqDest(r))) +
+    row('Job', esc(reqJob(r))) + row('Requested date', r.requested_date ? flDate(r.requested_date) : (move ? '' : 'Not scheduled')) + row('Destination', esc(reqDest(r))) +
+    row('Carrier', esc(r.carrier || '')) +
     row('Material', esc(reqTypes(r).join(', '))) + row('Notes', esc(r.notes || '').replace(/\n/g, '<br>')) +
     row('Requested by', esc(r.requester ? r.requester.name : '—')) +
     `<div class="col-12 d-flex gap-2">${approver ? `<button type="button" class="btn btn-success" onclick="flModalInst.hide(); sqDecide(${id}, 'approve')">Approve</button>

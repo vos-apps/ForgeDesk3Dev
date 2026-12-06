@@ -419,7 +419,7 @@ class ShipmentInspectionTest extends TestCase
         return $u->fresh();
     }
 
-    public function test_phone_can_create_a_shipment_with_jobs_and_loads(): void
+    public function test_a_shipment_added_on_the_phone_arrives_as_a_pending_request(): void
     {
         $u = $this->mobileUser('office_staff');
         $j1 = BusinessJob::create(['job_number' => 'B-1', 'job_name' => 'One', 'status' => 'active']);
@@ -434,13 +434,47 @@ class ShipmentInspectionTest extends TestCase
 
         $log = \App\Models\FieldSyncLog::where('submission_uuid', $uuid)->first();
         $this->assertSame('ingested', $log->status);
-        $s = Shipment::findOrFail($log->target_id);
+        $this->assertSame('shipment_request', $log->target_type);
+        $this->assertSame(0, Shipment::count(), 'no shipment until it is approved');
+
+        $r = \App\Models\ShipmentRequest::findOrFail($log->target_id);
+        $this->assertSame('pending', $r->status);
+        $this->assertSame('field', $r->source);
+        $this->assertSame($u->id, $r->requested_by);
+        $this->assertStringContainsString('ZZ-9', $r->notes);   // unmatched job is noted, not guessed
+
+        // Listed with the other pending requests, with every job.
+        $this->as('admin');
+        $listed = collect($this->getJson('/api/v1/shipment-requests?status=pending')->assertOk()->json())->firstWhere('id', $r->id);
+        $this->assertEqualsCanonicalizing(['B-1', 'B-2'], array_column($listed['jobs'], 'job_number'));
+        $this->assertSame(['Glass × 6'], $listed['load_lines']);
+
+        // Approving builds the shipment from everything the phone sent.
+        $id = $this->postJson("/api/v1/shipment-requests/{$r->id}/approve")->assertOk()->json('shipment_id');
+        $s = Shipment::findOrFail($id);
         $this->assertSame('draft', $s->status);
         $this->assertEqualsCanonicalizing([$j1->id, $j2->id], $s->jobs()->pluck('business_jobs.id')->all());
         $this->assertSame(6, $s->loads()->first()->piece_count);
         $this->assertSame('2026-12-01', $s->ship_date->toDateString());
-        $this->assertStringContainsString('ZZ-9', $s->notes);   // unmatched job is noted, not guessed
+        $this->assertSame('Sam', $s->carrier);
+        $this->assertSame('Dock 4', $s->destination);
         $this->assertSame($u->id, $s->created_by);
+    }
+
+    public function test_a_phone_shipment_without_a_date_is_an_unscheduled_request(): void
+    {
+        $u = $this->mobileUser('office_staff');
+        $glass = ShipmentType::where('name', 'Glass')->value('id');
+        $uuid = $this->phoneSubmit('shipment_create', 'NEW-NODATE', ['loads' => [['type_id' => $glass]]], $u->id);
+        $this->artisan('fleet:sync-in')->assertSuccessful();
+
+        $r = \App\Models\ShipmentRequest::findOrFail(\App\Models\FieldSyncLog::where('submission_uuid', $uuid)->value('target_id'));
+        $this->assertNull($r->requested_date);
+
+        $this->as('admin');
+        $s = Shipment::findOrFail($this->postJson("/api/v1/shipment-requests/{$r->id}/approve")->assertOk()->json('shipment_id'));
+        $this->assertNull($s->ship_date);
+        $this->assertNull($s->loads()->first()->piece_count);
     }
 
     public function test_phone_actions_need_the_matching_forgedesk_permission(): void
@@ -457,6 +491,7 @@ class ShipmentInspectionTest extends TestCase
             $this->assertSame('rejected', \App\Models\FieldSyncLog::where('submission_uuid', $uuid)->value('status'));
         }
         $this->assertSame(1, Shipment::count());   // only the helper's draft; nothing was created
+        $this->assertSame(0, \App\Models\ShipmentRequest::count());
         $this->assertSame(0, $s->inspections()->count());
     }
 

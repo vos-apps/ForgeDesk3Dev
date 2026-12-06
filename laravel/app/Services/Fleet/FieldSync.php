@@ -11,10 +11,13 @@ use App\Models\FieldAssetType;
 use App\Models\FieldAssetWorkOrder;
 use App\Models\FieldSyncLog;
 use App\Models\Shipment;
+use App\Models\ShipmentRequest;
 use App\Models\ShipmentType;
+use App\Models\SystemNotification;
 use App\Models\User;
 use App\Services\ImageSanitizer;
 use App\Services\Shipping\ShipmentInspectionService;
+use App\Services\Shipping\ShipmentRequestNotifier;
 use Carbon\Carbon;
 use Illuminate\Database\Connection;
 use Illuminate\Support\Facades\Cache;
@@ -544,17 +547,32 @@ class FieldSync
             $notes = trim($notes."\nJobs from the phone not found: ".implode(', ', $missing));
         }
 
-        $shipment = Shipment::create([
-            'shipment_number' => Shipment::nextNumber(), 'status' => 'draft', 'created_by' => $user->id,
-            'ship_date' => $p['ship_date'] ?? null, 'carrier' => $p['carrier'] ?? null, 'destination' => $p['destination'] ?? null,
+        // Not a shipment yet: a pending request, approved on the shipping queue like one made in ForgeDesk.
+        $loadCounts = collect($p['loads'])->filter(fn ($l) => isset($l['piece_count']))
+            ->mapWithKeys(fn ($l) => [(string) $l['type_id'] => (int) $l['piece_count']])->all();
+        $request = ShipmentRequest::create([
+            'kind' => 'new', 'status' => 'pending', 'source' => 'field', 'requested_by' => $user->id,
+            'requested_date' => $p['ship_date'] ?? null, 'job_id' => $jobs->first()?->id,
+            'job_ids' => $jobs->count() > 1 ? $jobs->pluck('id')->values()->all() : null,
+            'destination' => $p['destination'] ?? null, 'carrier' => $p['carrier'] ?? null,
+            'shipment_type_ids' => array_map('intval', array_column($p['loads'], 'type_id')),
+            'load_counts' => $loadCounts ?: null,
             'notes' => $notes !== '' ? Str::limit($notes, 5000, '') : null,
         ]);
-        $shipment->jobs()->sync($jobs->pluck('id')->all());
-        foreach ($p['loads'] as $l) {
-            $shipment->loads()->create(['shipment_type_id' => (int) $l['type_id'], 'piece_count' => $l['piece_count'] ?? null]);
+
+        $what = $jobs->isNotEmpty() ? $jobs->map(fn ($j) => "{$j->job_name} ({$j->job_number})")->implode(', ') : 'no job';
+        SystemNotification::create(['type' => 'shipment_request', 'level' => 'info',
+            'title' => 'Shipping request awaiting approval',
+            'message' => "{$user->name} added a shipment on the field app for {$what}"
+                .($request->requested_date ? ' on '.$request->requested_date->format('M j') : ', not scheduled').'.',
+            'data' => ['shipment_request_id' => $request->id]]);
+        try {
+            app(ShipmentRequestNotifier::class)->requested($request);
+        } catch (\Throwable $e) {
+            Log::warning('Failed to send field shipment request notice', ['shipment_request_id' => $request->id, 'message' => $e->getMessage()]);
         }
 
-        return ['ingested', null, ['shipment', $shipment->id]];
+        return ['ingested', null, ['shipment_request', $request->id]];
     }
 
     /** Same rule as the web "Mark shipped": only after a passing pre-check. This is what publishes it for the delivery check. */
