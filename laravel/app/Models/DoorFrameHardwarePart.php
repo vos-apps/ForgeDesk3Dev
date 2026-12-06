@@ -11,7 +11,7 @@ class DoorFrameHardwarePart extends Model
 
     protected $fillable = [
         'configuration_id', 'part_label', 'manufacturer', 'model_number', 'product_id', 'quantity',
-        'source_type', 'hwlib_link_id', 'is_auto_generated', 'sort_order', 'rule_id',
+        'source_type', 'hwlib_link_id', 'is_auto_generated', 'sort_order', 'rule_id', 'supply',
     ];
 
     protected $casts = [
@@ -39,6 +39,12 @@ class DoorFrameHardwarePart extends Model
     public function isNonStock(): bool
     {
         return $this->product_id === null;
+    }
+
+    /** Supplied with a lockset or by others (e.g. the ASA strike): prepped for, never stocked or ordered. */
+    public function isByOthers(): bool
+    {
+        return $this->supply !== null;
     }
 
     public function getFormattedLabelAttribute()

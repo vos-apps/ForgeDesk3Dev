@@ -65,7 +65,7 @@ class ConfigurationCostEstimator
             'rows' => $rows,
             'total' => round($total, 2),
             'missing_price' => $missing,
-            'unpriced_special_order' => $config->hardwareParts->whereNull('product_id')->count(),
+            'unpriced_special_order' => $config->hardwareParts->whereNull('product_id')->whereNull('supply')->count(),
             'warnings' => array_values(array_unique($warnings)),
         ];
     }

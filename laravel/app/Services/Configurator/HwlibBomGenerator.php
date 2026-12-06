@@ -38,29 +38,7 @@ class HwlibBomGenerator
         // An item's default strike/cover is auto-linked when the item is added (see addHardwareLink),
         // but configurations linked before it was wired — or whose link was removed by mistake —
         // would silently ship without it. Synthesize any missing one here.
-        $links = $links->values(); // copy, so pushes don't leak into the config's loaded relation
-        $linkedItemIds = $links->pluck('item_id')->all();
-        foreach ($links->all() as $link) {
-            foreach (['default_strike_item_id' => 'defaultStrikeItem', 'default_cover_item_id' => 'defaultCoverItem'] as $field => $relation) {
-                $defaultId = $link->item->{$field};
-                if (! $defaultId || in_array($defaultId, $linkedItemIds, true) || ! ($default = $link->item->{$relation})) {
-                    continue;
-                }
-                $defaultLink = new ConfiguratorHwlibLink([
-                    'configuration_id' => $config->id,
-                    'item_id' => $defaultId,
-                    'quantity' => 1,
-                    'series' => $link->series,
-                    'leaf' => $link->leaf,
-                    'backer_manufacturer' => $link->backer_manufacturer,
-                ]);
-                $defaultLink->setRelation('item', $default);
-                // Unsaved link: its BOM rows are attributed to the item it is the default for.
-                $defaultLink->setAttribute('attached_to_link_id', $link->id);
-                $links->push($defaultLink);
-                $linkedItemIds[] = $defaultId;
-            }
-        }
+        $links = StandardStrikes::withDefaults($config, $links);
 
         if (! $config->openingSpecs) {
             throw new RuntimeException('Fill in and save the Opening tab first — hardware quantities and handing come from it. The hardware stays linked; click Generate / Recalculate afterwards.');
@@ -107,8 +85,10 @@ class HwlibBomGenerator
                 // backers/fasteners, but never tied to a stock product, so nothing is reserved for them.
                 $itemProductId = $item->by_others ? null : $this->resolveProduct($stockPn, $finish);
                 if ($item->by_others) {
+                    $supply = StandardStrikes::supply($link);
                     $rows[] = [
-                        'part_label' => $item->name.' (by others)',
+                        'part_label' => $item->name.' ('.StandardStrikes::supplyLabel($supply).')',
+                        'supply' => $supply,
                         'manufacturer' => $item->manufacturer,
                         'model_number' => ($item->model_number ?: $item->pn).$hand ?: null,
                         'product_id' => null,

@@ -37,7 +37,7 @@ class DoorLabelService
     {
         $configs->loadMissing([
             'businessJob', 'workOrder', 'doors', 'openingSpecs',
-            'doorConfigs.parts', 'hardwareLinks.item.category',
+            'doorConfigs.parts', 'hardwareLinks.item.category', 'hardwareLinks.item.defaultStrikeItem.category',
         ]);
 
         $entries = [];
@@ -130,12 +130,18 @@ class DoorLabelService
     {
         $doorConfig = $config->doorConfigs->first();
         $hasMid = $doorConfig->parts->contains(fn ($p) => strtoupper((string) $p->part_label) === 'MIDRAIL');
-        $linkedCategories = $config->hardwareLinks->reject(fn ($l) => $l->item?->field_install)->map(fn ($l) => $l->item?->category?->name)->filter()->all();
+        // The hardware the BOM and sheets use: a lockset's default strike counts even if never linked.
+        $links = StandardStrikes::withoutReplaced($config, StandardStrikes::withDefaults($config, $config->hardwareLinks))
+            ->reject(fn ($l) => $l->item?->field_install);
+        // Prep-only items (the ASA strike) are named on the door's label; they don't stand in for the Strike check.
+        [$prepOnly, $ours] = $links->partition(fn ($l) => $l->item?->by_others);
+        $linkedCategories = $ours->map(fn ($l) => $l->item?->category?->name)->filter()->all();
         $hardware = array_values(array_filter(
             self::CHECKLIST_HARDWARE_CATEGORIES,
             fn ($c) => in_array($c, $linkedCategories, true)
         ));
-        $items = [...($hasMid ? ['Midrail'] : []), ...self::CHECKLIST_ITEMS, ...$hardware];
+        $prep = $prepOnly->map(fn ($l) => $l->item->name.' (prep)')->unique()->values()->all();
+        $items = [...($hasMid ? ['Midrail'] : []), ...self::CHECKLIST_ITEMS, ...$hardware, ...$prep];
 
         foreach ($this->handInfo($config->openingSpecs?->deriveDoorHanding()) as $hand) {
             $labels[] = [

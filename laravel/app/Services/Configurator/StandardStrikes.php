@@ -39,4 +39,57 @@ class StandardStrikes
             return $locks->isNotEmpty() && $locks->every(fn ($lock) => $electric->contains(fn ($strike) => $covers($strike, $lock)));
         })->values();
     }
+
+    /**
+     * The opening's links plus each item's default strike/cover that isn't linked (openings linked before
+     * defaults were wired, or whose link was removed by mistake) — unsaved links attributed to the item they
+     * are the default for (`attached_to_link_id`). The BOM and the shop package both work from this list.
+     *
+     * @param  Collection<int, ConfiguratorHwlibLink>  $links  with their item loaded
+     * @return Collection<int, ConfiguratorHwlibLink>
+     */
+    public static function withDefaults(DoorFrameConfiguration $config, Collection $links): Collection
+    {
+        $links = $links->values(); // copy, so pushes don't leak into the config's loaded relation
+        $linkedItemIds = $links->pluck('item_id')->all();
+        foreach ($links->all() as $link) {
+            foreach (['default_strike_item_id' => 'defaultStrikeItem', 'default_cover_item_id' => 'defaultCoverItem'] as $field => $relation) {
+                $defaultId = $link->item?->{$field};
+                if (! $defaultId || in_array($defaultId, $linkedItemIds, true) || ! ($default = $link->item->{$relation})) {
+                    continue;
+                }
+                $defaultLink = new ConfiguratorHwlibLink([
+                    'configuration_id' => $config->id,
+                    'item_id' => $defaultId,
+                    'quantity' => 1,
+                    'series' => $link->series,
+                    'leaf' => $link->leaf,
+                    'backer_manufacturer' => $link->backer_manufacturer,
+                ]);
+                $defaultLink->setRelation('item', $default);
+                $defaultLink->setRelation('values', collect());
+                $defaultLink->setAttribute('attached_to_link_id', $link->id);
+                $links->push($defaultLink);
+                $linkedItemIds[] = $defaultId;
+            }
+        }
+
+        return $links;
+    }
+
+    /**
+     * By-others items (the ASA strike) are prep only: the shop preps for them, but they are never
+     * stocked, reserved or ordered (they come with the lockset, or from whoever supplies it).
+     * Returns the part's `supply` marker, or null for an item we supply ourselves.
+     */
+    public static function supply(?ConfiguratorHwlibLink $link): ?string
+    {
+        return $link?->item?->by_others ? 'prep' : null;
+    }
+
+    /** The words after a prep-only item's name on the parts list, BOM and package. */
+    public static function supplyLabel(?string $supply): ?string
+    {
+        return $supply ? 'prep only' : null;
+    }
 }

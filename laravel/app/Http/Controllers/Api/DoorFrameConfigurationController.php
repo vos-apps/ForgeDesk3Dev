@@ -2145,7 +2145,8 @@ class DoorFrameConfigurationController extends Controller
             }
         }
 
-        $specialOrder = $config->hardwareParts->whereNull('product_id')->count();
+        // By-others items (the ASA strike) are neither stocked nor ordered: not special orders.
+        $specialOrder = $config->hardwareParts->whereNull('product_id')->whereNull('supply')->count();
         if ($specialOrder) {
             $warnings[] = "{$specialOrder} special-order hardware item(s) will print on the package but are not reserved from stock.";
         }
@@ -2295,7 +2296,7 @@ class DoorFrameConfigurationController extends Controller
             ];
         })->sortBy('part_number')->values();
 
-        $special = $included->flatMap(fn ($c) => $c->hardwareParts)->whereNull('product_id')->count();
+        $special = $included->flatMap(fn ($c) => $c->hardwareParts)->whereNull('product_id')->whereNull('supply')->count();
         if ($special) {
             $warnings[] = "{$special} special-order hardware item(s) are not stocked and are excluded.";
         }
@@ -2802,6 +2803,7 @@ class DoorFrameConfigurationController extends Controller
             'manufacturer' => $part->manufacturer ?? null,
             'model_number' => $part->model_number ?? null,
             'non_stock' => $part->product_id === null,
+            'supply' => $part->supply ?? null,
             'calculated_length' => $part->calculated_length,
             'quantity' => $part->quantity,
             'unit_type' => $part->unit_type,

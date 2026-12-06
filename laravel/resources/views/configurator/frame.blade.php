@@ -1805,7 +1805,9 @@ function fbRenderHwParts(parts) {
       <td>${esc(p.formatted_label)}${fbRuleBadge(p)}${showStd && p.section === 'standard' ? ' <span class="badge bg-blue-lt ms-1">Standard</span>' : ''}</td>
       <td>${p.product
         ? `${esc(p.product.part_number)}<div class="text-muted small">${esc(p.product.description || '')}</div>`
-        : `<span class="badge bg-orange-lt">Special order</span><div class="text-muted small">${esc([p.manufacturer, p.model_number].filter(Boolean).join(' · '))}</div>`}</td>
+        : p.supply
+          ? `<span class="badge bg-secondary-lt" title="Not stocked, reserved or ordered — supplied with the lockset or by others; prep for it only">Prep only</span>${p.model_number ? `<div class="text-muted small">${esc(p.model_number)}</div>` : ''}`
+          : `<span class="badge bg-orange-lt">Special order</span><div class="text-muted small">${esc([p.manufacturer, p.model_number].filter(Boolean).join(' · '))}</div>`}</td>
       <td>${p.quantity}</td>
       <td><span class="badge ${sourceBadge[p.source_type] || 'bg-secondary-lt'}">${esc(p.source_type)}</span></td>
       <td class="text-end">

@@ -154,10 +154,11 @@ class PackageReportService
     {
         $this->load(collect([$config]));
 
+        // Prep-only items (the ASA strike) go on the door's label when the opening has a door.
         return $this->pageLinks($config, 'frame', null, $this->resolveVariables($config))
-            ->reject(fn ($link) => $link->item->field_install)->values()->map(fn ($link) => [
+            ->reject(fn ($link) => $link->item->field_install || ($link->item->by_others && $config->includesDoor()))->values()->map(fn ($link) => [
                 'category' => (string) $link->item->category?->name,
-                'name' => (string) $link->item->name,
+                'name' => (string) $link->item->name.($link->item->by_others ? ' (prep only)' : ''),
                 'qty' => $this->sheetLinkQty($link, 'frame', $config),
             ]);
     }
@@ -169,8 +170,10 @@ class PackageReportService
             'businessJob', 'workOrder', 'doors', 'openingSpecs',
             'frameConfig.parts.product', 'doorConfigs.parts.product',
             'hardwareLinks.item.category', 'hardwareLinks.values',
+            'hardwareLinks.item.defaultStrikeItem.category', 'hardwareLinks.item.defaultCoverItem.category',
         ]);
-        $configs->each(fn ($c) => $c->setRelation('hardwareLinks', StandardStrikes::withoutReplaced($c, $c->hardwareLinks)));
+        // The same hardware the BOM is built from: an item's default strike/cover prints even when it was never linked.
+        $configs->each(fn ($c) => $c->setRelation('hardwareLinks', StandardStrikes::withoutReplaced($c, StandardStrikes::withDefaults($c, $c->hardwareLinks))));
         $this->variablesByCode = ConfiguratorHwlibVariable::all()->keyBy('code')->all();
     }
 
@@ -371,7 +374,7 @@ class PackageReportService
         $data['hinge_prep'] = $this->hingePrepRows($config, $kind);
 
         $links = $this->pageLinks($config, $kind, $leaf, $variables);
-        $data['hwlib_hardware'] = $this->hardwareSchedule($config, $kind, $links, $variables, $leaf);
+        $data['hwlib_hardware'] = $this->hardwareSchedule($config, $kind, $this->scheduleLinks($config, $kind, $leaf, $links), $variables, $leaf);
         $data['hwlib_backers'] = $this->backerRows($config, $kind, $links);
         $data['hwlib_variables'] = $this->variableRows($links, $variables, $kind);
         $data['hwlib_inspection'] = $this->inspectionRows($links, $variables, $kind);
@@ -509,6 +512,30 @@ class PackageReportService
         })->values();
     }
 
+    /**
+     * The hardware schedule's links for one sheet. A lockset mounts on the door and its prep-only strike (the
+     * ASA strike) on the frame: the frame sheet lists the strike, never the lockset that brings it, and the
+     * door sheet lists the lockset, never the strike.
+     */
+    private function scheduleLinks(DoorFrameConfiguration $config, string $kind, ?array $leaf, Collection $links): Collection
+    {
+        if ($kind === 'door') {
+            return $links->reject(fn ($l) => $l->item->by_others)->values();
+        }
+
+        return $links->reject(fn ($l) => $l->item->by_others || $this->prepOnlyStrike($l))
+            ->concat($config->hardwareLinks->filter(fn ($l) => $l->item->by_others))
+            ->unique(fn ($l) => $l->id ?? spl_object_id($l))->values();
+    }
+
+    /** The prep-only strike (e.g. the ASA strike) a lockset brings, if any: its strike prep is printed under that name. */
+    private function prepOnlyStrike($link)
+    {
+        $strike = $link->item->defaultStrikeItem ?? null;
+
+        return $strike?->by_others ? $strike : null;
+    }
+
     /** Quantity of a link on one sheet: per leaf on a door; on a frame both leaves of a pair are covered. */
     private function sheetLinkQty($link, string $kind, DoorFrameConfiguration $config): int
     {
@@ -613,7 +640,9 @@ class PackageReportService
             if (! $vars || ! array_filter($vars, fn ($v) => $v['configured'])) {
                 continue; // nothing actually entered for this item — skip its whole block
             }
-            $rows[] = [['content' => $link->item->name, 'colSpan' => 2, 'bold' => true, 'fill' => true]];
+            // On the frame, a lockset's frame-side prep is the prep for its strike: headed with the strike.
+            $heading = ($kind === 'frame' ? $this->prepOnlyStrike($link)?->name : null) ?? $link->item->name;
+            $rows[] = [['content' => $heading, 'colSpan' => 2, 'bold' => true, 'fill' => true]];
             foreach ($vars as $v) {
                 $rows[] = [
                     "   {$v['label']} ({$v['code']})",
@@ -634,7 +663,8 @@ class PackageReportService
                 if ($v['hidden'] || ! $v['inspection'] || ($v['side'] && $v['side'] !== $kind) || ! $this->passesSelector($v, $all, $kind)) {
                     continue;
                 }
-                $rows[] = [($link->item->category?->name ?? '').' — '.$this->displayLabel($v, $all)." ({$v['code']})", $v['unit'] ? $this->fractionInch($v['value']) : $v['value']];
+                $strike = $kind === 'frame' ? $this->prepOnlyStrike($link) : null;
+                $rows[] = [($strike?->name ?? $link->item->category?->name ?? '').' — '.$this->displayLabel($v, $all)." ({$v['code']})", $v['unit'] ? $this->fractionInch($v['value']) : $v['value']];
             }
         }
 
@@ -722,7 +752,10 @@ class PackageReportService
                 foreach (HandedHardware::variants($link, $item, $isPair, $handing) as [$suffix, $variantQty]) {
                     $pn = $this->formatPn($item, $suffix);
                     $key = $item->id.'|'.$pn;
-                    $hardware[$key] ??= ['Hardware', $item->category?->name ?? '', $item->name, $item->manufacturer ?? '', $pn, 0];
+                    // By-others items (the ASA strike) are listed so the shop preps for them, marked as not ours to pull.
+                    $supply = StandardStrikes::supplyLabel(StandardStrikes::supply($link));
+                    $key .= '|'.$supply;
+                    $hardware[$key] ??= ['Hardware', $item->category?->name ?? '', $item->name.($supply ? " ({$supply})" : ''), $item->manufacturer ?? '', $pn, 0];
                     $hardware[$key][5] += $variantQty * $openings;
                 }
 

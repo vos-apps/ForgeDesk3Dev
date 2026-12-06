@@ -68,10 +68,22 @@ class HwlibByOthersBomTest extends TestCase
 
         $strike = $rows->firstWhere('source_type', 'item');
         $this->assertNull($strike['product_id']);
-        $this->assertSame('ASA STRIKE (by others)', $strike['part_label']);
+        $this->assertSame('ASA STRIKE (prep only)', $strike['part_label']);
+        $this->assertSame('prep', $strike['supply']);
 
         $backer = $rows->firstWhere('source_type', 'backer');
         $this->assertNotNull($backer['product_id']);
         $this->assertEquals(2, $backer['quantity']);
+
+        // A lockset that brings the ASA strike: the strike is implied even when never linked, still prep only.
+        $lockset = ConfiguratorHwlibItem::create(['name' => 'L9466', 'default_strike_item_id' => $item->id]);
+        $lockLink = new ConfiguratorHwlibLink(['item_id' => $lockset->id, 'quantity' => 1, 'series' => 'Standard', 'leaf' => 'both']);
+        $lockLink->setRelation('item', $lockset);
+        $config->setRelation('hardwareLinks', new \Illuminate\Database\Eloquent\Collection([$lockLink]));
+
+        $strike = collect((new HwlibBomGenerator)->generate($config)['rows'])->first(fn ($r) => str_starts_with($r['part_label'], 'ASA STRIKE'));
+        $this->assertNull($strike['product_id']);
+        $this->assertSame('prep', $strike['supply']);
+        $this->assertSame('ASA STRIKE (prep only)', $strike['part_label']);
     }
 }
