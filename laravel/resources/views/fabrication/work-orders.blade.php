@@ -137,6 +137,9 @@
       <div class="text-muted small" id="wo-detail-subtitle"></div>
     </div>
     <div class="ms-auto d-flex gap-2">
+      <a class="btn btn-sm btn-ghost-primary" id="btn-print-wo" target="_blank" rel="noopener" title="Print work order and cut lists (PDF)">
+        <i class="ti ti-printer"></i>
+      </a>
       <button class="btn btn-sm btn-ghost-warning" onclick="archiveCurrentWO()" id="btn-archive-wo" title="Archive">
         <i class="ti ti-archive"></i>
       </button>
@@ -1573,6 +1576,7 @@ async function applyFilter() {
 // ============================================================
 async function openWODetail(id) {
     currentWO = allWOs.find(w => w.id === id) || { id };
+    document.getElementById('btn-print-wo').href = `/api/v1/work-orders/${id}/pdf`;
     document.getElementById('wo-detail-title').textContent = 'Loading…';
     openOffcanvas('wo-detail');
 

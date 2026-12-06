@@ -905,4 +905,14 @@ class WorkOrderController extends Controller
             ])->values(),
         ];
     }
+
+    /** Printable work order packet: header, elevations, then every linked cut list as a pick sheet. */
+    public function pdf(int $id, \App\Services\WorkOrderPrintService $print)
+    {
+        $wo = FdWorkOrder::findOrFail($id);
+        $doc = $print->workOrder($wo);
+
+        return \Barryvdh\DomPDF\Facade\Pdf::loadView('pdfs.work-order', ['doc' => $doc])->setPaper('letter', 'portrait')
+            ->stream(preg_replace('/[^A-Za-z0-9_-]/', '_', $doc['title']).'.pdf');
+    }
 }

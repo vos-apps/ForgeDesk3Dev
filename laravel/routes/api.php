@@ -920,6 +920,7 @@ Route::middleware('auth:sanctum')->group(function () {
             Route::post('/work-orders/resequence-priority', [\App\Http\Controllers\Api\WorkOrderController::class, 'resequencePriority'])->middleware('permission:fabrication.work-orders.edit');
             Route::post('/work-orders/reorder', [\App\Http\Controllers\Api\WorkOrderController::class, 'reorder'])->middleware('permission:fabrication.work-orders.edit');
             Route::get('/work-orders/{id}', [\App\Http\Controllers\Api\WorkOrderController::class, 'show']);
+            Route::get('/work-orders/{id}/pdf', [\App\Http\Controllers\Api\WorkOrderController::class, 'pdf']);
             Route::post('/work-orders/parse-excel', [\App\Http\Controllers\Api\WorkOrderController::class, 'parseExcel'])->middleware('permission:fabrication.work-orders.create');
             Route::post('/work-orders', [\App\Http\Controllers\Api\WorkOrderController::class, 'store'])->middleware('permission:fabrication.work-orders.create');
             Route::put('/work-orders/{id}', [\App\Http\Controllers\Api\WorkOrderController::class, 'update'])->middleware('permission:fabrication.work-orders.edit');
@@ -938,6 +939,7 @@ Route::middleware('auth:sanctum')->group(function () {
             Route::post('/cut-lists', [$cl, 'store'])->middleware('permission:fabrication.cut-lists.edit');
             Route::get('/cut-lists/{id}', [$cl, 'show']);
             Route::get('/cut-lists/{id}/log', [$cl, 'log']);
+            Route::get('/cut-lists/{id}/pdf', [$cl, 'pdf']);
             Route::get('/cut-lists/{id}/elevation-links', [$cl, 'elevationLinks']);
             Route::put('/cut-lists/{id}/elevation-links', [$cl, 'saveElevationLinks'])->middleware('permission:fabrication.cut-lists.edit');
             Route::put('/cut-lists/{id}/work-order', [$cl, 'linkWorkOrder'])->middleware('permission:fabrication.cut-lists.edit');

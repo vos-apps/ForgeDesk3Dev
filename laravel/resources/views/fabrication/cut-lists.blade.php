@@ -71,6 +71,7 @@
           <div class="card-header">
             <h3 class="card-title mb-0"><span id="cl-d-name"></span> <span id="cl-d-status" class="badge ms-2"></span></h3>
             <div class="card-actions">
+              <a class="btn btn-sm btn-outline-primary" id="cl-print-btn" target="_blank" rel="noopener"><i class="ti ti-printer me-1"></i>Print</a>
               <a class="btn btn-sm btn-outline-primary" id="cl-sill-btn" style="display:none" target="_blank" rel="noopener"><i class="ti ti-file-type-pdf me-1"></i>Sill quarter points</a>
               <span data-permission="fabrication.cut-lists.edit">
               <button class="btn btn-sm btn-outline-secondary" onclick="clRename()"><i class="ti ti-pencil me-1"></i>Rename</button>
@@ -351,6 +352,7 @@ function clRenderDetail(log) {
   const sillBtn = document.getElementById('cl-sill-btn');
   sillBtn.style.display = c.has_sill_report ? '' : 'none';
   sillBtn.href = `/api/v1/cut-lists/${c.id}/sill-quarter-points`;
+  document.getElementById('cl-print-btn').href = `/api/v1/cut-lists/${c.id}/pdf`;
 
   document.getElementById('cl-parts-body').innerHTML = c.parts.length ? c.parts.map(p => `
     <tr class="${p.editable ? '' : 'cl-row-locked'}">

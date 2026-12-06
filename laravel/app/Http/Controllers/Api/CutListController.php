@@ -375,6 +375,15 @@ class CutListController extends Controller
         return $pdf->download('SillQuarterPoints_'.preg_replace('/[^A-Za-z0-9_-]/', '_', $job->name).'.pdf');
     }
 
+    /** Printable cut list: the work order header, then the items as a pick sheet. */
+    public function pdf(int $id, \App\Services\WorkOrderPrintService $print)
+    {
+        $doc = $print->cutList(CutJob::findOrFail($id));
+
+        return \Barryvdh\DomPDF\Facade\Pdf::loadView('pdfs.work-order', ['doc' => $doc])->setPaper('letter', 'portrait')
+            ->stream('CutList_'.preg_replace('/[^A-Za-z0-9_-]/', '_', $doc['title']).'.pdf');
+    }
+
     /** Cut history for a list — what's been cut, by whom, when. */
     public function log(int $id)
     {
