@@ -29,6 +29,8 @@
   .rb-table th { text-align: left; padding: 3px 8px 2px 0; font-size: 10.5px; font-weight: 400; color: #555; white-space: nowrap; border-bottom: 1px solid #999; }
   .rb-table td { padding: 3px 8px 3px 0; border-bottom: 1px solid #ddd; vertical-align: baseline; overflow-wrap: break-word; }
   .rb-table .num { white-space: nowrap; font-weight: 700; font-variant-numeric: tabular-nums; }
+  .rb-table .rb-right { text-align: right; padding-right: 0; padding-left: 8px; }
+  .rb-table .rb-right + th, .rb-table .rb-right + td { padding-left: 12px; }
   .rb-table .group td { font-weight: 700; padding-top: 7px; }
   .rb-sub { font-size: 10px; font-weight: 400; color: #555; }
   .rb-highlight { display: inline-block; background: #000; color: #fff; padding: 0 6px; }
@@ -147,7 +149,7 @@ function pkEsc(s) {
   return String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 }
 
-// A dimension as read off a tape, with the exact decimal beside it: 25 13/16" 25.8125
+// A dimension as read off a tape: 25.8125" -> 25 13/16"
 function pkInches(text) {
   const m = String(text).match(/^(\d+(?:\.\d+)?)"$/) || String(text).match(/^[\d /]+" \((\d+(?:\.\d+)?)\)$/);
   if (!m) return null;
@@ -155,8 +157,7 @@ function pkInches(text) {
   let whole = Math.floor(value), n = Math.round((value - whole) * 32), d = 32;
   if (n === 32) { whole++; n = 0; }
   while (n && n % 2 === 0) { n /= 2; d /= 2; }
-  const tape = n ? `${whole ? whole + ' ' : ''}${n}/${d}"` : `${whole}"`;
-  return tape + (value % 1 ? ` <span class="rb-sub">${pkEsc(m[1])}</span>` : '');
+  return n ? `${whole ? whole + ' ' : ''}${n}/${d}"` : `${whole}"`;
 }
 
 function pkText(c) {
@@ -165,12 +166,12 @@ function pkText(c) {
   return m ? `${pkEsc(m[1])} <span class="rb-sub">${pkEsc(m[2])}</span>` : pkEsc(String(c ?? '').trim());
 }
 
-function pkCell(c) {
+function pkCell(c, right) {
   const obj = c && typeof c === 'object' ? c : { content: c };
   const inches = pkInches(obj.content);
   const html = inches || pkText(obj.content);
   // Short text (part numbers, quantities) stays on one line; descriptions wrap.
-  const cls = inches ? 'num' : (String(obj.content ?? '').length <= 12 ? 'text-nowrap' : '');
+  const cls = (inches ? 'num' : (String(obj.content ?? '').length <= 12 ? 'text-nowrap' : '')) + (right && !obj.colSpan ? ' rb-right' : '');
   return `<td class="${cls}"${obj.colSpan ? ` colspan="${obj.colSpan}"` : ''}>${obj.highlight ? `<span class="rb-highlight">${html}</span>` : html}</td>`;
 }
 
@@ -189,9 +190,11 @@ function pkTable(title, head, rows, empty, cols) {
     r = r.map(row => used.map(i => row[i]));
   }
   if (!r || !r.length) return `<div class="rb-block"><div class="rb-title">${pkEsc(title)}</div><p class="rb-empty">${pkEsc(empty || 'None')}</p></div>`;
+  // A column of dimensions lines up on the right, header included.
+  const right = h.map((_, i) => r.some(row => !row.some(c => c && c.colSpan) && pkInches(row[i] && typeof row[i] === 'object' ? row[i].content : row[i])));
   return `<div class="rb-block"><div class="rb-title">${pkEsc(title)}</div><table class="rb-table">
-    <thead><tr>${h.map(x => `<th>${pkEsc(x)}</th>`).join('')}</tr></thead>
-    <tbody>${r.map(row => `<tr${row[0]?.colSpan ? ' class="group"' : ''}>${row.map(pkCell).join('')}</tr>`).join('')}</tbody></table></div>`;
+    <thead><tr>${h.map((x, i) => `<th${right[i] ? ' class="rb-right"' : ''}>${pkEsc(x)}</th>`).join('')}</tr></thead>
+    <tbody>${r.map(row => `<tr${row[0]?.colSpan ? ' class="group"' : ''}>${row.map((c, i) => pkCell(c, right[i])).join('')}</tr>`).join('')}</tbody></table></div>`;
 }
 
 function pkPills(pills) {
@@ -201,8 +204,8 @@ function pkPills(pills) {
 
 function pkInspection(rows) {
   return `<div class="rb-block"><div class="rb-title">${PK_TITLES.hwlib_inspection}</div><table class="rb-table">
-    <thead><tr><th>Check</th><th>Should be</th><th>Initials</th></tr></thead>
-    <tbody>${rows.map(r => `<tr><td>${pkText(r[0])}</td><td class="num">${pkEsc(r[1])}</td><td><span class="rb-initial-box"></span></td></tr>`).join('')}</tbody></table></div>`;
+    <thead><tr><th>Check</th><th class="rb-right">Should be</th><th>Initials</th></tr></thead>
+    <tbody>${rows.map(r => `<tr><td>${pkText(r[0])}</td><td class="num rb-right">${pkEsc(r[1])}</td><td><span class="rb-initial-box"></span></td></tr>`).join('')}</tbody></table></div>`;
 }
 
 function pkBlock(kind, key, record, blocks, cols) {
