@@ -24,12 +24,18 @@ class CompanySettingController extends Controller
 
     public function updateLabelPrinter(Request $request)
     {
+        // IP or hostname, optionally with a port. No scheme or path.
+        $host = ['nullable', 'string', 'max:255', 'regex:/^[A-Za-z0-9.\-]+(:\d{1,5})?$/'];
+        $size = ['required', Rule::in(array_keys(config('services.label_printer.sizes')))];
+
         $data = $request->validate([
-            // IP or hostname, optionally with a port. No scheme or path.
-            'label_printer_host' => ['nullable', 'string', 'max:255', 'regex:/^[A-Za-z0-9.\-]+(:\d{1,5})?$/'],
-            'label_size' => ['required', Rule::in(array_keys(config('services.label_printer.sizes')))],
+            'label_printer_host' => $host,
+            'label_size' => $size,
+            'shop_printer_host' => $host,
+            'shop_label_size' => $size,
+            'shop_printer_dpi' => ['required', 'integer', Rule::in([203, 300])],
         ], [
-            'label_printer_host.regex' => 'Enter just the IP address or hostname, e.g. 192.168.4.31 (optionally :port).',
+            '*.regex' => 'Enter just the IP address or hostname, e.g. 192.168.4.31 (optionally :port).',
         ]);
 
         $setting = CompanySetting::current();

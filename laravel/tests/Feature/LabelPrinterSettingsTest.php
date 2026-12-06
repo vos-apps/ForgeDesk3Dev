@@ -47,6 +47,57 @@ class LabelPrinterSettingsTest extends TestCase
         $this->assertSame('http://printbox:8631/printers/label', $setting->labelPrinterUrl());
     }
 
+    public function test_shop_printer_gets_one_zpl_label_per_page_and_the_office_queue_gets_nothing(): void
+    {
+        CompanySetting::current()->update(['shop_printer_host' => '192.168.4.60', 'shop_printer_dpi' => 300]);
+        $client = new class extends LabelPrinterClient
+        {
+            public array $sent = [];
+
+            public ?int $dpi = null;
+
+            public function rasterize(string $pdf, int $dpi = 203, string $device = 'pwgraster'): string
+            {
+                $this->dpi = $dpi;
+
+                // Two pages, 12 x 2 dots; the first has a data byte that looks like whitespace.
+                return "P4\n# gs\n12 2\n\x0A\xF0\x00\x10P4\n12 2\n\xFF\xF0\x00\x00";
+            }
+
+            protected function sendRaw(string $host, int $port, string $data): void
+            {
+                $this->sent[] = [$host, $port, $data];
+            }
+        };
+
+        $client->printPdf('%PDF', 'x', 1, 'shop');
+
+        $this->assertSame(300, $client->dpi);
+        $this->assertSame([['192.168.4.60', 9100,
+            "^XA^PW12^LL2^LH0,0^FO0,0^GFA,4,4,2,0AF00010^FS^PQ1^XZ\n^XA^PW12^LL2^LH0,0^FO0,0^GFA,4,4,2,FFF00000^FS^PQ1^XZ\n",
+        ]], $client->sent);
+        Http::assertNothingSent();
+    }
+
+    public function test_shop_printer_without_an_address_says_so(): void
+    {
+        $this->expectExceptionMessage('no IP address');
+
+        app(LabelPrinterClient::class)->printPdf('%PDF', 'x', 1, 'shop');
+    }
+
+    public function test_door_labels_default_to_the_shop_printer_once_it_is_set_up(): void
+    {
+        $setting = CompanySetting::current();
+        $this->assertSame('office', $setting->defaultDoorLabelPrinter());
+
+        $setting->update(['shop_printer_host' => '192.168.4.60', 'shop_label_size' => '4x6']);
+
+        $this->assertSame('shop', $setting->defaultDoorLabelPrinter());
+        $this->assertSame('4x6', $setting->labelSize('shop'));
+        $this->assertSame('4x3', $setting->refresh()->labelSize('office'));
+    }
+
     /** Worst-case content must stay on one page per label at both sizes. */
     public function test_each_label_fits_one_page_at_both_sizes(): void
     {
@@ -56,7 +107,7 @@ class LabelPrinterSettingsTest extends TestCase
             'side' => $hand ? $hand[0] : null, 'pair' => $pair, 'inswing' => $inswing, 'items' => $items,
         ];
         $labels = [$door('101A', 'LH', true, false), $door('VESTIBULE-102B', 'RHR', false, false),
-            $door('203', 'RH', false, true), $door('Config #4821 East Entry', null, false, false)];
+            $door('X2218A', 'RH', false, true), $door('Config #4821 East Entry', null, false, false)];
         $qr = (new \Endroid\QrCode\Builder\Builder(writer: new \Endroid\QrCode\Writer\PngWriter))
             ->build(data: 'http://example.test/storage-locations?location=1', size: 300, margin: 0)->getDataUri();
 

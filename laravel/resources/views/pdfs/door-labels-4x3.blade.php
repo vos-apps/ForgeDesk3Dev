@@ -31,14 +31,14 @@
     {{-- The WO number is at the end, so shrink long job lines rather than cut them off. --}}
     <div class="job" style="font-size: {{ round(max(7, min(10, 262 / (max(1, mb_strlen($l['job'])) * 0.6))), 1) }}pt;">{{ $l['job'] }}</div>
     @php
-      // Bold caps run ~0.7em wide: shrink to fit one line, then fall back to wrapped small text.
+      // Bold caps run ~0.8em wide: shrink to fit one line, then fall back to wrapped small text.
       $hasHand = $l['hand'] || $l['inswing'];
-      $fit = ($hasHand ? 134 : 262) / (max(1, mb_strlen($l['door'])) * 0.7);
-      $tagSize = $fit >= 18 ? min(40, $fit) : 15;
+      $fit = ($hasHand ? 130 : 262) / (max(1, mb_strlen($l['door'])) * 0.8);
+      $tagSize = $fit >= 16 ? min(40, $fit) : 15;
     @endphp
     <table class="id">
       <tr>
-        <td><div class="tag" style="font-size: {{ round($tagSize, 1) }}pt; {{ $fit >= 18 ? 'white-space: nowrap;' : 'line-height: 1.05;' }}">{{ $l['door'] }}</div></td>
+        <td><div class="tag" style="font-size: {{ round($tagSize, 1) }}pt; {{ $fit >= 16 ? 'white-space: nowrap;' : 'line-height: 1.05;' }}">{{ $l['door'] }}</div></td>
         @if ($hasHand)
           <td class="hand">
             @if ($l['hand'])

@@ -116,6 +116,7 @@ Route::prefix('v1')->group(function () {
     Route::patch('/shop/stages/{id}/status', [\App\Http\Controllers\Api\ShopFloorController::class, 'setStageStatus'])->middleware('throttle:120,1');
     Route::patch('/shop/stages/{id}/assign', [\App\Http\Controllers\Api\ShopFloorController::class, 'assignStage'])->middleware('throttle:120,1');
     Route::patch('/shop/elevations/{id}', [\App\Http\Controllers\Api\ShopFloorController::class, 'updateElevation'])->middleware('throttle:120,1');
+    Route::post('/shop/elevations/{elevation}/label', [\App\Http\Controllers\Api\DoorLabelController::class, 'printElevation'])->middleware('throttle:30,1');
     Route::patch('/shop/elevations/{id}/complete-stages', [\App\Http\Controllers\Api\ShopFloorController::class, 'bulkCompleteStages'])->middleware('throttle:120,1');
     Route::patch('/shop/work-orders/{id}/stages/bulk-complete', [\App\Http\Controllers\Api\ShopFloorController::class, 'bulkCompleteWoStage'])->middleware('throttle:120,1');
     // ─────────────────────────────────────────────────────────────────────────

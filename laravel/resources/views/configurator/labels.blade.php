@@ -53,7 +53,11 @@
         </div>
         <div class="col-auto ms-auto">
           <div class="btn-list">
-            <button class="btn btn-primary" id="lb-print-label" onclick="lbPrintLabel()"><i class="ti ti-tag me-1"></i>Print to label printer (<span class="lb-size">4x3</span>)</button>
+            <select class="form-select w-auto" id="lb-printer" aria-label="Label printer" onchange="lbShowSize()">
+              <option value="shop">Shop printer</option>
+              <option value="office">Office printer</option>
+            </select>
+            <button class="btn btn-primary" id="lb-print-label" onclick="lbPrintLabel()"><i class="ti ti-tag me-1"></i>Print labels (<span class="lb-size">4x3</span>)</button>
             <button class="btn" onclick="lbPdf()"><i class="ti ti-file-type-pdf me-1"></i><span class="lb-size">4x3</span> PDF</button>
             <button class="btn" onclick="window.print()"><i class="ti ti-printer me-1"></i>Print sheets</button>
           </div>
@@ -96,6 +100,16 @@
 <script>
 let lbSources = [];
 let lbLabels = [];
+let lbSizes = {};
+
+function lbPrinter() {
+  return document.getElementById('lb-printer').value;
+}
+
+// Each printer has its own label stock.
+function lbShowSize() {
+  document.querySelectorAll('.lb-size').forEach(el => el.textContent = lbSizes[lbPrinter()]);
+}
 
 function lbEsc(s) {
   const d = document.createElement('div');
@@ -106,7 +120,9 @@ function lbEsc(s) {
 async function lbLoadSources() {
   const data = await authenticatedFetch('/config/labels/sources');
   lbSources = data.jobs || [];
-  document.querySelectorAll('.lb-size').forEach(el => el.textContent = data.label_size);
+  lbSizes = data.label_sizes;
+  document.getElementById('lb-printer').value = data.default_printer;
+  lbShowSize();
   const tree = document.getElementById('lb-tree');
   if (!lbSources.length) { tree.textContent = 'No door configurations yet.'; return; }
   tree.innerHTML = lbSources.map(j => `
@@ -158,7 +174,7 @@ function lbSelectedIds() {
 function lbPdf() {
   const ids = lbSelectedIds();
   if (!ids.length) { alert('Select doors first.'); return; }
-  const qs = new URLSearchParams();
+  const qs = new URLSearchParams({ printer: lbPrinter() });
   ids.forEach(i => qs.append('configuration_ids[]', i));
   window.open(`/api/v1/config/labels/pdf?${qs.toString()}`, '_blank');
 }
@@ -167,16 +183,16 @@ async function lbPrintLabel() {
   const ids = lbSelectedIds();
   if (!ids.length) { alert('Select doors first.'); return; }
   if (!lbLabels.length) { alert('No door leaves found for the selected configurations.'); return; }
-  if (!confirm(`Send ${lbLabels.length} label(s) to the label printer?`)) return;
+  if (!confirm(`Send ${lbLabels.length} label(s) to the ${lbPrinter()} printer?`)) return;
   const btn = document.getElementById('lb-print-label');
   btn.disabled = true;
   try {
     const data = await authenticatedFetch('/config/labels/print', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ configuration_ids: ids.map(Number) }),
+      body: JSON.stringify({ configuration_ids: ids.map(Number), printer: lbPrinter() }),
     });
-    alert(data.fake ? `Simulated print of ${data.printed} label(s) (printer disabled).` : `Sent ${data.printed} label(s) to the label printer.`);
+    alert(data.fake ? `Simulated print of ${data.printed} label(s) (printer disabled).` : `Sent ${data.printed} label(s) to the printer.`);
   } catch (e) {
     alert(e.message || 'Could not print.');
   } finally {

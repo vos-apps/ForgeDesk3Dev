@@ -1,8 +1,10 @@
 FROM php:8.4-fpm-alpine
 
+# ghostscript: turns label PDFs into bitmaps for the shop's Zebra printer
 RUN apk add --no-cache \
     git curl libpng-dev libjpeg-turbo-dev libwebp-dev libzip-dev zip unzip \
-    postgresql-dev oniguruma-dev nodejs npm
+    postgresql-dev oniguruma-dev nodejs npm \
+    ghostscript
 
 # JPEG/WebP support: product photos are rendered to bitmaps for drop-rack labels
 RUN docker-php-ext-configure gd --with-jpeg --with-webp \

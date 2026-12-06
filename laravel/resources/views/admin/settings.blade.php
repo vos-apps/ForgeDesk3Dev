@@ -75,13 +75,37 @@
                         <div class="col-12">
                           <div class="card">
                             <div class="card-header">
-                              <h4 class="card-title mb-0">Door &amp; Box Label Printer</h4>
+                              <h4 class="card-title mb-0">Door &amp; Box Label Printers</h4>
                             </div>
                             <div class="card-body">
                               <p class="text-muted">
-                                The print server that door labels and storage box labels are sent to.
+                                The printers people can choose for door labels (shop by default) and storage box labels (office by default).
                                 Changes apply to the next print. The cut station's printer is set up under CutFlow Bridge.
                               </p>
+                              <h4>Shop printer (Zebra)</h4>
+                              <div class="row">
+                                <div class="col-md-6 mb-3">
+                                  <label class="form-label">Printer IP Address</label>
+                                  <input type="text" class="form-control" id="lpShopHost">
+                                  <small class="form-text">The Zebra's own address on the network. Give it a fixed IP so it doesn't change.</small>
+                                </div>
+                                <div class="col-md-3 mb-3">
+                                  <label class="form-label">Label Size</label>
+                                  <select class="form-select" id="lpShopSize">
+                                    <option value="4x3">4" x 3" (default)</option>
+                                    <option value="4x6">4" x 6"</option>
+                                  </select>
+                                </div>
+                                <div class="col-md-3 mb-3">
+                                  <label class="form-label">Print Resolution</label>
+                                  <select class="form-select" id="lpShopDpi">
+                                    <option value="203">203 dpi</option>
+                                    <option value="300">300 dpi</option>
+                                  </select>
+                                  <small class="form-text">If labels print too small or cut off, try the other one.</small>
+                                </div>
+                              </div>
+                              <h4>Office printer (Raspberry Pi)</h4>
                               <div class="row">
                                 <div class="col-md-6 mb-3">
                                   <label class="form-label">Print Server IP Address</label>
@@ -363,6 +387,9 @@
           document.getElementById('lpHost').value = res.label_printer_host || '';
           document.getElementById('lpHost').placeholder = res.label_printer_default_host || '';
           document.getElementById('lpSize').value = res.label_size || '4x3';
+          document.getElementById('lpShopHost').value = res.shop_printer_host || '';
+          document.getElementById('lpShopSize').value = res.shop_label_size || '4x3';
+          document.getElementById('lpShopDpi').value = res.shop_printer_dpi || 203;
         } catch (e) {
           console.error(e);
         }
@@ -421,6 +448,9 @@
             body: JSON.stringify({
               label_printer_host: document.getElementById('lpHost').value.trim() || null,
               label_size: document.getElementById('lpSize').value,
+              shop_printer_host: document.getElementById('lpShopHost').value.trim() || null,
+              shop_label_size: document.getElementById('lpShopSize').value,
+              shop_printer_dpi: Number(document.getElementById('lpShopDpi').value),
             }),
           });
           showNotification('Label printer settings saved', 'success');

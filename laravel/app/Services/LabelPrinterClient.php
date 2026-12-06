@@ -9,26 +9,46 @@ use RuntimeException;
 use Symfony\Component\Process\Process;
 
 /**
- * Submits a PDF to a CUPS queue with a minimal IPP/1.1 Print-Job request over HTTP — no
- * cups-client binary needed in the container. Configured by services.label_printer.
+ * Prints label PDFs on one of two printers, set up in Admin > System Settings:
  *
- * PDFs are rasterized here with Ghostscript (1-bit PWG raster at the printer's dpi) before sending: the
+ * - shop: a networked Zebra (ZD621). Each page becomes a ZPL bitmap sent straight to its raw port.
+ * - office: a CUPS queue, via a minimal IPP/1.1 Print-Job request over HTTP — no cups-client binary
+ *   needed in the container. Configured by services.label_printer.
+ *
+ * With services.label_printer.rasterize on, office PDFs are rasterized here with Ghostscript (1-bit PWG raster at the printer's dpi) before sending: the
  * print server then only passes pixels through instead of parsing fonts and rendering the PDF itself,
  * which on a small CUPS box took 20-30s per label. Falls back to sending the PDF if rasterizing fails.
  */
 class LabelPrinterClient
 {
-    public function printPdf(string $pdf, string $jobName, int $copies = 1): array
+    private const ZEBRA_PORT = 9100;
+
+    /** Seconds the Zebra may go without accepting data before the job is given up on. */
+    private const ZEBRA_STALL_TIMEOUT = 20;
+
+    public function printPdf(string $pdf, string $jobName, int $copies = 1, string $printer = 'office'): array
     {
         $cfg = config('services.label_printer');
 
         if ($cfg['fake']) {
-            Log::info('LabelPrinter (fake): would print', ['job' => $jobName, 'bytes' => strlen($pdf)]);
+            Log::info('LabelPrinter (fake): would print', ['printer' => $printer, 'job' => $jobName, 'bytes' => strlen($pdf)]);
 
             return ['job_id' => null, 'fake' => true];
         }
 
         $settings = CompanySetting::current();
+
+        if ($printer === 'shop') {
+            if (! $settings->shop_printer_host) {
+                throw new RuntimeException('the shop printer has no IP address. Set it in Admin > System Settings.');
+            }
+            [$host, $port] = array_pad(explode(':', $settings->shop_printer_host, 2), 2, self::ZEBRA_PORT);
+            $pbm = $this->rasterize($pdf, (int) ($settings->shop_printer_dpi ?: 203), 'pbmraw');
+            $this->sendRaw($host, (int) $port, $this->zpl($pbm, max(1, $copies)));
+
+            return ['job_id' => null, 'fake' => false];
+        }
+
         $media = $cfg['sizes'][$settings->labelSize()]['media'];
         $httpUrl = $settings->labelPrinterUrl();
         $printerUri = preg_replace('#^https?://#', 'ipp://', $httpUrl);
@@ -74,17 +94,67 @@ class LabelPrinterClient
     }
 
     /**
-     * PDF -> 1-bit PWG raster (image/pwg-raster) via Ghostscript. Page size comes from the PDF.
+     * Ghostscript pbmraw output (one P4 bitmap per page, 1 = black) -> one ZPL label per page.
      */
-    public function rasterize(string $pdf, int $dpi = 203): string
+    public function zpl(string $pbm, int $copies = 1): string
+    {
+        $zpl = '';
+        $pos = 0;
+        while ($pos < strlen($pbm)) {
+            if (! preg_match('/\GP4\s+(?:#[^\n]*\n)*(\d+)\s+(\d+)\s/', $pbm, $m, 0, $pos)) {
+                throw new RuntimeException('unexpected bitmap data for the label');
+            }
+            [$header, $width, $height] = $m;
+            $rowBytes = intdiv($width + 7, 8);
+            $total = $rowBytes * $height;
+            $bitmap = strtoupper(bin2hex(substr($pbm, $pos + strlen($header), $total)));
+            $pos += strlen($header) + $total;
+
+            $zpl .= "^XA^PW{$width}^LL{$height}^LH0,0^FO0,0^GFA,{$total},{$total},{$rowBytes},{$bitmap}^FS^PQ{$copies}^XZ\n";
+        }
+
+        return $zpl;
+    }
+
+    /** Write to a raw TCP port, giving up if the printer stops accepting data (a plain fwrite could block forever). */
+    protected function sendRaw(string $host, int $port, string $data): void
+    {
+        $socket = @stream_socket_client("tcp://{$host}:{$port}", $errno, $error, 5);
+        if (! $socket) {
+            throw new RuntimeException("no answer from the shop printer at {$host}:{$port} ({$error})");
+        }
+
+        try {
+            stream_set_blocking($socket, false);
+            for ($sent = 0; $sent < strlen($data); $sent += $n) {
+                $read = $except = null;
+                $write = [$socket];
+                $ready = stream_select($read, $write, $except, self::ZEBRA_STALL_TIMEOUT);
+                $n = $ready ? @fwrite($socket, substr($data, $sent, 65536)) : false;
+                if ($n === false) {
+                    throw new RuntimeException('the shop printer stopped responding. Check it for paper, ribbon or an open lid; some labels may already have printed.');
+                }
+            }
+        } finally {
+            fclose($socket);
+        }
+    }
+
+    /**
+     * PDF -> 1-bit raster via Ghostscript: PWG (image/pwg-raster) for CUPS, 'pbmraw' for the Zebra.
+     * Page size comes from the PDF.
+     */
+    public function rasterize(string $pdf, int $dpi = 203, string $device = 'pwgraster'): string
     {
         $in = tempnam(sys_get_temp_dir(), 'lbl');
-        $out = $in.'.pwg';
+        $out = $in.'.out';
         try {
             file_put_contents($in, $pdf);
             $p = new Process([
-                'gs', '-q', '-dBATCH', '-dNOPAUSE', '-dSAFER', '-sDEVICE=pwgraster', "-r{$dpi}",
-                '-dTextAlphaBits=4', '-dGraphicsAlphaBits=4', '-sOutputFile='.$out, $in,
+                'gs', '-q', '-dBATCH', '-dNOPAUSE', '-dSAFER', "-sDEVICE={$device}", "-r{$dpi}",
+                // Anti-aliasing needs grey levels, which a 1-bit device doesn't have.
+                ...($device === 'pbmraw' ? [] : ['-dTextAlphaBits=4', '-dGraphicsAlphaBits=4']),
+                '-sOutputFile='.$out, $in,
             ]);
             $p->setTimeout(20)->run();
             if (! $p->isSuccessful() || ! is_file($out) || filesize($out) < 1796) {

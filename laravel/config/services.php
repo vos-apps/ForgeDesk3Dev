@@ -62,7 +62,8 @@ return [
         'fake_limit_max' => env('TIGER_BRIDGE_FAKE_LIMIT_MAX') !== null ? (float) env('TIGER_BRIDGE_FAKE_LIMIT_MAX') : null,
     ],
 
-    // CUPS label printer (Raspberry Pi, thermal) that door and box labels print to over IPP.
+    // Office label printer: CUPS on a Raspberry Pi, printed to over IPP. (The shop's Zebra is set up
+    // entirely in Admin > System Settings; 'sizes' and 'fake' below apply to both.)
     // The print server IP and label size are set in Admin > System Settings; the IP replaces the
     // host in 'url' below, which still supplies the queue path (and the address when none is saved).
     // Use the IP: mDNS names like kprint.local don't resolve inside the Docker container.

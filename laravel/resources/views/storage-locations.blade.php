@@ -95,7 +95,14 @@
                       <div class="btn-list">
                         <button class="btn btn-sm" id="detailAddChild"><i class="ti ti-plus me-1"></i>Child</button>
                         <button class="btn btn-sm" id="detailEdit"><i class="ti ti-edit me-1"></i>Edit</button>
-                        <button class="btn btn-sm btn-primary d-none" id="printBoxLabelBtn" onclick="printBoxLabel()"><i class="ti ti-tag me-1"></i>Print box label</button>
+                        <div class="btn-group d-none" id="boxLabelGroup">
+                          <button class="btn btn-sm btn-primary" id="printBoxLabelBtn" onclick="printBoxLabel('office')"><i class="ti ti-tag me-1"></i>Print box label</button>
+                          <button class="btn btn-sm btn-primary dropdown-toggle dropdown-toggle-split" data-bs-toggle="dropdown" aria-label="Choose printer"></button>
+                          <div class="dropdown-menu dropdown-menu-end">
+                            <button class="dropdown-item" onclick="printBoxLabel('office')">Office printer</button>
+                            <button class="dropdown-item" onclick="printBoxLabel('shop')">Shop printer</button>
+                          </div>
+                        </div>
                         <button class="btn btn-sm" id="printShelfTagBtn" onclick="printShelfLabel()"><i class="ti ti-file-type-pdf me-1"></i>Label</button>
                         <button class="btn btn-sm btn-outline-danger" id="detailDelete"><i class="ti ti-trash"></i></button>
                       </div>
@@ -521,7 +528,7 @@
         ? `<li class="breadcrumb-item active">${escapeHtml(l.name)}</li>`
         : `<li class="breadcrumb-item"><a href="#" data-id="${l.id}">${escapeHtml(l.name)}</a></li>`).join('');
 
-      document.getElementById('printBoxLabelBtn').classList.toggle('d-none', location.type !== 'box');
+      document.getElementById('boxLabelGroup').classList.toggle('d-none', location.type !== 'box');
       document.getElementById('detailName').innerHTML = `<i class="ti ${TYPE_ICONS[location.type] || 'ti-map-pin'} me-2 text-secondary"></i>${escapeHtml(location.name)}`;
       document.getElementById('detailMeta').innerHTML = `
         <span class="badge bg-azure-lt">${escapeHtml(location.type)}</span>
@@ -615,15 +622,15 @@
       }
     }
 
-    async function printBoxLabel() {
+    async function printBoxLabel(printer) {
       if (!currentViewLocationId) return;
       const btn = document.getElementById('printBoxLabelBtn');
       const original = btn.innerHTML;
       btn.disabled = true;
       btn.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span>Printing…';
       try {
-        const data = await authenticatedFetch(`/storage-locations/${currentViewLocationId}/box-label-print`, { method: 'POST' });
-        showNotification(data.fake ? 'Simulated box label print (printer disabled).' : 'Box label sent to the label printer.', 'success');
+        const data = await authenticatedFetch(`/storage-locations/${currentViewLocationId}/box-label-print`, { method: 'POST', body: JSON.stringify({ printer }) });
+        showNotification(data.fake ? 'Simulated box label print (printer disabled).' : `Box label sent to the ${printer} printer.`, 'success');
       } catch (e) {
         showNotification(e.message || 'Could not print box label.', 'danger');
       } finally {

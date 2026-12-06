@@ -10,7 +10,10 @@ use Illuminate\Database\Eloquent\Model;
  */
 class CompanySetting extends Model
 {
-    protected $fillable = ['logo_path', 'dashboard_default_layout', 'label_printer_host', 'label_size', 'shipment_request_notify_user_ids'];
+    protected $fillable = ['logo_path', 'dashboard_default_layout', 'label_printer_host', 'label_size', 'shop_printer_host', 'shop_label_size', 'shop_printer_dpi', 'shipment_request_notify_user_ids'];
+
+    /** Label printers to choose from: the shop's Zebra, and the office print server. */
+    public const LABEL_PRINTERS = ['shop', 'office'];
 
     protected $casts = ['dashboard_default_layout' => 'array', 'shipment_request_notify_user_ids' => 'array'];
 
@@ -21,17 +24,23 @@ class CompanySetting extends Model
         return static::query()->firstOrCreate([]);
     }
 
-    /** Saved label stock ('4x3' or '4x6'), falling back to the default. */
-    public function labelSize(): string
+    /** Label stock saved for a printer ('4x3' or '4x6'), falling back to the default. */
+    public function labelSize(string $printer = 'office'): string
     {
-        $size = (string) $this->label_size;
+        $size = (string) ($printer === 'shop' ? $this->shop_label_size : $this->label_size);
 
         return array_key_exists($size, config('services.label_printer.sizes'))
             ? $size
             : config('services.label_printer.default_size');
     }
 
-    /** The configured printer URL, with its host (and port, if given) swapped for the saved one. */
+    /** Where door labels go unless told otherwise: the shop Zebra, or the office until one is set up. */
+    public function defaultDoorLabelPrinter(): string
+    {
+        return $this->shop_printer_host ? 'shop' : 'office';
+    }
+
+    /** The configured office printer URL, with its host (and port, if given) swapped for the saved one. */
     public function labelPrinterUrl(): string
     {
         $url = config('services.label_printer.url');

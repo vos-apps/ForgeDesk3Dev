@@ -604,14 +604,21 @@ class StorageLocationController extends Controller
     }
 
     /**
-     * Render the box label and send it to the CUPS label printer.
+     * Render the box label and send it to the chosen label printer (the office one by default).
      */
-    public function boxLabelPrint(StorageLocation $storageLocation, \App\Services\LabelPrinterClient $printer)
+    public function boxLabelPrint(Request $request, StorageLocation $storageLocation, \App\Services\LabelPrinterClient $printer)
     {
+        $data = $request->validate([
+            'printer' => ['nullable', \Illuminate\Validation\Rule::in(\App\Models\CompanySetting::LABEL_PRINTERS)],
+        ]);
+        $target = $data['printer'] ?? 'office';
+
         try {
             $result = $printer->printPdf(
-                $this->renderBoxLabel($storageLocation)->output(),
-                'Box '.($storageLocation->code ?: $storageLocation->name)
+                $this->renderBoxLabel($storageLocation, $target)->output(),
+                'Box '.($storageLocation->code ?: $storageLocation->name),
+                1,
+                $target
             );
         } catch (\Throwable $e) {
             report($e);
@@ -622,7 +629,7 @@ class StorageLocationController extends Controller
         return response()->json(['printed' => 1, 'job_id' => $result['job_id'], 'fake' => $result['fake']]);
     }
 
-    private function renderBoxLabel(StorageLocation $location)
+    private function renderBoxLabel(StorageLocation $location, string $printer = 'office')
     {
         $rows = \App\Models\InventoryLocation::where('storage_location_id', $location->id)
             ->whereNull('deleted_at')
@@ -632,7 +639,7 @@ class StorageLocationController extends Controller
             ->sortBy(fn ($il) => $il->product->sku, SORT_NATURAL | SORT_FLAG_CASE)
             ->values();
 
-        $size = \App\Models\CompanySetting::current()->labelSize();
+        $size = \App\Models\CompanySetting::current()->labelSize($printer);
 
         // Where each part's primary stock lives (this box is overflow), so it can be returned.
         $shown = $rows->take($size === '4x6' ? 6 : 4);

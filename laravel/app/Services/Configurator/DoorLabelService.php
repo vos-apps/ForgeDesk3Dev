@@ -2,13 +2,15 @@
 
 namespace App\Services\Configurator;
 
+use App\Models\BusinessJob;
 use App\Models\DoorFrameConfiguration;
+use App\Models\FdWoElevation;
+use App\Models\FdWorkOrder;
 use Illuminate\Support\Collection;
 
 /**
- * Builds the door-leaf checklist label *data* — renderer-agnostic on purpose. Today the
- * payload is laid out on label sheets by the /config/labels page; later the same payload can be
- * turned into ZPL and sent to the Zebra via tiger-bridge without touching this logic.
+ * Builds the door-leaf checklist label *data* — renderer-agnostic on purpose: the /config/labels
+ * page lays it out on label sheets, and the pdfs.door-labels-* views on label-printer stock.
  *
  * Port of fab_utils' door-labels.html "Leaf Checklist": one label per (physical door, leaf) —
  * a pair prints an LH and an RH leaf, a single prints one — carrying job/WO, the door tag, the
@@ -24,6 +26,8 @@ class DoorLabelService
 
     /** Hardware categories that add their own checklist item when linked to the opening. */
     public const CHECKLIST_HARDWARE_CATEGORIES = ['Strike', 'EPT', 'Overhead Stop'];
+
+    public function __construct(private PackageReportService $packageReport) {}
 
     /**
      * @param  Collection<int, DoorFrameConfiguration>  $configs
@@ -63,6 +67,65 @@ class DoorLabelService
         return $labels;
     }
 
+    /**
+     * Labels for one Door line of a work order. A pair's "-LH"/"-RH" line gets just its own leaf. A door
+     * that isn't in the configurator (or isn't filled in there) gets the standard checklist.
+     *
+     * @return array<int, array>
+     */
+    public function forElevation(FdWoElevation $elevation): array
+    {
+        $elevation->loadMissing(['workOrder.businessJob', 'doorFrameConfiguration.openingSpecs']);
+        $config = $elevation->doorFrameConfiguration;
+        $tag = trim((string) $elevation->elevation_tag);
+        $base = ElevationConfigurationMatcher::stripLeafSuffix($tag);
+        $side = $base === $tag ? null : strtoupper($tag[strlen($base) + 1]);
+
+        $labels = array_filter(
+            $config ? $this->build($config->newCollection([$config])) : [],
+            fn ($l) => in_array($l['door'], [$tag, $base], true)
+        );
+
+        if (! $labels) {
+            $handing = $config?->openingSpecs?->deriveDoorHanding() ?? ($side ? 'PAIR' : null);
+            $labels = array_map(fn ($hand) => [
+                'job' => $this->jobLine($elevation->workOrder?->businessJob, $elevation->workOrder),
+                'door' => $base,
+                ...$hand,
+                'items' => self::CHECKLIST_ITEMS,
+            ], $this->handInfo($handing));
+        }
+
+        return array_values(array_filter($labels, fn ($l) => ! $side || ! $l['pair'] || $l['side'] === $side));
+    }
+
+    /**
+     * The label for any other work order line. A frame from the configurator lists the hardware that goes
+     * on it; everything else (and a frame with none) gets a plain label with its type.
+     *
+     * @return array{job: string, tag: string, badge: string, solid: bool, note: ?string, items: array<int, array{text: string, detail: string}>}
+     */
+    public function frameLabel(FdWoElevation $elevation): array
+    {
+        $elevation->loadMissing(['elevationType', 'workOrder.businessJob', 'doorFrameConfiguration.openingSpecs']);
+        $type = mb_strtoupper($elevation->elevationType?->name ?? 'Frame');
+        $config = $elevation->elevationType?->name === 'Frame' ? $elevation->doorFrameConfiguration : null;
+        $hands = $this->handInfo($config?->openingSpecs?->deriveDoorHanding());
+        $hand = count($hands) > 1 ? 'PAIR' : $hands[0]['hand'];
+
+        return [
+            'job' => $this->jobLine($elevation->workOrder?->businessJob, $elevation->workOrder),
+            'tag' => (string) $elevation->elevation_tag,
+            'badge' => $hand ?? $type,
+            'solid' => $hand !== null && $hand !== 'PAIR' && $hands[0]['side'] === 'L',
+            'note' => $hand ? $type.($hands[0]['inswing'] ? ' · INSWING' : '') : null,
+            'items' => $config?->includesFrame() ? $this->packageReport->frameHardware($config)->map(fn ($h) => [
+                'text' => ($h['category'] ?: $h['name']).($h['qty'] > 1 ? " ×{$h['qty']}" : ''),
+                'detail' => $h['name'],
+            ])->all() : [],
+        ];
+    }
+
     private function leafLabels(array &$labels, DoorFrameConfiguration $config, string $tag): void
     {
         $doorConfig = $config->doorConfigs->first();
@@ -76,7 +139,7 @@ class DoorLabelService
 
         foreach ($this->handInfo($config->openingSpecs?->deriveDoorHanding()) as $hand) {
             $labels[] = [
-                'job' => $this->jobLine($config),
+                'job' => $this->jobLine($config->businessJob, $config->workOrder),
                 'door' => $tag,
                 'hand' => $hand['hand'],
                 'side' => $hand['side'],
@@ -108,14 +171,13 @@ class DoorLabelService
         };
     }
 
-    private function jobLine(DoorFrameConfiguration $config): string
+    private function jobLine(?BusinessJob $job, ?FdWorkOrder $workOrder): string
     {
-        $job = $config->businessJob;
         $name = $job?->job_name ?: $job?->job_number;
 
         return trim(implode(' · ', array_filter([
             $name,
-            $config->workOrder?->release_token,
+            $workOrder?->release_token,
         ])));
     }
 

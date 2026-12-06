@@ -7,6 +7,7 @@ use App\Models\ConfiguratorHwlibVariable;
 use App\Models\ConfiguratorPdfTemplate;
 use App\Models\ConfiguratorSetting;
 use App\Models\DoorFrameConfiguration;
+use Illuminate\Database\Eloquent\Collection as EloquentCollection;
 use Illuminate\Support\Collection;
 
 /**
@@ -83,13 +84,7 @@ class PackageReportService
     {
         $sections = array_merge(['doors' => true, 'frames' => true, 'cut_list' => true, 'stock' => true, 'bom' => true, 'field_install' => true], $sections);
 
-        $configs->loadMissing([
-            'businessJob', 'workOrder', 'doors', 'openingSpecs',
-            'frameConfig.parts.product', 'doorConfigs.parts.product',
-            'hardwareLinks.item.category', 'hardwareLinks.values',
-        ]);
-        $configs->each(fn ($c) => $c->setRelation('hardwareLinks', StandardStrikes::withoutReplaced($c, $c->hardwareLinks)));
-        $this->variablesByCode = ConfiguratorHwlibVariable::all()->keyBy('code')->all();
+        $this->load($configs);
 
         $sorted = $configs->sortBy(fn ($c) => $this->tagLabel($c), SORT_NATURAL | SORT_FLAG_CASE)->values();
 
@@ -148,6 +143,34 @@ class PackageReportService
                 'frame' => ConfiguratorPdfTemplate::layoutFor('frame'),
             ],
         ];
+    }
+
+    /**
+     * The hardware on an opening's frame sheet, for labels.
+     *
+     * @return Collection<int, array{category: string, name: string, qty: int}>
+     */
+    public function frameHardware(DoorFrameConfiguration $config): Collection
+    {
+        $this->load(collect([$config]));
+
+        return $this->pageLinks($config, 'frame', null, $this->resolveVariables($config))->map(fn ($link) => [
+            'category' => (string) $link->item->category?->name,
+            'name' => (string) $link->item->name,
+            'qty' => $this->sheetLinkQty($link, 'frame', $config),
+        ]);
+    }
+
+    /** @param  Collection<int, DoorFrameConfiguration>  $configs */
+    private function load(Collection $configs): void
+    {
+        (new EloquentCollection($configs->all()))->loadMissing([
+            'businessJob', 'workOrder', 'doors', 'openingSpecs',
+            'frameConfig.parts.product', 'doorConfigs.parts.product',
+            'hardwareLinks.item.category', 'hardwareLinks.values',
+        ]);
+        $configs->each(fn ($c) => $c->setRelation('hardwareLinks', StandardStrikes::withoutReplaced($c, $c->hardwareLinks)));
+        $this->variablesByCode = ConfiguratorHwlibVariable::all()->keyBy('code')->all();
     }
 
     /**
