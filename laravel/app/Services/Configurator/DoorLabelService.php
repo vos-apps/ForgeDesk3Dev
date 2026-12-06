@@ -130,7 +130,7 @@ class DoorLabelService
     {
         $doorConfig = $config->doorConfigs->first();
         $hasMid = $doorConfig->parts->contains(fn ($p) => strtoupper((string) $p->part_label) === 'MIDRAIL');
-        $linkedCategories = $config->hardwareLinks->map(fn ($l) => $l->item?->category?->name)->filter()->all();
+        $linkedCategories = $config->hardwareLinks->reject(fn ($l) => $l->item?->field_install)->map(fn ($l) => $l->item?->category?->name)->filter()->all();
         $hardware = array_values(array_filter(
             self::CHECKLIST_HARDWARE_CATEGORIES,
             fn ($c) => in_array($c, $linkedCategories, true)

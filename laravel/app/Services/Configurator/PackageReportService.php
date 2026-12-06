@@ -154,11 +154,12 @@ class PackageReportService
     {
         $this->load(collect([$config]));
 
-        return $this->pageLinks($config, 'frame', null, $this->resolveVariables($config))->map(fn ($link) => [
-            'category' => (string) $link->item->category?->name,
-            'name' => (string) $link->item->name,
-            'qty' => $this->sheetLinkQty($link, 'frame', $config),
-        ]);
+        return $this->pageLinks($config, 'frame', null, $this->resolveVariables($config))
+            ->reject(fn ($link) => $link->item->field_install)->values()->map(fn ($link) => [
+                'category' => (string) $link->item->category?->name,
+                'name' => (string) $link->item->name,
+                'qty' => $this->sheetLinkQty($link, 'frame', $config),
+            ]);
     }
 
     /** @param  Collection<int, DoorFrameConfiguration>  $configs */
@@ -522,6 +523,9 @@ class PackageReportService
         $rows = [];
         foreach ($links as $link) {
             $item = $link->item;
+            if ($item->field_install) {
+                continue; // installed in the field: it's on the field install pick list, not the shop sheet
+            }
             $overrides = collect($variables[$link->id]['rows'] ?? [])->filter(fn ($v) => $v['overridden'] && ! $v['hidden'])
                 ->map(fn ($v) => "{$v['label']}: {$v['value']}".($v['unit'] ? '"' : ''))->implode('; ');
             $rows[] = [

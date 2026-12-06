@@ -74,6 +74,8 @@ class ShopFloorLabelTest extends TestCase
         $category = ConfiguratorHwlibCategory::firstOrCreate(['name' => 'Strike']);
         $item = ConfiguratorHwlibItem::create(['category_id' => $category->id, 'name' => 'HES - 9400']);
         $config->hardwareLinks()->create(['item_id' => $item->id, 'quantity' => 1]);
+        $fieldItem = ConfiguratorHwlibItem::create(['category_id' => $category->id, 'name' => 'Field Strike', 'field_install' => true]);
+        $config->hardwareLinks()->create(['item_id' => $fieldItem->id, 'quantity' => 1]);
         $frame->forceFill(['door_frame_configuration_id' => $config->id])->saveQuietly();
 
         $this->assertSame([['text' => 'Strike', 'detail' => 'HES - 9400']], $service->frameLabel($frame->fresh())['items']);
