@@ -4,12 +4,15 @@ namespace App\Http\Controllers\Api;
 
 use App\Exceptions\StageGatedException;
 use App\Http\Controllers\Controller;
+use App\Models\DoorInspection;
+use App\Models\DoorInspectionItem;
 use App\Models\FdStageLog;
 use App\Models\FdUser;
 use App\Models\FdWoElevation;
 use App\Models\FdWorkOrder;
 use App\Models\FdWoStage;
 use App\Services\KioskToken;
+use App\Services\Quality\DoorInspectionService;
 use App\Services\StageGateService;
 use App\Services\StageOverrideResolver;
 use Illuminate\Http\Request;
@@ -34,6 +37,7 @@ class ShopFloorController extends Controller
     public function __construct(
         private StageGateService $gate,
         private StageOverrideResolver $overrides,
+        private DoorInspectionService $inspections,
     ) {}
 
     public function workOrders(Request $request)
@@ -47,6 +51,9 @@ class ShopFloorController extends Controller
                 'elevations.stages.assignedTo',
                 'elevations.stages.assignees',
                 'elevations.stages.completedBy',
+                'elevations.doorInspection.signedOffBy',
+                'elevations.doorInspection.verifiedByFdUser',
+                'elevations.doorInspection.verifiedByUser',
             ])
                 ->where('archived', false)
                 ->orderByRaw('priority IS NULL, priority ASC')
@@ -505,6 +512,154 @@ class ShopFloorController extends Controller
         }
     }
 
+    // ── Packet & inspection sign-off ──────────────────────────────────────────
+
+    /**
+     * One line's packet sheet (the same door / frame page the fabrication package prints) with its
+     * inspection, brought up to date with the configuration unless already signed off.
+     */
+    public function packet(int $id)
+    {
+        $elevation = FdWoElevation::with(['elevationType', 'workOrder.businessJob', 'stages'])->findOrFail($id);
+        $packet = $this->inspections->packet($elevation);
+        if (! $packet) {
+            return response()->json(['message' => 'This line has no packet sheet — it is not linked to a configured opening.'], 404);
+        }
+        $inspection = $this->inspections->sync($elevation, $packet);
+        $stage = $elevation->stages->first(fn ($s) => $s->isInspection());
+
+        return response()->json([
+            ...$packet,
+            'elevation' => ['id' => $elevation->id, 'tag' => $elevation->elevation_tag, 'type' => $elevation->elevationType?->name],
+            'stage' => $stage ? ['id' => $stage->id, 'status' => $stage->status] : null,
+            'inspection' => $this->inspectionPayload($inspection),
+        ]);
+    }
+
+    /** Mark one inspection point Pass / Fail / N/A (or clear it). Needs the PIN-signed-in fab user. */
+    public function markInspectionItem(Request $request, int $id)
+    {
+        $data = $request->validate([
+            'result' => ['nullable', Rule::in(DoorInspectionItem::RESULTS)],
+            'note' => 'nullable|string|max:1000',
+            'fab_user_id' => 'required|integer|exists:fd_users,id',
+        ]);
+        $fabUser = $this->kioskUser($request, $data['fab_user_id']);
+        if (! $fabUser) {
+            return $this->kioskSignInRequired();
+        }
+
+        try {
+            $item = $this->inspections->mark(DoorInspectionItem::findOrFail($id), $data['result'] ?? null,
+                array_key_exists('note', $data) ? $data['note'] : null, $fabUser);
+        } catch (\RuntimeException $e) {
+            return response()->json(['message' => $e->getMessage()], 422);
+        }
+
+        return response()->json(['item' => $item->toApi(), 'inspection' => $item->inspection->fresh()->summary()]);
+    }
+
+    /**
+     * The fabricator's final sign-off, which also completes the line's Inspection step. Earlier steps still
+     * gate it (a manager / admin may override, as everywhere on the kiosk).
+     */
+    public function signOffInspection(Request $request, int $id)
+    {
+        $data = $request->validate([
+            'fab_user_id' => 'required|integer|exists:fd_users,id',
+            'override' => 'sometimes|boolean',
+        ]);
+        $fabUser = $this->kioskUser($request, $data['fab_user_id']);
+        if (! $fabUser) {
+            return $this->kioskSignInRequired();
+        }
+
+        $elevation = FdWoElevation::with(['elevationType', 'workOrder', 'stages'])->findOrFail($id);
+        $inspection = $this->inspections->sync($elevation);
+        if (! $inspection) {
+            return response()->json(['message' => 'This line has no packet sheet to sign off.'], 404);
+        }
+        $resolution = $this->overrides->resolve($request);
+
+        try {
+            $completed = DB::transaction(function () use ($inspection, $fabUser, $elevation, $resolution) {
+                $this->inspections->signOff($inspection, $fabUser);
+
+                $completed = [];
+                foreach ($elevation->stages->filter(fn ($s) => $s->isInspection() && ! $s->isTerminal()) as $stage) {
+                    $this->gate->guardStageTransition($stage, 'complete', $resolution['allowed'], $this->overrides->stageLogger($stage, $resolution));
+                    $stage->fill(['status' => 'complete', 'completed_at' => now(), 'completed_by_id' => $fabUser->id])->save();
+                    FdStageLog::create(['stage_id' => $stage->id, 'user_id' => $fabUser->id, 'message' => "Completed by inspection sign-off ({$fabUser->name})"]);
+                    $completed[] = $stage->id;
+                }
+
+                return $completed;
+            });
+        } catch (StageGatedException $e) {
+            return $e->render();
+        } catch (\RuntimeException $e) {
+            return response()->json(['message' => $e->getMessage()], 422);
+        }
+
+        return response()->json([
+            'stages_completed' => $completed,
+            'inspection' => $this->inspectionPayload($inspection->fresh()),
+        ]);
+    }
+
+    /** The optional supervisor double-check of a signed-off inspection: a manager / admin signed in by PIN. */
+    public function verifyInspection(Request $request, int $id)
+    {
+        $data = $request->validate([
+            'fab_user_id' => 'required|integer|exists:fd_users,id',
+            'result' => ['required', Rule::in(['ok', 'issue'])],
+            'note' => 'nullable|string|max:1000',
+        ]);
+        $fabUser = $this->kioskUser($request, $data['fab_user_id']);
+        if (! $fabUser) {
+            return $this->kioskSignInRequired();
+        }
+        if (! in_array($fabUser->role, ['manager', 'admin'], true)) {
+            return response()->json(['message' => 'Only a manager or admin can check an inspection.'], 403);
+        }
+
+        $inspection = DoorInspection::where('elevation_id', $id)->firstOrFail();
+        try {
+            $inspection = $this->inspections->verify($inspection, $data['result'], $data['note'] ?? null, $fabUser, null);
+        } catch (\RuntimeException $e) {
+            return response()->json(['message' => $e->getMessage()], 422);
+        }
+
+        return response()->json(['inspection' => $this->inspectionPayload($inspection->fresh())]);
+    }
+
+    private function inspectionPayload(?DoorInspection $inspection): ?array
+    {
+        if (! $inspection) {
+            return null;
+        }
+        $inspection->load(['items.checkedBy', 'signedOffBy', 'verifiedByFdUser', 'verifiedByUser']);
+
+        return [
+            ...$inspection->summary(),
+            'verify_note' => $inspection->verify_note,
+            'items' => $inspection->items->map(fn ($i) => $i->toApi())->values(),
+        ];
+    }
+
+    /** The fab user behind a kiosk request, proven by the token their PIN sign-in issued; null if not proven. */
+    private function kioskUser(Request $request, int $fabUserId): ?FdUser
+    {
+        $user = FdUser::where('active', true)->find($fabUserId);
+
+        return $user && KioskToken::verify($request->header('X-Kiosk-Token'), $user) ? $user : null;
+    }
+
+    private function kioskSignInRequired()
+    {
+        return response()->json(['message' => 'Sign in with your PIN to record inspections.', 'code' => 'kiosk_sign_in'], 401);
+    }
+
     private function formatWo(FdWorkOrder $wo): array
     {
         $job = $wo->businessJob;
@@ -532,6 +687,8 @@ class ShopFloorController extends Controller
                 'date_completed' => $e->date_completed?->format('Y-m-d'),
                 'completed_by_id' => $e->completed_by_id,
                 'completed_by_name' => $e->completedBy?->name,
+                'has_packet' => $e->hasPacket(),
+                'inspection' => $e->doorInspection?->summary(),
                 'elevation_type' => $e->elevationType ? [
                     'id' => $e->elevationType->id,
                     'name' => $e->elevationType->name,

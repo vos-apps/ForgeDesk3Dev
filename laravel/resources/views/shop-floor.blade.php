@@ -111,6 +111,34 @@
     }
     .sf-undo .btn { min-height: 2.75rem; }
 
+    /* ── Packet viewer (the printed door / frame sheet, with the inspection sign-off live) ── */
+    .sf-packet { position: fixed; inset: 0; z-index: 3000; background: var(--tblr-bg-surface-secondary); flex-direction: column; }
+    .sf-packet-bar, .sf-packet-foot {
+      display: flex; align-items: center; gap: .75rem; padding: .55rem 1rem;
+      background: var(--tblr-bg-surface); border-color: var(--tblr-border-color);
+    }
+    .sf-packet-bar { border-bottom: 1px solid var(--tblr-border-color); }
+    .sf-packet-foot { border-top: 1px solid var(--tblr-border-color); flex-wrap: wrap; }
+    .sf-packet-bar .btn, .sf-packet-foot .btn { min-height: 2.75rem; }
+    .sf-packet-body { flex: 1; overflow-y: auto; padding: 1rem; -webkit-overflow-scrolling: touch; }
+    .sf-packet-body .xpage { max-width: 900px; margin: 0 auto; }
+    /* Inside the (always white) sheet, so fixed paper colours rather than theme tokens. */
+    .ins-row td { vertical-align: middle !important; }
+    .ins-row.fail td { background: #fdecee; }
+    .ins-btns { display: inline-flex; gap: .35rem; }
+    .ins-btn {
+      min-width: 4.2rem; min-height: 2.75rem; border: 2px solid #9a9a9a; background: #fff; color: #111;
+      border-radius: 6px; font-weight: 700; font-size: 14px; cursor: pointer;
+    }
+    .ins-btn.pass.on { background: #1a7f37; border-color: #1a7f37; color: #fff; }
+    .ins-btn.fail.on { background: #b00020; border-color: #b00020; color: #fff; }
+    .ins-btn.na.on   { background: #555;    border-color: #555;    color: #fff; }
+    .ins-btn:disabled { cursor: default; opacity: .75; }
+    .ins-btn:disabled:not(.on) { opacity: .35; }
+    .ins-who { font-size: 11px; color: #555; margin-top: 2px; }
+    .ins-note { width: 100%; margin-top: 4px; font-size: 14px; padding: 6px 8px; border: 1.5px solid #b00020; border-radius: 6px; background: #fff; color: #111; }
+    .stage-btn .sins { font-size: .7rem; font-weight: 600; }
+
     /* ── Expanded detail panel ── */
     .wo-detail-row { display: none; }
     .wo-detail-row.open { display: table-row; }
@@ -285,6 +313,33 @@
   </div>
 </div>
 
+<!-- ── Packet viewer ── -->
+<div id="sf-packet" class="sf-packet" style="display:none">
+  <div class="sf-packet-bar">
+    <div>
+      <div id="sf-packet-title" style="font-weight:700;font-size:1.1rem"></div>
+      <div id="sf-packet-sub" class="text-secondary small"></div>
+    </div>
+    <button class="btn ms-auto" onclick="sfClosePacket()"><i class="ti ti-x me-1"></i>Close</button>
+  </div>
+  <div id="sf-packet-body" class="sf-packet-body"></div>
+  <div id="sf-packet-foot" class="sf-packet-foot"></div>
+</div>
+
+<!-- ── Supervisor check prompt ── -->
+<div id="sf-verify" class="sf-prompt" style="display:none">
+  <div class="sf-prompt-card" style="width:min(460px,92vw)">
+    <h4 style="margin-bottom:.35rem">Supervisor check</h4>
+    <div id="sf-verify-sub" class="text-secondary" style="margin-bottom:1rem"></div>
+    <textarea id="sf-verify-note" class="form-control" rows="3" style="margin-bottom:1rem" placeholder="Note (required when there is an issue)"></textarea>
+    <div class="d-flex gap-2 justify-content-center flex-wrap">
+      <button class="btn btn-ghost-secondary" onclick="sfCloseVerify()">Cancel</button>
+      <button class="btn btn-danger" onclick="sfSendVerify('issue')">Issue found</button>
+      <button class="btn btn-success" onclick="sfSendVerify('ok')">Checked OK</button>
+    </div>
+  </div>
+</div>
+
 <!-- ── Undo bar ── -->
 <div id="sf-undo" class="sf-undo" style="display:none" role="status">
   <span id="sf-undo-text"></span>
@@ -363,6 +418,8 @@
 
 <!-- ── My Work queue ── -->
 <div id="sf-myqueue" style="display:none;padding:.5rem 1rem 2rem"></div>
+
+@include('configurator.partials.package-sheet')
 
 <script>
 // ── State ─────────────────────────────────────────────────────────────────
@@ -694,6 +751,7 @@ function elevBlock(e) {
     const byLine = s.completed_by_name
       ? `<span style="font-size:.7rem;opacity:.85">${esc(s.completed_by_name)}</span>`
       : '';
+    const insLine = sfIsInspectionStage(s) && e.has_packet ? sfInspectionChip(e.inspection) : '';
     return `<button class="stage-btn ${s.status}${blocker ? ' locked' : ''}"
         onclick="cycleStage(event, ${s.id})"
         onpointerdown="sfStagePressStart(event, ${s.id})"
@@ -704,7 +762,7 @@ function elevBlock(e) {
         title="${esc(tip)}">
       <span class="sname">${esc(s.name)}</span>
       <span class="sstatus">${blocker ? '🔒 ' : ''}${STATUS_LABEL[s.status] || s.status}</span>
-      ${byLine}
+      ${byLine}${insLine}
     </button>`;
   }).join('');
 
@@ -714,7 +772,10 @@ function elevBlock(e) {
       <div class="d-flex gap-1 mt-1 flex-wrap">${typeBadge}${dateLabel}</div>
     </div>
     <div class="elev-stages">${stagesBtns || '<span class="text-secondary small">No stages</span>'}</div>
-    <button class="btn ms-auto align-self-center flex-shrink-0" onclick="sfPrintLabel(this, ${e.id})"><i class="ti ti-tag me-1"></i>Print label</button>
+    <div class="ms-auto align-self-center flex-shrink-0 d-flex gap-2">
+      ${e.has_packet ? `<button class="btn" onclick="sfOpenPacket(${e.id})"><i class="ti ti-file-text me-1"></i>Packet</button>` : ''}
+      <button class="btn" onclick="sfPrintLabel(this, ${e.id})"><i class="ti ti-tag me-1"></i>Print label</button>
+    </div>
   </div>`;
 }
 
@@ -754,6 +815,27 @@ function sfStageBlocker(stage, siblings) {
     ph(p) < ph(stage) &&
     !done(p.status)
   ) || null;
+}
+
+// A gate refusal as words: the blocking step, or the server's reason when it isn't a step (configurator, inspection).
+function sfGateMsg(data) {
+  return data.blocking_stage?.id === 0 && data.message
+    ? data.message
+    : `Blocked by “${data.blocking_stage?.name || 'an earlier stage'}”.`;
+}
+
+function sfIsInspectionStage(s) {
+  return (s?.name || '').trim().toLowerCase() === 'inspection';
+}
+
+// Under the Inspection cell: progress until signed off, then who signed and any supervisor check.
+function sfInspectionChip(ins) {
+  if (!ins) return '<span class="sins">Open packet</span>';
+  if (ins.status !== 'signed_off') {
+    return `<span class="sins">${ins.checked}/${ins.total} checked${ins.failed ? ` · ${ins.failed} fail` : ''}</span>`;
+  }
+  const sup = ins.verify_result === 'ok' ? ' · Sup ✓' : (ins.verify_result === 'issue' ? ' · Sup ⚠' : '');
+  return `<span class="sins">Signed${sup}</span>`;
 }
 
 function sfIsManager() {
@@ -827,6 +909,14 @@ async function cycleStage(event, stageId) {
   // A long-press opened the actions menu — swallow the click that follows it.
   if (_sfLongPressFired) { _sfLongPressFired = false; return; }
 
+  // The Inspection step on a configured line is done on the packet: check every point, then sign off.
+  const pStage = sfFindStage(stageId);
+  const pElev  = sfFindElevForStage(stageId);
+  if (pStage && pElev?.has_packet && sfIsInspectionStage(pStage) && pStage.status !== 'not_required') {
+    sfOpenPacket(pElev.id);
+    return;
+  }
+
   // If the stage is on hold, require explicit confirmation before clearing it —
   // a single tap should never silently erase a PM's hold.
   if (btn.classList.contains('on_hold')) {
@@ -891,7 +981,7 @@ async function cycleStage(event, stageId) {
     const result = await r.json();
     if (!r.ok) {
       fabToast(result.code === 'stage_gated'
-        ? `Blocked by “${result.blocking_stage?.name || 'an earlier stage'}”.`
+        ? sfGateMsg(result)
         : (result.message || 'Failed to update stage.'), 'error');
       btn.disabled = false; btn.style.opacity = '';
       return;
@@ -931,6 +1021,15 @@ function sfOpenStageMenu(stageId) {
     actions.appendChild(b);
   };
 
+  if (elev.has_packet) {
+    addBtn('btn-outline-primary', 'Open packet', () => { sfCloseStageMenu(); sfOpenPacket(elev.id); });
+  }
+  // Supervisor double-check of a signed-off inspection (right-click / press-and-hold the Inspection cell).
+  if (sfIsInspectionStage(stage) && elev.inspection?.status === 'signed_off') {
+    addBtn('btn-primary', elev.inspection.verify_result ? 'Supervisor check (again)' : 'Supervisor check',
+      () => { sfCloseStageMenu(); sfOpenVerify(elev.id); });
+  }
+
   // Per-stage: hold / release (not a bulk action).
   if (stage.status === 'on_hold') {
     addBtn('btn-outline-warning', `Take “${stage.name}” off hold`, () => sfSetStageHold(stage.id, 'pending'));
@@ -941,7 +1040,8 @@ function sfOpenStageMenu(stageId) {
   // Bulk: this named step across the whole work order.
   const sameOpen = (wo.elevations || []).reduce((n, ev) =>
     n + (ev.stages || []).filter(s => s.name.toLowerCase() === stage.name.toLowerCase() && OPEN(s)).length, 0);
-  if (sameOpen > 0) {
+  // Inspection is signed off one sheet at a time on the packet, never in bulk.
+  if (sameOpen > 0 && !(sfIsInspectionStage(stage) && elev.has_packet)) {
     addBtn('btn-success', `Complete “${stage.name}” on all elevations (${sameOpen})`,
       () => sfBulkCompleteWoStage(wo.id, stage.name));
   }
@@ -1013,7 +1113,7 @@ async function sfBulkCompleteWoStage(woId, stageName) {
     const { r, data } = await sfSendBulk(`/shop/work-orders/${woId}/stages/bulk-complete`, { stage_name: stageName, today: sfToday() });
     if (!r.ok) {
       fabToast(data.code === 'stage_gated'
-        ? `Blocked by “${data.blocking_stage?.name || 'an earlier stage'}”.`
+        ? sfGateMsg(data)
         : (data.message || 'Failed to complete steps.'), 'error');
       return;
     }
@@ -1049,7 +1149,7 @@ async function sfBulkCompleteElev(elevId) {
     const { r, data } = await sfSendBulk(`/shop/elevations/${elevId}/complete-stages`, {});
     if (!r.ok) {
       fabToast(data.code === 'stage_gated'
-        ? `Blocked by “${data.blocking_stage?.name || 'an earlier stage'}”.`
+        ? sfGateMsg(data)
         : (data.message || 'Failed to complete stages.'), 'error');
       return;
     }
@@ -1238,6 +1338,252 @@ async function sfUndo() {
   await reload();
 }
 
+// ── Packet viewer & inspection sign-off ────────────────────────────────────
+let sfPk = null;   // { elevId, data, dirty }
+
+function sfTime(iso) {
+  return iso ? new Date(iso).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : '';
+}
+
+// A write the server refused for want of a PIN sign-in (kiosk token missing or expired).
+function sfNeedsSignIn(r, data) {
+  if (r.status !== 401 || data.code !== 'kiosk_sign_in') return false;
+  fabToast('Please sign in again with your PIN.', 'error');
+  sfLogout();
+  return true;
+}
+
+async function sfOpenPacket(elevId) {
+  document.getElementById('sf-packet-title').textContent = 'Loading packet…';
+  document.getElementById('sf-packet-sub').textContent = '';
+  document.getElementById('sf-packet-body').innerHTML = '<div class="text-center p-5"><div class="spinner-border text-primary" role="status"></div></div>';
+  document.getElementById('sf-packet-foot').innerHTML = '';
+  document.getElementById('sf-packet').style.display = 'flex';
+  sfPk = { elevId, data: null, dirty: false };
+  try {
+    const r = await API(`/shop/elevations/${elevId}/packet`);
+    const data = await r.json().catch(() => ({}));
+    if (sfPk?.elevId !== elevId) return;
+    if (!r.ok) { sfClosePacket(); fabToast(data.message || 'Could not load the packet.', 'error'); return; }
+    sfPk.data = data;
+    sfRenderPacket();
+  } catch (e) {
+    console.error(e);
+    sfClosePacket();
+    fabToast('Could not load the packet — check your connection.', 'error');
+  }
+}
+
+function sfClosePacket() {
+  document.getElementById('sf-packet').style.display = 'none';
+  const was = sfPk;
+  sfPk = null;
+  if (was?.dirty) reload();
+}
+
+function sfRenderPacket() {
+  const { data } = sfPk;
+  pkJobName = data.meta?.job || '';
+  pkWorkOrder = data.meta?.work_order || '';
+  document.getElementById('sf-packet-title').textContent = `${data.elevation.type || ''} ${data.elevation.tag || ''}`.trim();
+  document.getElementById('sf-packet-sub').textContent = [data.meta?.work_order, data.meta?.job].filter(Boolean).join(' · ');
+  let html = pkRecordPage(data.sheet, data.layouts, data.blocks, { inspection: () => '<div id="sf-ins-block"></div>' });
+  // The saved layout may leave the paper sign-off block out; the digital one always shows.
+  if (!html.includes('sf-ins-block') && data.inspection?.items?.length) html = html.replace(/<\/div>$/, '<div id="sf-ins-block"></div></div>');
+  document.getElementById('sf-packet-body').innerHTML = html;
+  sfRenderInspection();
+}
+
+function sfRenderInspection() {
+  const ins = sfPk.data.inspection;
+  const box = document.getElementById('sf-ins-block');
+  const locked = !ins || ins.status === 'signed_off';
+  if (box && ins) {
+    box.innerHTML = `<div class="rb-block"><div class="rb-title">${PK_TITLES.hwlib_inspection}</div><table class="rb-table">
+      <thead><tr><th>Check</th><th class="rb-right">Should be</th><th>Result</th></tr></thead>
+      <tbody>${ins.items.map(it => sfInsRow(it, locked)).join('')}</tbody></table></div>`;
+  }
+  sfRenderPacketFoot();
+}
+
+function sfInsRow(it, locked) {
+  const b = (res, label) => `<button type="button" class="ins-btn ${res}${it.result === res ? ' on' : ''}" ${locked ? 'disabled' : ''}
+      onclick="sfMarkPoint(${it.id}, '${res}')">${label}</button>`;
+  const who = it.checked_by
+    ? `<div class="ins-who">${esc(it.checked_by)} · ${esc(sfTime(it.checked_at))}${it.ever_failed && it.result !== 'fail' ? ' · failed earlier' : ''}</div>` : '';
+  const note = it.result === 'fail' && !locked
+    ? `<input class="ins-note" placeholder="What's wrong? (optional)" value="${esc(it.note || '')}" onchange="sfNotePoint(${it.id}, this.value)">`
+    : (it.note ? `<div class="ins-who"><em>${esc(it.note)}</em></div>` : '');
+  return `<tr class="ins-row ${it.result || ''}">
+    <td>${pkText(it.label)}${note}</td>
+    <td class="num rb-right">${pkEsc(it.expected)}</td>
+    <td style="white-space:nowrap"><span class="ins-btns">${b('pass', 'Pass')}${b('fail', 'Fail')}${b('na', 'N/A')}</span>${who}</td>
+  </tr>`;
+}
+
+function sfRenderPacketFoot() {
+  const foot = document.getElementById('sf-packet-foot');
+  const ins = sfPk.data.inspection;
+  const stage = sfPk.data.stage;
+  if (!ins) {
+    foot.innerHTML = '<span class="text-secondary">This sheet has no inspection.</span>';
+    return;
+  }
+  if (ins.status === 'signed_off') {
+    const sup = ins.verify_result
+      ? ` · Supervisor: <strong class="${ins.verify_result === 'ok' ? 'text-success' : 'text-danger'}">${ins.verify_result === 'ok' ? 'OK' : 'Issue'}</strong>
+          (${esc(ins.verified_by || '')})${ins.verify_note ? ' — ' + esc(ins.verify_note) : ''}` : '';
+    foot.innerHTML = `<span><i class="ti ti-circle-check text-success"></i> Signed off by <strong>${esc(ins.signed_off_by || '')}</strong>
+        ${esc(sfTime(ins.signed_off_at))}${sup}</span>
+      ${sfIsManager() ? `<button class="btn btn-outline-primary ms-auto" onclick="sfOpenVerify(${sfPk.elevId})">Supervisor check</button>` : ''}`;
+    return;
+  }
+  const open = ins.total - ins.checked;
+  const ready = open === 0 && ins.failed === 0;
+  const msg = ins.total === 0 ? 'No inspection points on this sheet.'
+    : open ? `${ins.checked} of ${ins.total} checked`
+    : ins.failed ? `${ins.failed} failing — fix and re-check before signing off`
+    : 'All points checked';
+  const completes = stage && !['complete', 'not_required'].includes(stage.status);
+  foot.innerHTML = `<span class="${ins.failed && !open ? 'text-danger fw-bold' : ''}">${msg}</span>
+    <button class="btn btn-success ms-auto" ${ready ? '' : 'disabled'} onclick="sfSignOff()">
+      <i class="ti ti-signature me-1"></i>Sign off${completes ? ' &amp; complete Inspection' : ''}</button>`;
+}
+
+async function sfMarkPoint(itemId, res) {
+  if (!sfFabUser) { document.getElementById('sf-pin-overlay').style.display = 'flex'; return; }
+  const it = sfPk.data.inspection.items.find(i => i.id === itemId);
+  if (!it) return;
+  await sfSendMark(itemId, { result: it.result === res ? null : res });   // tapping the lit result clears it
+}
+
+async function sfNotePoint(itemId, note) {
+  const it = sfPk?.data?.inspection?.items.find(i => i.id === itemId);
+  if (it) await sfSendMark(itemId, { result: it.result, note });
+}
+
+async function sfSendMark(itemId, body) {
+  const pk = sfPk;
+  try {
+    const r = await API(`/shop/inspection-items/${itemId}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ ...body, fab_user_id: sfFabUser.user_id }),
+    });
+    const data = await r.json().catch(() => ({}));
+    if (sfNeedsSignIn(r, data)) return;
+    if (!r.ok) { fabToast(data.message || 'Could not save that check.', 'error'); return; }
+    if (sfPk !== pk) return;
+    const items = pk.data.inspection.items;
+    const i = items.findIndex(x => x.id === itemId);
+    if (i >= 0) items[i] = data.item;
+    Object.assign(pk.data.inspection, data.inspection);
+    pk.dirty = true;
+    sfRenderInspection();
+  } catch (e) {
+    console.error(e);
+    fabToast('Could not save that check — check your connection.', 'error');
+  }
+}
+
+async function sfSignOff(override = false) {
+  if (!sfFabUser) { document.getElementById('sf-pin-overlay').style.display = 'flex'; return; }
+  const pk = sfPk;
+  const what = `${pk.data.elevation.type || ''} ${pk.data.elevation.tag || ''}`.trim();
+  if (!override) {
+    const ok = await fabConfirm({
+      title: 'Sign off inspection',
+      message: `Sign off ${what} as ${sfFabUser.name}? Your sign-off is final.`,
+      confirmLabel: 'Sign off',
+      confirmClass: 'btn-success',
+    });
+    if (!ok) return;
+  }
+  try {
+    const r = await API(`/shop/elevations/${pk.elevId}/inspection/sign-off`, {
+      method: 'POST',
+      body: JSON.stringify({ fab_user_id: sfFabUser.user_id, ...(override ? { override: true } : {}) }),
+    });
+    const data = await r.json().catch(() => ({}));
+    if (sfNeedsSignIn(r, data)) return;
+    if (!r.ok) {
+      if (data.code === 'stage_gated' && sfIsManager() && !override) {
+        const ok = await fabConfirm({
+          title: 'Override gate',
+          message: `${sfGateMsg(data)} Sign off and complete Inspection anyway?`,
+          confirmLabel: 'Override & sign off',
+          confirmClass: 'btn-warning',
+        });
+        if (ok) await sfSignOff(true);
+        return;
+      }
+      fabToast(data.code === 'stage_gated' ? sfGateMsg(data) : (data.message || 'Could not sign off.'), 'error');
+      return;
+    }
+    fabToast(`${what} inspection signed off.`, 'success');
+    if (sfPk === pk) sfClosePacket();
+    await reload();
+    sfCheckElevationCompletionById(pk.elevId);
+  } catch (e) {
+    console.error(e);
+    fabToast('Could not sign off — check your connection and try again.', 'error');
+  }
+}
+
+// ── Supervisor check (optional double-check after the fabricator's final sign-off) ──
+let _sfVerifyElevId = null;
+
+function sfOpenVerify(elevId) {
+  if (!sfIsManager()) {
+    fabToast('Sign in as a manager or admin to check an inspection.', 'error');
+    return;
+  }
+  const elev = sfWOs.flatMap(w => w.elevations || []).find(e => e.id === elevId);
+  const ins = (sfPk?.elevId === elevId ? sfPk.data?.inspection : null) || elev?.inspection;
+  _sfVerifyElevId = elevId;
+  document.getElementById('sf-verify-sub').textContent =
+    `${elev?.elevation_type?.name || ''} ${elev?.elevation_tag || ''}`.trim()
+    + (ins?.signed_off_by ? ` · signed off by ${ins.signed_off_by}` : '');
+  document.getElementById('sf-verify-note').value = ins?.verify_note || '';
+  document.getElementById('sf-verify').style.display = 'flex';
+}
+
+function sfCloseVerify() {
+  document.getElementById('sf-verify').style.display = 'none';
+  _sfVerifyElevId = null;
+}
+
+async function sfSendVerify(result) {
+  const elevId = _sfVerifyElevId;
+  if (!elevId) return;
+  const note = document.getElementById('sf-verify-note').value.trim();
+  if (result === 'issue' && !note) {
+    fabToast('Describe the issue in the note.', 'error');
+    document.getElementById('sf-verify-note').focus();
+    return;
+  }
+  try {
+    const r = await API(`/shop/elevations/${elevId}/inspection/verify`, {
+      method: 'POST',
+      body: JSON.stringify({ fab_user_id: sfFabUser.user_id, result, note: note || null }),
+    });
+    const data = await r.json().catch(() => ({}));
+    if (sfNeedsSignIn(r, data)) { sfCloseVerify(); return; }
+    if (!r.ok) { fabToast(data.message || 'Could not save the check.', 'error'); return; }
+    sfCloseVerify();
+    fabToast(result === 'ok' ? 'Inspection checked OK.' : 'Issue recorded on the inspection.', result === 'ok' ? 'success' : 'warning');
+    if (sfPk?.elevId === elevId && sfPk.data) {
+      sfPk.data.inspection = data.inspection;
+      sfPk.dirty = true;
+      sfRenderInspection();
+    } else {
+      await reload();
+    }
+  } catch (e) {
+    console.error(e);
+    fabToast('Could not save the check — check your connection.', 'error');
+  }
+}
+
 // ── Loading ────────────────────────────────────────────────────────────────
 async function sfGet(path) {
   const r = await API(path);
@@ -1336,7 +1682,7 @@ function sfSetAllExpanded(open) {
 
 // Don't rebuild the board under an operator who is mid-interaction
 function sfBusy() {
-  return ['sf-elev-complete-prompt', 'sf-elev-reopen-prompt', 'sf-hold-prompt', 'sf-stage-menu', 'sf-pin-overlay', 'fab-confirm-overlay']
+  return ['sf-elev-complete-prompt', 'sf-elev-reopen-prompt', 'sf-hold-prompt', 'sf-stage-menu', 'sf-pin-overlay', 'fab-confirm-overlay', 'sf-packet', 'sf-verify']
     .some(id => { const el = document.getElementById(id); return el && getComputedStyle(el).display !== 'none'; })
     || document.activeElement === document.getElementById('sf-search');
 }

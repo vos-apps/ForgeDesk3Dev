@@ -120,6 +120,11 @@ Route::prefix('v1')->group(function () {
     Route::patch('/shop/elevations/{id}/complete-stages', [\App\Http\Controllers\Api\ShopFloorController::class, 'bulkCompleteStages'])->middleware('throttle:120,1');
     Route::patch('/shop/work-orders/{id}/stages/bulk-complete', [\App\Http\Controllers\Api\ShopFloorController::class, 'bulkCompleteWoStage'])->middleware('throttle:120,1');
     Route::post('/shop/undo', [\App\Http\Controllers\Api\ShopFloorController::class, 'undo'])->middleware('throttle:120,1');
+    // Packet sheet + digital inspection sign-off (writes need the PIN's kiosk token).
+    Route::get('/shop/elevations/{id}/packet', [\App\Http\Controllers\Api\ShopFloorController::class, 'packet'])->middleware('throttle:60,1');
+    Route::patch('/shop/inspection-items/{id}', [\App\Http\Controllers\Api\ShopFloorController::class, 'markInspectionItem'])->middleware('throttle:240,1');
+    Route::post('/shop/elevations/{id}/inspection/sign-off', [\App\Http\Controllers\Api\ShopFloorController::class, 'signOffInspection'])->middleware('throttle:60,1');
+    Route::post('/shop/elevations/{id}/inspection/verify', [\App\Http\Controllers\Api\ShopFloorController::class, 'verifyInspection'])->middleware('throttle:60,1');
     // ─────────────────────────────────────────────────────────────────────────
 
     // Photo links inside shipment report PDFs: a click from a PDF viewer carries no session, so these are
@@ -1052,6 +1057,14 @@ Route::middleware('auth:sanctum')->group(function () {
             Route::post('/quality-reports/{id}/review', [\App\Http\Controllers\Api\QualityReportController::class, 'review'])->middleware('permission:quality.verify');
             Route::post('/quality-reports/{id}/reject', [\App\Http\Controllers\Api\QualityReportController::class, 'reject'])->middleware('permission:quality.verify');
             Route::delete('/quality-reports/{id}', [\App\Http\Controllers\Api\QualityReportController::class, 'destroy'])->middleware('permission:quality.delete');
+
+            // Door inspections: digital packet sign-offs from the shop floor (static paths before {elevation}).
+            Route::get('/door-inspections', [\App\Http\Controllers\Api\DoorInspectionController::class, 'index']);
+            Route::get('/door-inspections/filters', [\App\Http\Controllers\Api\DoorInspectionController::class, 'filters']);
+            Route::get('/door-inspections/report', [\App\Http\Controllers\Api\DoorInspectionController::class, 'report']);
+            Route::get('/door-inspections/export/csv', [\App\Http\Controllers\Api\DoorInspectionController::class, 'exportCsv']);
+            Route::get('/door-inspections/{elevation}', [\App\Http\Controllers\Api\DoorInspectionController::class, 'show'])->whereNumber('elevation');
+            Route::post('/door-inspections/{elevation}/verify', [\App\Http\Controllers\Api\DoorInspectionController::class, 'verify'])->whereNumber('elevation')->middleware('permission:quality.verify');
         });
     });
 });

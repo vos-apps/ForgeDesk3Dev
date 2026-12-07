@@ -42,6 +42,12 @@ class FdWoStage extends Model
         return str_contains(mb_strtolower((string) $this->name), 'program');
     }
 
+    /** The Door / Frame "Inspection" step: completed by signing off the packet's inspection points. */
+    public function isInspection(): bool
+    {
+        return mb_strtolower(trim((string) $this->name)) === 'inspection';
+    }
+
     public static function defaultProgrammerId(): ?int
     {
         $name = config('fabrication.default_programmer');

@@ -4,6 +4,7 @@ namespace App\Services;
 
 use App\Exceptions\StageGatedException;
 use App\Models\FdWoStage;
+use App\Services\Quality\DoorInspectionService;
 use Illuminate\Support\Collection;
 
 /**
@@ -91,6 +92,22 @@ class StageGateService
     }
 
     /**
+     * Why an Inspection step can't be completed yet, or null: its line has packet inspection points that
+     * have not been signed off. A line with no configuration, or whose sheet has no inspection points, is
+     * never held up by this.
+     */
+    public function blockingInspectionReasonFor(FdWoStage $stage): ?string
+    {
+        if (! $stage->isInspection() || ! $stage->elevation) {
+            return null;
+        }
+
+        return app(DoorInspectionService::class)->awaitingSignOff($stage->elevation)
+            ? 'Inspection: check every point on the packet and sign off to complete this step.'
+            : null;
+    }
+
+    /**
      * Enforce the gate for a stage moving to $toStatus. No-op unless the move is
      * an activation. When blocked: throw StageGatedException unless $override, in
      * which case $logOverride($blockingStage) is invoked and the move proceeds.
@@ -110,6 +127,17 @@ class StageGateService
             }
             if ($logOverride) {
                 $logOverride((object) ['id' => 0, 'name' => 'Configurator']);
+            }
+        }
+
+        // The Inspection step on a configured door / frame line completes by signing off the packet's
+        // inspection points on the shop floor display, not by a plain tap.
+        if ($toStatus === 'complete' && ($reason = $this->blockingInspectionReasonFor($stage))) {
+            if (! $override) {
+                throw new StageGatedException(0, 'Inspection sign-off', $reason);
+            }
+            if ($logOverride) {
+                $logOverride((object) ['id' => 0, 'name' => 'Inspection sign-off']);
             }
         }
 

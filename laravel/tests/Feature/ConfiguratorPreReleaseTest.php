@@ -100,7 +100,9 @@ class ConfiguratorPreReleaseTest extends TestCase
 
         $rows = FdWoElevation::where('work_order_id', $holding->id)->with('elevationType', 'stages')->get();
         $this->assertSame(['Door|1408A'], $rows->map(fn ($e) => $e->elevationType->name.'|'.$e->elevation_tag)->all());
-        $this->assertCount(3, $rows->first()->stages);
+        // The Door tier's steps, ending with the packet Inspection sign-off.
+        $this->assertCount(4, $rows->first()->stages);
+        $this->assertSame('Inspection', $rows->first()->stages->last()->name);
 
         $lines = Part::where('cut_job_id', $this->cutJobFor($holding->id)->id)->pluck('description')->all();
         $this->assertSame(['Stile'], $lines, 'only the door goes to CutFlow');

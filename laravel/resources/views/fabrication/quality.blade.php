@@ -1,6 +1,6 @@
 @extends('layouts.app')
 
-@section('title', 'Quality Reports')
+@section('title', 'Quality')
 
 @section('content')
     <style>
@@ -16,8 +16,8 @@
           <div class="row g-2 align-items-center">
             <div class="col">
               <div class="page-pretitle">Fabrication</div>
-              <h1 class="page-title">Quality Reports</h1>
-              <p class="text-muted">Uploaded quality-issue PDFs matched to work order elevations, pending manager review</p>
+              <h1 class="page-title">Quality</h1>
+              <p class="text-muted">Quality-issue reports matched to work order elevations, and door / frame inspection sign-offs from the shop floor</p>
             </div>
             <div class="col-auto ms-auto d-print-none">
               <div class="btn-list">
@@ -32,6 +32,12 @@
 
       <main id="content" class="page-body">
         <div class="container-xl">
+          <ul class="nav nav-tabs mb-3" role="tablist">
+            <li class="nav-item"><button class="nav-link active" id="qr-tab-btn-reports" data-bs-toggle="tab" data-bs-target="#qr-tab-reports" type="button" role="tab">Quality Reports</button></li>
+            <li class="nav-item"><button class="nav-link" id="qr-tab-btn-doors" data-bs-toggle="tab" data-bs-target="#qr-tab-doors" type="button" role="tab" onclick="diActivate()">Door Inspections</button></li>
+          </ul>
+          <div class="tab-content">
+          <div class="tab-pane active show" id="qr-tab-reports" role="tabpanel">
           <div class="d-flex justify-content-end gap-2 mb-2">
             <button class="btn btn-outline-secondary btn-sm" onclick="qrOpenReportSettings()">
               <i class="ti ti-settings me-1"></i>Report Settings
@@ -141,8 +147,91 @@
               </div>
             </div>
           </div>
+          </div>{{-- /#qr-tab-reports --}}
+
+          <div class="tab-pane" id="qr-tab-doors" role="tabpanel">
+            <div class="card mb-3">
+              <div class="card-body">
+                <div class="row g-2 align-items-end">
+                  <div class="col-md-3">
+                    <label class="form-label">Job</label>
+                    <select class="form-select" id="di-job" onchange="diJobChanged()"><option value="">Recent activity (all jobs)</option></select>
+                  </div>
+                  <div class="col-md-3">
+                    <label class="form-label">Work order</label>
+                    <select class="form-select" id="di-wo" onchange="diLoad()"><option value="">All work orders</option></select>
+                  </div>
+                  <div class="col-md-2">
+                    <label class="form-label">Status</label>
+                    <select class="form-select" id="di-status" onchange="diLoad()">
+                      <option value="">Any</option>
+                      <option value="outstanding">Not signed off</option>
+                      <option value="in_progress">In progress</option>
+                      <option value="signed_off">Signed off</option>
+                      <option value="corrected">Failed &amp; corrected</option>
+                      <option value="failed">Failing now</option>
+                      <option value="unverified">Signed off, no supervisor check</option>
+                      <option value="issue">Supervisor issue</option>
+                    </select>
+                  </div>
+                  <div class="col-md-2">
+                    <label class="form-label">Search</label>
+                    <input type="search" class="form-control" id="di-search" placeholder="Tag or job" oninput="diSearchChanged()">
+                  </div>
+                  <div class="col-md-2 d-flex gap-2 justify-content-end">
+                    <button class="btn btn-outline-secondary" onclick="diExportCsv()" title="Export the list as CSV"><i class="ti ti-file-spreadsheet"></i></button>
+                    <button class="btn btn-primary" id="di-report-btn" onclick="diScopeReport()" disabled title="Choose a job or work order"><i class="ti ti-file-type-pdf me-1"></i>Report</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div class="row row-cards mb-3" id="di-totals"></div>
+
+            <div class="card">
+              <div class="table-responsive">
+                <table class="table table-vcenter card-table">
+                  <thead>
+                    <tr>
+                      <th>Work Order</th>
+                      <th>Tag</th>
+                      <th>Type</th>
+                      <th>Status</th>
+                      <th>Points</th>
+                      <th>Signed Off</th>
+                      <th>Supervisor Check</th>
+                      <th class="w-1"></th>
+                    </tr>
+                  </thead>
+                  <tbody id="di-body"><tr><td colspan="8" class="text-muted text-center py-4">Loading…</td></tr></tbody>
+                </table>
+              </div>
+              <div class="card-footer text-muted small" id="di-foot" style="display:none"></div>
+            </div>
+          </div>{{-- /#qr-tab-doors --}}
+          </div>{{-- /.tab-content --}}
         </div>
       </main>
+
+    <!-- Door inspection detail -->
+    <div class="modal" id="di-modal" tabindex="-1">
+      <div class="modal-dialog modal-xl modal-dialog-scrollable">
+        <div class="modal-content">
+          <div class="modal-header">
+            <div>
+              <h5 class="modal-title" id="di-m-title"></h5>
+              <div class="text-muted small" id="di-m-sub"></div>
+            </div>
+            <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+          </div>
+          <div class="modal-body" id="di-m-body"></div>
+          <div class="modal-footer">
+            <button type="button" class="btn btn-outline-secondary me-auto" id="di-m-pdf"><i class="ti ti-file-type-pdf me-1"></i>Door report</button>
+            <button type="button" class="btn" data-bs-dismiss="modal">Close</button>
+          </div>
+        </div>
+      </div>
+    </div>
     </div>
 
     <!-- Upload modal -->
@@ -1306,5 +1395,246 @@ async function qrExportAnalyticsPdf() {
     btn.innerHTML = '<i class="ti ti-file-type-pdf me-1"></i>Save charts as PDF';
   }
 }
+
+// ── Door inspections (digital packet sign-offs from the shop floor) ──────────
+let diJobs = [];
+let diLoaded = false;
+let diSearchTimer = null;
+let diCurrent = null;   // elevation id open in the detail modal
+
+const DI_RESULT = { pass: ['Pass', 'success'], fail: ['Fail', 'danger'], na: ['N/A', 'secondary'] };
+const DI_STATUS = { not_started: ['Not started', 'secondary'], in_progress: ['In progress', 'yellow'], signed_off: ['Signed off', 'green'] };
+
+function diEsc(s) {
+  return String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+
+function diTime(iso) {
+  return iso ? new Date(iso).toLocaleString([], { year: 'numeric', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : '';
+}
+
+async function diActivate() {
+  if (location.hash !== '#door-inspections') history.replaceState(null, '', '#door-inspections');
+  if (diLoaded) return;
+  diLoaded = true;
+  try {
+    diJobs = (await qrApiJson('/door-inspections/filters'))?.jobs ?? [];
+    const sel = document.getElementById('di-job');
+    diJobs.forEach(j => sel.add(new Option(j.name || `Job #${j.id}`, j.id)));
+  } catch (e) {
+    console.error(e);
+  }
+  await diLoad();
+}
+
+function diJobChanged() {
+  const job = diJobs.find(j => String(j.id) === document.getElementById('di-job').value);
+  const wo = document.getElementById('di-wo');
+  wo.innerHTML = '<option value="">All work orders</option>';
+  (job?.work_orders || []).forEach(w => wo.add(new Option(w.name + (w.archived ? ' (archived)' : ''), w.id)));
+  diLoad();
+}
+
+function diSearchChanged() {
+  clearTimeout(diSearchTimer);
+  diSearchTimer = setTimeout(diLoad, 300);
+}
+
+function diParams() {
+  const p = new URLSearchParams();
+  const job = document.getElementById('di-job').value;
+  const wo = document.getElementById('di-wo').value;
+  const status = document.getElementById('di-status').value;
+  const search = document.getElementById('di-search').value.trim();
+  if (job) p.append('business_job_id', job);
+  if (wo) p.append('work_order_id', wo);
+  if (status) p.append('status', status);
+  if (search) p.append('search', search);
+  return p;
+}
+
+async function diLoad() {
+  const body = document.getElementById('di-body');
+  const job = document.getElementById('di-job').value;
+  const wo = document.getElementById('di-wo').value;
+  const btn = document.getElementById('di-report-btn');
+  btn.disabled = !job && !wo;
+  btn.title = wo ? 'Report for this work order' : (job ? 'Report for this job' : 'Choose a job or work order');
+  try {
+    const data = await qrApiJson(`/door-inspections?${diParams()}`);
+    if (!data) return;
+    diRenderTotals(data.totals);
+    const rows = data.rows || [];
+    if (!rows.length) {
+      body.innerHTML = `<tr><td colspan="8" class="text-muted text-center py-4">${job || wo
+        ? 'No configured door or frame lines match.'
+        : 'No inspections recorded yet. Choose a job to see every line, including ones not started.'}</td></tr>`;
+    } else {
+      body.innerHTML = rows.map(diRow).join('');
+    }
+    const foot = document.getElementById('di-foot');
+    foot.style.display = data.truncated ? '' : 'none';
+    foot.textContent = data.truncated ? 'Showing the first 1000 lines — narrow the filters to see the rest.' : '';
+  } catch (e) {
+    console.error(e);
+    body.innerHTML = '<tr><td colspan="8" class="text-danger text-center py-4">Failed to load door inspections.</td></tr>';
+  }
+}
+
+function diRenderTotals(t) {
+  const tile = (label, value, color) => `<div class="col-6 col-md-4 col-xl-2"><div class="card card-sm"><div class="card-body">
+    <div class="text-muted small">${label}</div><div class="h2 mb-0 ${color && value ? 'text-' + color : ''}">${value}</div></div></div></div>`;
+  document.getElementById('di-totals').innerHTML = t ? [
+    tile('Lines', t.lines), tile('Signed off', t.signed_off, 'green'), tile('Not signed off', t.outstanding),
+    tile('Failed &amp; corrected', t.corrected, 'orange'), tile('Supervisor checked', t.verified), tile('Supervisor issues', t.issues, 'red'),
+  ].join('') : '';
+}
+
+function diStatusBadge(status) {
+  const [label, color] = DI_STATUS[status] || [status, 'secondary'];
+  return `<span class="badge bg-${color}-lt text-${color}">${label}</span>`;
+}
+
+function diVerifyBadge(i) {
+  if (!i?.verify_result) return '<span class="text-muted">—</span>';
+  return i.verify_result === 'ok'
+    ? `<span class="badge bg-green-lt text-green">OK</span> <span class="small">${diEsc(i.verified_by || '')}</span>`
+    : `<span class="badge bg-red-lt text-red">Issue</span> <span class="small">${diEsc(i.verified_by || '')}</span>`;
+}
+
+function diRow(r) {
+  const i = r.inspection;
+  const points = i
+    ? `${i.checked}/${i.total}${i.failed ? ` <span class="badge bg-red-lt text-red">${i.failed} failing</span>` : ''}${i.corrected ? ` <span class="badge bg-orange-lt text-orange" title="Failed, then fixed and re-checked">${i.corrected} corrected</span>` : ''}`
+    : '<span class="text-muted">—</span>';
+  const signed = i?.signed_off_by ? `${diEsc(i.signed_off_by)}<div class="text-muted small">${diTime(i.signed_off_at)}</div>` : '<span class="text-muted">—</span>';
+  return `<tr style="cursor:pointer" onclick="diOpen(${r.elevation_id})">
+    <td>${diEsc(r.work_order || '')}<div class="text-muted small">${diEsc(r.job || '')}</div></td>
+    <td><strong>${diEsc(r.tag)}</strong></td>
+    <td>${diEsc(r.kind || '')}</td>
+    <td>${diStatusBadge(r.status)}</td>
+    <td>${points}</td>
+    <td>${signed}</td>
+    <td>${diVerifyBadge(i)}</td>
+    <td><button class="btn btn-sm btn-ghost-secondary" title="Door report (PDF)" onclick="event.stopPropagation(); diReport('door', ${r.elevation_id})"><i class="ti ti-file-type-pdf"></i></button></td>
+  </tr>`;
+}
+
+async function diOpen(elevationId) {
+  diCurrent = elevationId;
+  document.getElementById('di-m-title').textContent = 'Loading…';
+  document.getElementById('di-m-sub').textContent = '';
+  document.getElementById('di-m-body').innerHTML = '<div class="text-center py-4"><div class="spinner-border"></div></div>';
+  document.getElementById('di-m-pdf').onclick = () => diReport('door', elevationId);
+  qrShowModal('di-modal');
+  try {
+    diRenderDetail(await qrApiJson(`/door-inspections/${elevationId}`));
+  } catch (e) {
+    document.getElementById('di-m-body').innerHTML = `<div class="text-danger">${diEsc(e.message || 'Failed to load.')}</div>`;
+  }
+}
+
+function diRenderDetail(data) {
+  if (!data) return;
+  const { line, inspection: i } = data;
+  document.getElementById('di-m-title').textContent = `${line.kind || ''} ${line.tag}`.trim();
+  document.getElementById('di-m-sub').textContent = [line.work_order, line.job, i?.sheet_title || line.sheet_title].filter(Boolean).join(' · ');
+  if (!i) {
+    document.getElementById('di-m-body').innerHTML = '<div class="text-muted">This line has no packet sheet to inspect.</div>';
+    return;
+  }
+
+  const items = i.items.length ? `<table class="table table-sm table-vcenter">
+      <thead><tr><th>Check</th><th>Should be</th><th>Result</th><th>Checked by</th><th>Note</th></tr></thead>
+      <tbody>${i.items.map(it => {
+        const [label, color] = DI_RESULT[it.result] || ['—', 'secondary'];
+        return `<tr class="${it.result === 'fail' ? 'table-danger' : ''}">
+          <td>${diEsc(it.label)}</td>
+          <td class="text-nowrap fw-bold">${diEsc(it.expected)}</td>
+          <td><span class="badge bg-${color}-lt text-${color}">${label}</span>${it.ever_failed && it.result !== 'fail' ? ' <span class="text-orange small">failed earlier</span>' : ''}</td>
+          <td>${diEsc(it.checked_by || '')}<div class="text-muted small">${diTime(it.checked_at)}</div></td>
+          <td class="small">${diEsc(it.note || '')}</td>
+        </tr>`;
+      }).join('')}</tbody></table>`
+    : '<div class="text-muted mb-3">No inspection points on this sheet.</div>';
+
+  const signed = i.status === 'signed_off'
+    ? `<div class="alert alert-success py-2">Signed off by <strong>${diEsc(i.signed_off_by || '')}</strong> · ${diTime(i.signed_off_at)}</div>`
+    : `<div class="alert alert-secondary py-2">${diStatusBadge(i.status)} ${i.checked}/${i.total} checked — not signed off yet.</div>`;
+
+  const verified = i.verify_result
+    ? `<div class="alert ${i.verify_result === 'ok' ? 'alert-success' : 'alert-danger'} py-2">Supervisor check: <strong>${i.verify_result === 'ok' ? 'OK' : 'Issue'}</strong>
+        by ${diEsc(i.verified_by || '')} · ${diTime(i.verified_at)}${i.verify_note ? `<div class="mt-1">${diEsc(i.verify_note)}</div>` : ''}</div>` : '';
+
+  const canVerify = i.status === 'signed_off' && (typeof hasPermission !== 'function' || hasPermission('quality.verify'));
+  const verifyForm = canVerify ? `<div class="card card-sm mb-3"><div class="card-body">
+      <div class="fw-bold mb-2">${i.verify_result ? 'Update supervisor check' : 'Supervisor check'} <span class="text-muted fw-normal small">— optional; the fabricator's sign-off stands either way</span></div>
+      <textarea class="form-control mb-2" id="di-verify-note" rows="2" placeholder="Note (required for an issue)">${diEsc(i.verify_note || '')}</textarea>
+      <div class="d-flex gap-2">
+        <button class="btn btn-success" onclick="diVerify('ok')"><i class="ti ti-check me-1"></i>Checked OK</button>
+        <button class="btn btn-outline-danger" onclick="diVerify('issue')"><i class="ti ti-alert-triangle me-1"></i>Issue found</button>
+      </div></div></div>` : '';
+
+  const logs = (i.logs || []).length ? `<div class="fw-bold mt-3 mb-1">History</div><ul class="list-unstyled small mb-0">${i.logs.map(l =>
+      `<li class="mb-1"><span class="text-muted">${diTime(l.at)}</span> — ${diEsc(l.message)}</li>`).join('')}</ul>` : '';
+
+  document.getElementById('di-m-body').innerHTML = signed + verified + verifyForm + items + logs;
+}
+
+async function diVerify(result) {
+  const note = document.getElementById('di-verify-note')?.value.trim() || '';
+  if (result === 'issue' && !note) {
+    showNotification('Describe the issue in the note.', 'warning');
+    return;
+  }
+  try {
+    diRenderDetail(await qrApiJson(`/door-inspections/${diCurrent}/verify`, { method: 'POST', body: JSON.stringify({ result, note: note || null }) }));
+    showNotification(result === 'ok' ? 'Inspection checked OK.' : 'Issue recorded.', result === 'ok' ? 'success' : 'warning');
+    diLoad();
+  } catch (e) {
+    showNotification(e.message || 'Could not save the check.', 'danger');
+  }
+}
+
+function diScopeReport() {
+  const wo = document.getElementById('di-wo').value;
+  const job = document.getElementById('di-job').value;
+  if (wo) diReport('work_order', wo);
+  else if (job) diReport('job', job);
+}
+
+async function diReport(scope, id) {
+  try {
+    const response = await fetch(`${API_BASE}/door-inspections/report?scope=${scope}&id=${id}`, {
+      credentials: 'include',
+      headers: { 'X-CSRF-TOKEN': document.querySelector('meta[name="csrf-token"]').content },
+    });
+    if (!response.ok) throw new Error(response.status === 404 ? 'Nothing to report.' : 'Report failed');
+    await qrDownloadBlob(response, `door-inspections-${scope}-${id}.pdf`);
+  } catch (e) {
+    showNotification(e.message || 'Report failed', 'danger');
+  }
+}
+
+async function diExportCsv() {
+  try {
+    const response = await fetch(`${API_BASE}/door-inspections/export/csv?${diParams()}`, {
+      credentials: 'include',
+      headers: { 'X-CSRF-TOKEN': document.querySelector('meta[name="csrf-token"]').content },
+    });
+    if (!response.ok) throw new Error('Export failed');
+    await qrDownloadBlob(response, `door-inspections-${new Date().toISOString().split('T')[0]}.csv`);
+  } catch (e) {
+    showNotification(e.message || 'Export failed', 'danger');
+  }
+}
+
+// Open straight on the tab from a link (e.g. /fabrication/quality#door-inspections).
+document.addEventListener('DOMContentLoaded', () => {
+  if (location.hash === '#door-inspections') {
+    document.getElementById('qr-tab-btn-doors').click();   // shows the tab and loads it
+  }
+  document.getElementById('qr-tab-btn-reports').addEventListener('click', () => history.replaceState(null, '', location.pathname + location.search));
+});
 </script>
 @endpush

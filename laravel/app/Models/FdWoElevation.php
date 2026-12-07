@@ -167,6 +167,18 @@ class FdWoElevation extends Model
         return $this->hasMany(FdWoStage::class, 'elevation_id')->orderBy('sort_order');
     }
 
+    public function doorInspection(): \Illuminate\Database\Eloquent\Relations\HasOne
+    {
+        return $this->hasOne(DoorInspection::class, 'elevation_id');
+    }
+
+    /** A door or frame line built from a configurator opening: it has a packet sheet (and inspection points). */
+    public function hasPacket(): bool
+    {
+        return $this->door_frame_configuration_id !== null
+            && in_array($this->elevationType?->name, ['Door', 'Frame'], true);
+    }
+
     public function qualityReports(): HasMany
     {
         return $this->hasMany(QualityReport::class, 'elevation_id');

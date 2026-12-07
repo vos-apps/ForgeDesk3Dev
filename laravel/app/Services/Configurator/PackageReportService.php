@@ -7,6 +7,7 @@ use App\Models\ConfiguratorHwlibVariable;
 use App\Models\ConfiguratorPdfTemplate;
 use App\Models\ConfiguratorSetting;
 use App\Models\DoorFrameConfiguration;
+use App\Models\FdWoElevation;
 use Illuminate\Database\Eloquent\Collection as EloquentCollection;
 use Illuminate\Support\Collection;
 
@@ -178,6 +179,45 @@ class PackageReportService
                 'frame' => ConfiguratorPdfTemplate::layoutFor('frame'),
             ],
         ];
+    }
+
+    /**
+     * The one packet sheet for a door / frame work order line: a single door's leaf (pair lines are tagged
+     * "-LH" / "-RH", a merged pair's lines carry each leaf's own tag) or a frame (a pair's frame line carries
+     * the first leaf's tag; its sheet is tagged with both). Null when the line has no configuration or no
+     * matching sheet.
+     *
+     * @return array{sheet: array, meta: array, blocks: array, layouts: array}|null
+     */
+    public function sheetForElevation(FdWoElevation $elevation): ?array
+    {
+        $elevation->loadMissing(['elevationType', 'workOrder.businessJob', 'doorFrameConfiguration']);
+        $config = $elevation->doorFrameConfiguration;
+        $kind = strtolower((string) $elevation->elevationType?->name);
+        if (! $config || ! in_array($kind, ['door', 'frame'], true)) {
+            return null;
+        }
+
+        $job = $elevation->workOrder?->businessJob;
+        $label = $job ? "{$job->job_number}-{$elevation->workOrder->release_token}" : $elevation->workOrder?->release_token;
+        $this->forWorkOrder([$config->id => ['door' => $kind === 'door', 'frame' => $kind === 'frame']], $label);
+        $data = $this->build(collect([$config]), ['cut_list' => false, 'stock' => false, 'bom' => false, 'field_install' => false]);
+        $this->forWorkOrder([], null);
+
+        $records = collect($data['records'])->where('kind', $kind)->values();
+        $tag = trim((string) $elevation->elevation_tag);
+
+        if ($kind === 'door') {
+            $base = ElevationConfigurationMatcher::stripLeafSuffix($tag);
+            $role = $base === $tag ? null : (str_starts_with(strtoupper(substr($tag, strlen($base) + 1)), 'L') ? 'lh' : 'rh');
+            $match = $records->first(fn ($r) => $r['tag'] === $tag && ($r['leaf'] === 'single' || $role === null || $r['leaf'] === $role))
+                ?? $records->first(fn ($r) => $r['tag'] === $base && $r['leaf'] === $role);
+        } else {
+            $match = $records->first(fn ($r) => in_array($tag, explode(' / ', $r['tag']), true));
+        }
+        $match ??= $records->count() === 1 ? $records->first() : null;
+
+        return $match ? ['sheet' => $match, 'meta' => $data['meta'], 'blocks' => $data['blocks'], 'layouts' => $data['layouts']] : null;
     }
 
     /**
@@ -414,7 +454,7 @@ class PackageReportService
         $data['hwlib_variables'] = $this->variableRows($links, $variables, $kind);
         $data['hwlib_inspection'] = $this->inspectionRows($links, $variables, $kind);
 
-        return ['kind' => $kind, 'title' => $title, 'pills' => $pills, 'data' => $data];
+        return ['kind' => $kind, 'title' => $title, 'tag' => $tag, 'leaf' => $leaf['role'] ?? null, 'pills' => $pills, 'data' => $data];
     }
 
     /**
@@ -689,9 +729,11 @@ class PackageReportService
         return $rows;
     }
 
+    /** @return array<int, array{key: string, code: string, label: string, value: string}> */
     private function inspectionRows(Collection $links, array $variables, string $kind): array
     {
         $rows = [];
+        $seen = [];
         foreach ($links as $link) {
             $all = $variables[$link->id]['rows'] ?? [];
             foreach ($all as $v) {
@@ -699,7 +741,15 @@ class PackageReportService
                     continue;
                 }
                 $strike = $kind === 'frame' ? $this->prepOnlyStrike($link) : null;
-                $rows[] = [($strike?->name ?? $link->item->category?->name ?? '').' — '.$this->displayLabel($v, $all)." ({$v['code']})", $v['unit'] ? $this->fractionInch($v['value']) : $v['value']];
+                // The key names the point independently of the link row, so a re-linked item keeps its result.
+                $key = ($link->item_id ?? 0).':'.$v['code'];
+                $seen[$key] = ($seen[$key] ?? 0) + 1;
+                $rows[] = [
+                    'key' => $seen[$key] > 1 ? "{$key}#{$seen[$key]}" : $key,
+                    'code' => $v['code'],
+                    'label' => ($strike?->name ?? $link->item->category?->name ?? '').' — '.$this->displayLabel($v, $all)." ({$v['code']})",
+                    'value' => $v['unit'] ? $this->fractionInch($v['value']) : (string) $v['value'],
+                ];
             }
         }
 
