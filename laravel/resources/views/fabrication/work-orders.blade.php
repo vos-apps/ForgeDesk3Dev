@@ -571,7 +571,7 @@
             <hr class="my-3">
           </div>
           <p class="text-muted small mb-2">
-            Each row creates Door and/or Frame elevations with <strong>Programmed → CNC → Assembled</strong> stages.
+            Each row creates Door and/or Frame elevations with the steps set up for those types in Shop Setup.
             Leave the table empty and click Skip to finish without doors or frames.
           </p>
           <div class="table-responsive">
@@ -754,7 +754,7 @@
         </div>
         <p class="text-muted small mb-3">
           Each row creates Door and/or Frame elevations with
-          <strong>Programmed → CNC → Assembled</strong> stages.
+          the steps set up for those types in Shop Setup.
           Matching a door to a frame with the same tag links them visually.
         </p>
         <div class="table-responsive">

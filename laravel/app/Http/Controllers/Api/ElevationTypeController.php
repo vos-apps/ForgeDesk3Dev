@@ -6,7 +6,9 @@ use App\Http\Controllers\Controller;
 use App\Models\FdElevationType;
 use App\Models\FdStageTemplate;
 use App\Models\FdStageTemplateSet;
+use App\Models\FdWoStage;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 
 class ElevationTypeController extends Controller
 {
@@ -178,7 +180,15 @@ class ElevationTypeController extends Controller
             $template->template_set_id = (int) $request->template_set_id;
         }
 
-        $template->save();
+        $oldName = $template->getOriginal('name');
+        DB::transaction(function () use ($template, $oldName) {
+            $template->save();
+            // Work-order steps are copies made from the template; carry a rename to the ones still using the old
+            // name, leaving any renamed by hand on a work order alone.
+            if ($template->wasChanged('name')) {
+                FdWoStage::where('template_id', $template->id)->where('name', $oldName)->update(['name' => $template->name]);
+            }
+        });
 
         return response()->json(['updated' => $id, 'template' => [
             'id' => $template->id,

@@ -7,6 +7,7 @@ use App\Models\FdElevationType;
 use App\Models\FdStageTemplate;
 use App\Models\FdStageTemplateSet;
 use App\Models\FdWoElevation;
+use App\Models\FdWoStage;
 use App\Models\FdWorkOrder;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -129,6 +130,21 @@ class StageTemplateTierTest extends TestCase
             'elevation_tag' => 'CW-EM', 'elevation_type_id' => $this->type->id,
         ])->assertCreated()->json('stages');
         $this->assertEquals(2, collect($stages)->firstWhere('name', 'Material Check')['minutes_per_joint']);
+    }
+
+    public function test_renaming_a_step_template_renames_its_work_order_steps_except_hand_renamed_ones(): void
+    {
+        $wo = $this->workOrder();
+        $first = $this->postJson("/api/v1/work-orders/{$wo->id}/elevations", ['elevation_tag' => 'CW-1', 'elevation_type_id' => $this->type->id])->assertCreated();
+        $second = $this->postJson("/api/v1/work-orders/{$wo->id}/elevations", ['elevation_tag' => 'CW-2', 'elevation_type_id' => $this->type->id])->assertCreated();
+        $template = FdStageTemplate::where('template_set_id', $this->standard->id)->where('name', 'Member Fab')->sole();
+        $handRenamed = FdWoStage::where('elevation_id', $second->json('id'))->where('template_id', $template->id)->sole();
+        $handRenamed->update(['name' => 'Member Fab (rush)']);
+
+        $this->patchJson("/api/v1/stage-templates/{$template->id}", ['name' => 'Fab Members'])->assertOk();
+
+        $this->assertSame('Fab Members', FdWoStage::where('elevation_id', $first->json('id'))->where('template_id', $template->id)->value('name'));
+        $this->assertSame('Member Fab (rush)', $handRenamed->fresh()->name);
     }
 
     public function test_tier_level_minutes_per_joint_is_the_fallback_when_no_step_sets_one(): void
