@@ -217,8 +217,8 @@
                     </div>
                     <div class="col-md-4">
                       <label class="form-label">Backers</label>
-                      <select class="form-select" id="fb-op-backers"><option value="">Same as manufacturer</option>@foreach (\App\Services\Configurator\BackerSelection::MANUFACTURERS as $m)<option value="{{ $m }}">{{ $m }}</option>@endforeach</select>
-                      <div class="form-text">Applies to door and frame backers. Individual hardware items can override it.</div>
+                      <select class="form-select" id="fb-op-backers"><option value="">Same as manufacturer</option>@foreach (\App\Services\Configurator\BackerSelection::BACKER_CHOICES as $m)<option value="{{ $m }}">{{ $m }}</option>@endforeach</select>
+                      <div class="form-text">Applies to door and frame backers. "Same as manufacturer" means Kawneer (if available) for Kawneer openings. Individual hardware items can override it.</div>
                     </div>
 
                     <div class="col-12"><hr class="my-2"></div>
@@ -1606,13 +1606,14 @@ function fbHwLinkRowHtml(l, showStd = false) {
 }
 
 const FB_MAKERS = @json(\App\Services\Configurator\BackerSelection::MANUFACTURERS);
+const FB_BACKER_CHOICES = @json(\App\Services\Configurator\BackerSelection::BACKER_CHOICES);
 
 // Per-item choice of whose backers to use; blank follows the Opening tab.
 function fbLinkBackerSelectHtml(l) {
   const openingChoice = fbSelectedDetail?.manufacturing?.backer_manufacturer || FB_MAKERS[0];
   return `<select class="form-select form-select-sm w-auto" aria-label="Backers for ${esc(l.item.name)}" onchange="fbSetLinkBackers(${l.id}, this.value)" ${fbSelectedDetail?.can_edit_hardware ? '' : 'disabled'}>
     <option value="">Opening (${esc(openingChoice)})</option>
-    ${FB_MAKERS.map(m => `<option value="${esc(m)}" ${l.backer_manufacturer === m ? 'selected' : ''}>${esc(m)}</option>`).join('')}
+    ${FB_BACKER_CHOICES.map(m => `<option value="${esc(m)}" ${l.backer_manufacturer === m ? 'selected' : ''}>${esc(m)}</option>`).join('')}
   </select>`;
 }
 
@@ -1969,8 +1970,12 @@ function fbRenderTree() {
   host.innerHTML = list.map(j => {
     const open = filtering || fbOpenJobs.has(String(j.id));
     const hasActive = j.entries.some(e => e.id == fbSelectedId);
-    const entries = j.entries.map(e => {
-      const name = (e.door_tags && String(e.door_tags).trim()) || e.scope_label;
+    // Door tags sort as numbers where they can ("2" before "10", "A2" before "A10"), else alphabetically.
+    const entryName = e => (e.door_tags && String(e.door_tags).trim()) || e.scope_label || '';
+    const entries = [...j.entries].sort((a, b) =>
+      entryName(a).localeCompare(entryName(b), undefined, { numeric: true, sensitivity: 'base' }) || a.id - b.id
+    ).map(e => {
+      const name = entryName(e);
       return `<div class="fb-row ${e.id == fbSelectedId ? 'active' : ''}" onclick="fbSelect(${e.id})">
         <div class="fb-entry-name text-truncate" title="${esc(fbEntryLabel(e, false))}">${esc(name)}
           <span class="text-muted small">${esc(e.scope_label)}</span></div>

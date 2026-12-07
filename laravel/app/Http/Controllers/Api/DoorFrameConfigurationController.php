@@ -810,7 +810,7 @@ class DoorFrameConfigurationController extends Controller
                 'finish' => 'required|in:c2,db,bl',
                 'glazing' => 'nullable|string|exists:configurator_glass_specs,thickness',
                 'manufacturer' => 'nullable|in:'.implode(',', \App\Services\Configurator\BackerSelection::MANUFACTURERS),
-                'backer_manufacturer' => 'nullable|in:'.implode(',', \App\Services\Configurator\BackerSelection::MANUFACTURERS),
+                'backer_manufacturer' => ['nullable', \Illuminate\Validation\Rule::in(\App\Services\Configurator\BackerSelection::BACKER_CHOICES)],
             ]);
 
             if ($validator->fails()) {
@@ -3085,7 +3085,7 @@ class DoorFrameConfigurationController extends Controller
         }
 
         $validator = Validator::make($request->all(), [
-            'backer_manufacturer' => 'nullable|in:'.implode(',', \App\Services\Configurator\BackerSelection::MANUFACTURERS),
+            'backer_manufacturer' => ['nullable', \Illuminate\Validation\Rule::in(\App\Services\Configurator\BackerSelection::BACKER_CHOICES)],
             'quantity' => 'nullable|integer|min:1',
             'series' => 'nullable|in:Standard,Thermal,Monumental',
             'leaf' => 'nullable|in:both,active,inactive',

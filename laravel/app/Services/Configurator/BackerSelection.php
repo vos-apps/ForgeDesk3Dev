@@ -11,8 +11,9 @@ use Illuminate\Support\Collection;
  * The one place that decides which of a hardware item's backers an opening uses. The parts list and the package
  * reports both go through here so they can't disagree.
  *
- * Backers are chosen by manufacturer, duty and side. Nothing is ever substituted: if the chosen combination has
- * no backer, none is used, and missingWarning() says so.
+ * Backers are chosen by manufacturer, duty and side. Nothing is substituted except by the "Kawneer (if available)"
+ * choice, which takes the item's Kawneer backers when it has any for that duty and side and Tubelite's otherwise.
+ * If the chosen combination has no backer, none is used, and missingWarning() says so.
  */
 class BackerSelection
 {
@@ -21,6 +22,12 @@ class BackerSelection
     public const MANUFACTURERS = ['Tubelite', 'Kawneer'];
 
     public const DEFAULT_MANUFACTURER = 'Tubelite';
+
+    /** Backer choice: Kawneer's backers where the item lists them, Tubelite's where it doesn't. */
+    public const KAWNEER_IF_AVAILABLE = 'Kawneer (if available)';
+
+    /** What an opening or a hardware item may choose for its backers. */
+    public const BACKER_CHOICES = [...self::MANUFACTURERS, self::KAWNEER_IF_AVAILABLE];
 
     /** Stored value => label. Heavy Duty keeps the original "Monumental" value. */
     public const DUTIES = ['Standard' => 'Standard', 'Monumental' => 'Heavy Duty', 'Thermal' => 'Thermal'];
@@ -43,12 +50,19 @@ class BackerSelection
             ?: self::DEFAULT_MANUFACTURER;
     }
 
-    /** Whose backers to use: the link's own choice, then the opening's, then the opening's manufacturer. */
+    /**
+     * Whose backers to use: the link's own choice, then the opening's, then the opening's manufacturer. A Kawneer
+     * opening defaults to Kawneer's backers where the item lists them and Tubelite's where it doesn't.
+     */
     public function backerManufacturer(DoorFrameConfiguration $config, ?ConfiguratorHwlibLink $link = null): string
     {
-        return $link?->backer_manufacturer
-            ?: $config->openingSpecs?->backer_manufacturer
-            ?: $this->manufacturer($config);
+        $choice = $link?->backer_manufacturer ?: $config->openingSpecs?->backer_manufacturer;
+        if ($choice) {
+            return $choice;
+        }
+        $manufacturer = $this->manufacturer($config);
+
+        return $manufacturer === 'Kawneer' ? self::KAWNEER_IF_AVAILABLE : $manufacturer;
     }
 
     /** The door's duty from its door series, or null if the opening has no saved door. */
@@ -95,11 +109,23 @@ class BackerSelection
     /** @return Collection<int, ConfiguratorHwlibItemBacker> */
     public function rows(DoorFrameConfiguration $config, ConfiguratorHwlibLink $link, string $side): Collection
     {
+        $choice = $this->backerManufacturer($config, $link);
+        if ($choice !== self::KAWNEER_IF_AVAILABLE) {
+            return $this->rowsFor($config, $link, $side, $choice);
+        }
+        $kawneer = $this->rowsFor($config, $link, $side, 'Kawneer');
+
+        return $kawneer->isNotEmpty() ? $kawneer : $this->rowsFor($config, $link, $side, 'Tubelite');
+    }
+
+    /** @return Collection<int, ConfiguratorHwlibItemBacker> */
+    private function rowsFor(DoorFrameConfiguration $config, ConfiguratorHwlibLink $link, string $side, string $manufacturer): Collection
+    {
         return ConfiguratorHwlibItemBacker::with('backer.fasteners.fastener')
             ->where('item_id', $link->item_id)
             ->where('side', $side)
             ->where('series', $this->duty($config, $side, $link))
-            ->where('manufacturer', $this->backerManufacturer($config, $link))
+            ->where('manufacturer', $manufacturer)
             ->orderBy('sort_order')->orderBy('id')
             ->get();
     }
@@ -115,7 +141,9 @@ class BackerSelection
             return null;
         }
 
+        $choice = $this->backerManufacturer($config, $link);
+
         return sprintf('No %s %s %s backer is set up for "%s" — none was added.',
-            $this->backerManufacturer($config, $link), self::dutyLabel($this->duty($config, $side, $link)), $side, $link->item->name);
+            $choice === self::KAWNEER_IF_AVAILABLE ? 'Kawneer or Tubelite' : $choice, self::dutyLabel($this->duty($config, $side, $link)), $side, $link->item->name);
     }
 }

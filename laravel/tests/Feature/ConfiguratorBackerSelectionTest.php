@@ -135,6 +135,38 @@ class ConfiguratorBackerSelectionTest extends TestCase
         $this->assertSame(['KW-STD-door'], $this->pns($config, $link, 'door'));
     }
 
+    public function test_kawneer_if_available_falls_back_to_tubelite(): void
+    {
+        $config = $this->opening('door_only', null, 'STANDARD', ['backer_manufacturer' => BackerSelection::KAWNEER_IF_AVAILABLE]);
+        $link = $this->link($config);
+        $this->assertSame(['KW-STD-door'], $this->pns($config, $link, 'door'));
+
+        // Kawneer has no Thermal backer for this item, so Tubelite's is used.
+        $config = $this->opening('door_only', null, 'THERMAL', ['backer_manufacturer' => BackerSelection::KAWNEER_IF_AVAILABLE]);
+        $link = $this->link($config);
+        $this->assertSame(['TU-THM-door'], $this->pns($config, $link, 'door'));
+
+        // Neither has a Heavy Duty one.
+        $config = $this->opening('door_only', null, 'MONUMENTAL', ['backer_manufacturer' => BackerSelection::KAWNEER_IF_AVAILABLE]);
+        $link = $this->link($config);
+        $this->assertSame([], $this->pns($config, $link, 'door'));
+        $this->assertStringContainsString('No Kawneer or Tubelite Heavy Duty door backer', $this->selection->missingWarning($config, $link, 'door'));
+
+        $this->putJson("/api/v1/door-frame-configurations/{$config->id}/hardware-links/{$link->id}", ['backer_manufacturer' => BackerSelection::KAWNEER_IF_AVAILABLE])
+            ->assertOk();
+    }
+
+    public function test_kawneer_openings_default_to_kawneer_if_available(): void
+    {
+        $config = $this->opening('door_only', null, 'THERMAL', ['manufacturer' => 'Kawneer']);
+        $link = $this->link($config);
+        $this->assertSame(BackerSelection::KAWNEER_IF_AVAILABLE, $this->selection->backerManufacturer($config, $link));
+        $this->assertSame(['TU-THM-door'], $this->pns($config, $link, 'door'));
+
+        $config = $this->opening('door_and_frame', ['manufacturer' => 'Kawneer'], 'STANDARD');
+        $this->assertSame(['KW-STD-frame'], $this->pns($config, $this->link($config), 'frame'));
+    }
+
     public function test_printed_package_builds_and_lists_the_chosen_backers(): void
     {
         // An item with no side-specific prep values is placed on a sheet by its backers.
@@ -155,6 +187,7 @@ class ConfiguratorBackerSelectionTest extends TestCase
         $config = $this->opening('door_only', null, 'THERMAL', ['manufacturer' => 'Kawneer']);
         $link = $this->link($config);
 
+        $link->update(['backer_manufacturer' => 'Kawneer']);
         $this->assertSame([], $this->pns($config, $link, 'door'));
         $this->assertStringContainsString('No Kawneer Thermal door backer', $this->selection->missingWarning($config, $link, 'door'));
 
