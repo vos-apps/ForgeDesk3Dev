@@ -308,10 +308,12 @@ async function pkExportCutCsv() {
   const job = pkJobs[document.getElementById('pk-job').value];
   if (!job) { showNotification('Select a job first.', 'warning'); return; }
   const woIdx = document.getElementById('pk-wo').value;
-  const ids = woIdx === '' ? job.work_orders.flatMap(w => w.configuration_ids) : job.work_orders[woIdx].configuration_ids;
+  const ids = woIdx === '' ? [...new Set(job.work_orders.flatMap(w => w.configuration_ids))] : job.work_orders[woIdx].configuration_ids;
   if (!ids.length) { showNotification('No configurations.', 'warning'); return; }
   const qs = new URLSearchParams();
   ids.forEach(i => qs.append('configuration_ids[]', i));
+  // Only this work order's pieces of each opening (its door sheets, its frame sheets, or both).
+  if (woIdx !== '' && job.work_orders[woIdx].id) qs.set('work_order_id', job.work_orders[woIdx].id);
   // Door / frame checkboxes decide which cuts are included; the other sections don't apply to the CSV.
   document.querySelectorAll('.pk-sec').forEach(b => { if (b.value === 'doors' || b.value === 'frames') qs.set(`sections[${b.value}]`, b.checked ? '1' : '0'); });
   try {
@@ -332,12 +334,14 @@ async function pkLoad() {
   const out = document.getElementById('pk-pages');
   if (!job) { out.innerHTML = '<div class="text-muted">Select a job to build the package.</div>'; return; }
   const woIdx = document.getElementById('pk-wo').value;
-  const ids = woIdx === '' ? job.work_orders.flatMap(w => w.configuration_ids) : job.work_orders[woIdx].configuration_ids;
+  const ids = woIdx === '' ? [...new Set(job.work_orders.flatMap(w => w.configuration_ids))] : job.work_orders[woIdx].configuration_ids;
   if (!ids.length) { out.innerHTML = '<div class="text-muted">No configurations.</div>'; return; }
 
   out.innerHTML = '<div class="text-muted">Building package…</div>';
   const qs = new URLSearchParams();
   ids.forEach(i => qs.append('configuration_ids[]', i));
+  // Only this work order's pieces of each opening (its door sheets, its frame sheets, or both).
+  if (woIdx !== '' && job.work_orders[woIdx].id) qs.set('work_order_id', job.work_orders[woIdx].id);
   document.querySelectorAll('.pk-sec').forEach(b => qs.set(`sections[${b.value}]`, b.checked ? '1' : '0'));
   pkRender(await authenticatedFetch(`/config/package?${qs.toString()}`));
 }

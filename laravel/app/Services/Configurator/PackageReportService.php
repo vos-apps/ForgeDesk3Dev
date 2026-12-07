@@ -77,6 +77,41 @@ class PackageReportService
     private array $variablesByCode = [];
 
     /**
+     * Which pieces of each opening to print, by configuration id, when the package is for one work order:
+     * ['door' => bool, 'frame' => bool]. An opening not listed prints whatever it includes.
+     *
+     * @var array<int, array{door: bool, frame: bool}>
+     */
+    private array $pieces = [];
+
+    /** Release label printed on the package and the cut list CSV in place of each opening's own work order. */
+    private ?string $workOrderLabel = null;
+
+    /**
+     * Limits the next build() / cutListCsvRows() to the given pieces of each opening (see $pieces), labelled
+     * with one work order.
+     *
+     * @param  array<int, array{door: bool, frame: bool}>  $pieces
+     */
+    public function forWorkOrder(array $pieces, ?string $label): static
+    {
+        $this->pieces = $pieces;
+        $this->workOrderLabel = $label;
+
+        return $this;
+    }
+
+    private function printsDoor(DoorFrameConfiguration $config): bool
+    {
+        return $config->includesDoor() && ($this->pieces[$config->id]['door'] ?? true);
+    }
+
+    private function printsFrame(DoorFrameConfiguration $config): bool
+    {
+        return $config->includesFrame() && ($this->pieces[$config->id]['frame'] ?? true);
+    }
+
+    /**
      * @param  Collection<int, DoorFrameConfiguration>  $configs
      * @param  array{doors?: bool, frames?: bool, cut_list?: bool, stock?: bool, bom?: bool, field_install?: bool}  $sections
      */
@@ -104,19 +139,19 @@ class PackageReportService
             }
 
             foreach ($tags as $tag) {
-                if ($config->includesDoor() && $sections['doors']) {
+                if ($this->printsDoor($config) && $sections['doors']) {
                     foreach ($this->leavesForTag($config, $tag) as $leaf) {
                         $records[] = $this->sheet($config, 'door', $tag, empty($leaf['merged']) ? count($tags) : 1, $leaf, $variables);
                     }
                 }
-                if ($config->includesFrame() && $sections['frames'] && ! $framePerPair) {
+                if ($this->printsFrame($config) && $sections['frames'] && ! $framePerPair) {
                     $records[] = $this->sheet($config, 'frame', $tag, count($tags), null, $variables);
                 }
             }
 
             // A pair is two doors in one frame: even when each leaf carries its own tag, print one frame
             // sheet for the opening, tagged with both.
-            if ($framePerPair && $config->includesFrame() && $sections['frames']) {
+            if ($framePerPair && $this->printsFrame($config) && $sections['frames']) {
                 $records[] = $this->sheet($config, 'frame', implode(' / ', $tags), 1, null, $variables);
             }
         }
@@ -128,7 +163,7 @@ class PackageReportService
         return [
             'meta' => [
                 'job' => $this->jobName($sorted),
-                'work_order' => $sorted->pluck('workOrder.release_token')->filter()->unique()->implode(', '),
+                'work_order' => $this->workOrderLabel ?? $sorted->pluck('workOrder.release_token')->filter()->unique()->implode(', '),
                 'date' => now()->format('F j, Y'),
                 'records' => $openings,
             ],
@@ -203,7 +238,7 @@ class PackageReportService
                 }
                 $rows[] = [
                     $part->product->part_number, $part->product->finish ?? '', number_format((float) $part->calculated_length, 3, '.', ''),
-                    $this->fmtQty($qty), $config->businessJob?->job_number ?? '', $config->workOrder?->release_token ?? '',
+                    $this->fmtQty($qty), $config->businessJob?->job_number ?? '', $this->workOrderLabel ?? $config->workOrder?->release_token ?? '',
                     $tag, 0, 0, $part->part_label, 0, 0,
                 ];
             }
@@ -213,7 +248,7 @@ class PackageReportService
             $tags = $this->tags($config);
             $framePerPair = $config->openingSpecs?->opening_type === 'pair' && count($tags) > 1;
 
-            if ($config->includesDoor() && $sections['doors']) {
+            if ($this->printsDoor($config) && $sections['doors']) {
                 foreach ($tags as $tag) {
                     // A merged pair stores each tag's leaf parts on its own door config: no dividing.
                     $merged = $this->leavesForTag($config, $tag)[0]['door_config'] ?? null;
@@ -224,7 +259,7 @@ class PackageReportService
                     }
                 }
             }
-            if ($config->includesFrame() && $sections['frames']) {
+            if ($this->printsFrame($config) && $sections['frames']) {
                 $frameParts = $config->frameConfig?->parts ?? collect();
                 if ($framePerPair) {
                     $emit($config, $frameParts, implode(' / ', $tags), 1);
@@ -460,7 +495,7 @@ class PackageReportService
     private function configExtrusions(DoorFrameConfiguration $config): array
     {
         $out = [];
-        foreach ([['Door', $config->includesDoor() ? $config->doorConfigs->flatMap(fn ($dc) => $dc->parts) : collect()], ['Frame', $config->includesFrame() ? ($config->frameConfig?->parts ?? collect()) : collect()]] as [$src, $parts]) {
+        foreach ([['Door', $this->printsDoor($config) ? $config->doorConfigs->flatMap(fn ($dc) => $dc->parts) : collect()], ['Frame', $this->printsFrame($config) ? ($config->frameConfig?->parts ?? collect()) : collect()]] as [$src, $parts]) {
             foreach ($parts as $p) {
                 if (in_array($p->source_type, ['extrusion', 'profile'], true) && $p->calculated_length !== null && $p->product) {
                     $out[] = ['pn' => $this->pn($p), 'len' => (float) $p->calculated_length, 'qty' => (float) $p->quantity, 'src' => $src, 'stock' => $p->product->configurator_length ? (float) $p->product->configurator_length : null];
@@ -745,7 +780,7 @@ class PackageReportService
             $isPair = $config->openingSpecs?->opening_type === 'pair';
             $handing = $config->openingSpecs?->deriveDoorHanding() ?? '';
             $openings = max(1, (int) $config->quantity);
-            $sides = array_values(array_filter([$config->includesDoor() ? 'door' : null, $config->includesFrame() ? 'frame' : null]));
+            $sides = array_values(array_filter([$this->printsDoor($config) ? 'door' : null, $this->printsFrame($config) ? 'frame' : null]));
             foreach ($config->hardwareLinks as $link) {
                 $item = $link->item;
                 $qty = $this->effectiveQty($link, $isPair) * $openings;

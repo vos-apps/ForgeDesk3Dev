@@ -5,28 +5,78 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use App\Models\ConfiguratorPdfTemplate;
 use App\Models\DoorFrameConfiguration;
+use App\Models\FdWorkOrder;
 use App\Services\Configurator\PackageReportService;
 use Illuminate\Http\Request;
 
 class PackageReportController extends Controller
 {
-    /** Jobs -> work orders that have configurations, for the picker. */
+    /**
+     * Jobs -> work orders that have configurations, for the picker. An opening is listed under every work order
+     * its door or frame lines are on (pre-released doors can sit on one and the frame on another); one with no
+     * lines yet is listed under the work order it is assigned to.
+     */
     public function sources()
     {
-        $configs = DoorFrameConfiguration::with(['businessJob', 'workOrder'])->notArchived()->get();
+        $configs = DoorFrameConfiguration::with(['businessJob', 'workOrder', 'elevations.elevationType', 'elevations.workOrder'])->notArchived()->get();
 
-        $jobs = $configs->groupBy('business_job_id')->map(fn ($group) => [
-            'id' => $group->first()->business_job_id,
-            'name' => $group->first()->businessJob?->job_name ?: $group->first()->businessJob?->job_number,
-            'work_orders' => $group->groupBy(fn ($c) => $c->work_order_id ?? 0)->map(fn ($wo) => [
-                'id' => $wo->first()->work_order_id,
-                'name' => $wo->first()->workOrder?->release_token ?? 'No work order',
-                'configuration_ids' => $wo->pluck('id')->values(),
-                'count' => $wo->count(),
-            ])->values(),
-        ])->sortBy('name', SORT_NATURAL | SORT_FLAG_CASE)->values();
+        $jobs = $configs->groupBy('business_job_id')->map(function ($group) {
+            $workOrders = [];
+            foreach ($group as $config) {
+                foreach (self::piecesByWorkOrder($config) as $woId => $entry) {
+                    $workOrders[$woId] ??= ['id' => $woId ?: null, 'name' => $entry['work_order']?->release_token ?? 'No work order', 'configuration_ids' => []];
+                    $workOrders[$woId]['configuration_ids'][] = $config->id;
+                }
+            }
+
+            return [
+                'id' => $group->first()->business_job_id,
+                'name' => $group->first()->businessJob?->job_name ?: $group->first()->businessJob?->job_number,
+                'work_orders' => collect($workOrders)->map(fn ($w) => $w + ['count' => count($w['configuration_ids'])])
+                    ->sortBy('name', SORT_NATURAL | SORT_FLAG_CASE)->values(),
+            ];
+        })->sortBy('name', SORT_NATURAL | SORT_FLAG_CASE)->values();
 
         return response()->json(['jobs' => $jobs]);
+    }
+
+    /**
+     * The work orders an opening's pieces are on, keyed by work order id (0 for none), each with which pieces.
+     *
+     * @return array<int, array{work_order: ?FdWorkOrder, door: bool, frame: bool}>
+     */
+    private static function piecesByWorkOrder(DoorFrameConfiguration $config): array
+    {
+        $out = [];
+        foreach ($config->elevations as $line) {
+            $kind = strtolower((string) $line->elevationType?->name);
+            if (! in_array($kind, ['door', 'frame'], true) || ! $line->work_order_id) {
+                continue;
+            }
+            $out[$line->work_order_id] ??= ['work_order' => $line->workOrder, 'door' => false, 'frame' => false];
+            $out[$line->work_order_id][$kind] = true;
+        }
+
+        return $out ?: [(int) $config->work_order_id => ['work_order' => $config->workOrder, 'door' => true, 'frame' => true]];
+    }
+
+    /**
+     * The configurations to print, and when a work order is chosen, only the pieces of each that are on it.
+     *
+     * @return \Illuminate\Database\Eloquent\Collection<int, DoorFrameConfiguration>
+     */
+    private function configsFor(array $data, PackageReportService $service)
+    {
+        $configs = DoorFrameConfiguration::with(['elevations.elevationType', 'elevations.workOrder', 'workOrder'])->whereIn('id', $data['configuration_ids'])->get();
+        if (empty($data['work_order_id'])) {
+            return $configs;
+        }
+
+        $pieces = $configs->mapWithKeys(fn ($c) => [$c->id => self::piecesByWorkOrder($c)[$data['work_order_id']] ?? null])->filter();
+        $service->forWorkOrder($pieces->map(fn ($p) => ['door' => $p['door'], 'frame' => $p['frame']])->all(),
+            FdWorkOrder::find($data['work_order_id'])?->release_token);
+
+        return $configs->whereIn('id', $pieces->keys())->values();
     }
 
     public function show(Request $request, PackageReportService $service)
@@ -34,10 +84,11 @@ class PackageReportController extends Controller
         $data = $request->validate([
             'configuration_ids' => 'required|array|min:1',
             'configuration_ids.*' => 'integer|exists:door_frame_configurations,id',
+            'work_order_id' => 'nullable|integer|exists:fd_work_orders,id',
             'sections' => 'nullable|array',
         ]);
 
-        $configs = DoorFrameConfiguration::whereIn('id', $data['configuration_ids'])->get();
+        $configs = $this->configsFor($data, $service);
         $sections = collect($data['sections'] ?? [])->map(fn ($v) => filter_var($v, FILTER_VALIDATE_BOOLEAN))->all();
 
         return response()->json($service->build($configs, $sections));
@@ -48,10 +99,11 @@ class PackageReportController extends Controller
         $data = $request->validate([
             'configuration_ids' => 'required|array|min:1',
             'configuration_ids.*' => 'integer|exists:door_frame_configurations,id',
+            'work_order_id' => 'nullable|integer|exists:fd_work_orders,id',
             'sections' => 'nullable|array',
         ]);
 
-        $configs = DoorFrameConfiguration::whereIn('id', $data['configuration_ids'])->get();
+        $configs = $this->configsFor($data, $service);
         $sections = collect($data['sections'] ?? [])->map(fn ($v) => filter_var($v, FILTER_VALIDATE_BOOLEAN))->all();
         $rows = $service->cutListCsvRows($configs, $sections);
 
