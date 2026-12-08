@@ -2308,7 +2308,12 @@ function archiveCurrentWO() {
         'btn-warning',
         async () => {
             try {
-                await API(`/work-orders/${currentWO.id}`, { method: 'DELETE' });
+                const r = await API(`/work-orders/${currentWO.id}`, { method: 'DELETE' });
+                if (!r.ok) {
+                    const d = await r.json().catch(() => ({}));
+                    fabToast(d.error || d.message || 'Failed to archive work order.', 'error');
+                    return;
+                }
                 closeOffcanvas('wo-detail');
                 await loadWorkOrders();
             } catch (e) {

@@ -471,7 +471,8 @@ class ElevationConfigurationMatcher
             $present->filter(fn ($e) => $e->door_frame_configuration_id === null && FdWoElevation::whereKey($e->id)->exists())
                 ->each(fn ($e) => $e->update(['door_frame_configuration_id' => $config->id]));
 
-            $config->update(['work_order_id' => $target->id]);
+            // Un-archive too, in case it was archived with a holding work order closed before this check existed.
+            $config->update(['work_order_id' => $target->id, 'archived' => false, 'archived_at' => null]);
             $config->setRelation('workOrder', $target);
             $this->syncElevationsForConfiguration($config);
 

@@ -349,6 +349,11 @@ class WorkOrderController extends Controller
     {
         try {
             $wo = FdWorkOrder::findOrFail($id);
+            if ($waiting = $wo->waitingPreReleaseOpenings()) {
+                return response()->json([
+                    'error' => "{$waiting} pre-released opening(s) are still waiting on this work order for their own — assign them (or undo the pre-release) before archiving it.",
+                ], 422);
+            }
             $wo->archived = true;
             $wo->save();
             $wo->syncConfigurationArchive();

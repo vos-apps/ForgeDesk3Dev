@@ -743,7 +743,7 @@ function viewShipping() {
       <div class="stat ${late.length ? 'bad' : ''}"><b>${late.length}</b><span>Late</span></div>
       <div class="stat ${todayN ? 'warn' : ''}"><b>${todayN}</b><span>Today</span></div>
       <div class="stat ${ready ? 'ok' : ''}"><b>${ready}</b><span>Ready to ship</span></div></div>
-    ${unsent.length ? `<div class="card"><h2>Waiting to send</h2><ul class="list">${unsent.map((r) => `<li><div class="item"><div class="grow"><strong>New shipment</strong>
+    ${unsent.length ? `<div class="card"><h2>Waiting to send</h2><ul class="list">${unsent.map((r) => `<li><div class="item"><div class="grow"><strong>New shipment request</strong>
       <div class="small muted">${esc([r.payload.destination, r.payload.job_numbers?.map(jobName).join(', ')].filter(Boolean).join(' · ') || 'No details')}</div></div><span class="chip warn">Waiting</span></div></li>`).join('')}</ul></div>` : ''}
     ${section('Late', late, 'late')}
     ${[...byDate.keys()].sort().map((d) => section(d === today ? `Today · ${prettyDate(d)}` : prettyDate(d), byDate.get(d))).join('')}
@@ -1208,7 +1208,7 @@ function viewNewShipment() {
     form.querySelector('[type=submit]').disabled = true;
     await enqueue('shipment_create', `NEW-${uuidv4().slice(0, 6).toUpperCase()}`, payload, []);
     await sleep(150);
-    toast(`Shipment saved.${state.online ? ' The office will see it shortly.' : ' It will send when you’re online.'}`);
+    toast(`Shipment request sent. It shows here once the office approves it.${state.online ? '' : ' It will send when you’re online.'}`);
     go('#/shipping');
   });
 }

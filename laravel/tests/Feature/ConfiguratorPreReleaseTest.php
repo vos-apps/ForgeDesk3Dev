@@ -187,6 +187,35 @@ class ConfiguratorPreReleaseTest extends TestCase
         $this->assertSame('pre_released', $config->fresh()->status);
     }
 
+    public function test_the_holding_work_order_cannot_be_completed_or_archived_while_doors_wait_on_it(): void
+    {
+        $config = $this->opening();
+        $this->preRelease($config)->assertOk();
+        $holding = FdWorkOrder::findOrFail($config->fresh()->work_order_id);
+        // Every door on it is finished: it would otherwise look ready to complete.
+        FdWoElevation::where('work_order_id', $holding->id)->get()->each(function ($e) {
+            $e->stages()->update(['status' => 'complete']);
+            $e->update(['date_completed' => now()->toDateString()]);
+        });
+
+        $this->getJson("/api/v1/work-orders/{$holding->id}")->assertJsonPath('is_ready_to_complete', false);
+        $this->patchJson("/api/v1/work-orders/{$holding->id}/status", ['status' => 'complete'])
+            ->assertStatus(422)->assertJsonPath('code', 'not_ready')
+            ->assertJsonFragment(['1 pre-released opening(s) still waiting here for their work order — assign them first.']);
+        $this->deleteJson("/api/v1/work-orders/{$holding->id}")->assertStatus(422);
+        $this->assertNotSame('complete', $holding->fresh()->status);
+        $this->assertFalse((bool) $holding->fresh()->archived);
+        $this->assertFalse((bool) $config->fresh()->archived);
+
+        // Once assigned, nothing waits there and it can be completed; an opening archived before this
+        // guard existed comes back when it is assigned.
+        $config->fresh()->update(['archived' => true, 'archived_at' => now()]);
+        $wo = FdWorkOrder::create(['business_job_id' => $this->job->id, 'release_number' => 2, 'release_code' => '7']);
+        $this->postJson("/api/v1/door-frame-configurations/{$config->id}/assign-work-order", ['work_order_id' => $wo->id])->assertOk();
+        $this->assertFalse((bool) $config->fresh()->archived);
+        $this->assertSame(0, $holding->fresh()->waitingPreReleaseOpenings());
+    }
+
     public function test_undo_removes_the_rows_and_cut_lines_until_the_doors_are_cut(): void
     {
         $config = $this->opening();
