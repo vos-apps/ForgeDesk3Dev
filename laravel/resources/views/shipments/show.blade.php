@@ -398,7 +398,7 @@
       <div class="table-responsive"><table class="table card-table table-vcenter"><thead><tr><th>Elevation</th><th>Type</th><th>Qty</th><th>Delivery</th><th></th></tr></thead><tbody>
       ${rows.map(e => `<tr><td class="fw-bold">${esc(e.tag || '#' + e.id)}</td><td>${esc(e.type || '—')}</td><td>${e.quantity ?? ''}</td>
         <td>${e.partial ? flBadge('Partial', 'warning') + `<div class="small text-muted">${esc(e.partial_note || '')}</div>` : '<span class="text-muted">Complete</span>'}
-          ${(e.outstanding || []).map(o => `<div class="small text-warning"><i class="ti ti-corner-down-right me-1"></i>Still owed from ${esc(o.number)}: ${esc(o.note || 'partial delivery')}</div>`).join('')}</td>
+          ${(e.outstanding || []).map(o => `<div class="small text-warning"><i class="ti ti-corner-down-right me-1"></i>Delivered as part of ${esc(o.number)}${o.note ? ` <span class="text-muted">(${esc(o.note)})</span>` : ''}</div>`).join('')}</td>
         <td class="text-end">${canFlagElevs() ? `<button class="btn btn-sm" data-permission="shipments.manage" onclick="flagElevation(${e.id})">${e.partial ? 'Edit partial' : 'Mark partial'}</button>` : ''}</td></tr>`).join('')
         || '<tr><td colspan="5" class="text-center text-muted py-4">No elevations on this shipment yet.</td></tr>'}
       </tbody></table></div>
