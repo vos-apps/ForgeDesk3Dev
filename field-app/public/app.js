@@ -1315,7 +1315,8 @@ function viewBox(number) {
       ${b.notes ? `<div class="small"><strong>Notes:</strong><div class="notes">${esc(b.notes)}</div></div>` : ''}
       ${pending ? '<div class="banner warn" style="margin-top:8px">A change to this box is waiting to send.</div>' : ''}
       <h2 style="margin-top:12px">Contents</h2>
-      <ul class="list">${(b.items || []).map((i, n) => `<li><div class="item"><div class="grow">${boxLines(b)[n]}</div><strong>${esc(qtyText(i.quantity))}</strong></div></li>`).join('') || emptyState('tag', 'No lines.')}</ul>
+      <ul class="list">${(b.items || []).map((i, n) => `<li><div class="item"><div class="grow">${boxLines(b)[n]}</div>
+        <div style="text-align:right"><strong>${esc(qtyText(i.quantity))}${i.pack ? ' EA' : ''}</strong>${i.pack ? `<div class="small muted">(${esc(i.pack)})</div>` : ''}</div></div></li>`).join('') || emptyState('tag', 'No lines.')}</ul>
       ${printButtons('printOffice')}
     </div>`;
   $app.querySelectorAll('[data-print]').forEach((btn) => btn.addEventListener('click', async () => {
@@ -1334,7 +1335,7 @@ function viewBoxEdit(number) {
   $app.innerHTML = `
     ${topbar(box ? `Edit ${box.box_number}` : 'New box', box ? `#/box/${encodeURIComponent(box.box_number)}` : '#/boxes')}${statusBanner()}
     <form id="f" novalidate>
-      <div class="card"><h2>Contents</h2>
+      <div class="card"><h2>Contents</h2><p class="small muted" style="margin:0 0 6px">Quantities are eaches, not packs.</p>
         <ul class="list" id="lines"></ul>
         <input id="ps" type="search" placeholder="Add a part: search part number or description" autocomplete="off" style="margin-top:8px">
         <ul class="list pick" id="pl"></ul>
@@ -1356,7 +1357,7 @@ function viewBoxEdit(number) {
     document.getElementById('lines').innerHTML = lines.map((l, i) => `<li><div class="item" style="gap:8px">
       <div class="grow">${l.sku ? `<strong>${esc(l.sku)}</strong><div class="small muted">${esc(l.description)}</div>`
         : `<input data-desc="${i}" maxlength="255" placeholder="Describe the item" value="${esc(l.description)}">`}</div>
-      <input data-qty="${i}" type="number" inputmode="decimal" min="0" step="any" value="${esc(qtyText(l.quantity))}" style="width:5.5em" aria-label="Quantity">
+      <input data-qty="${i}" type="number" inputmode="decimal" min="0" step="any" value="${esc(qtyText(l.quantity))}" style="width:5.5em" aria-label="Quantity in eaches">
       <button class="icon-btn" type="button" data-rm="${i}" aria-label="Remove">${icon('x')}</button></div></li>`).join('')
       || '<li class="item muted small">No lines yet.</li>';
   };

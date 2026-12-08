@@ -21,6 +21,31 @@ class BoxLabelItem extends Model
         return $this->belongsTo(Product::class)->withTrashed();
     }
 
+    /** Whether the quantity (always eaches) belongs to a product bought in packs. */
+    public function inPacks(): bool
+    {
+        return (bool) $this->product?->hasPackSize();
+    }
+
+    /** The quantity as eaches, e.g. "200 EA" for a pack product, or just "200". */
+    public function eachesText(): string
+    {
+        $n = rtrim(rtrim(number_format((float) $this->quantity, 2, '.', ''), '0'), '.');
+
+        return $this->inPacks() ? $n.' EA' : $n;
+    }
+
+    /** The same quantity in packs, e.g. "2 BX" (or "2.5 BX"), for products bought in packs; null otherwise. */
+    public function packText(): ?string
+    {
+        if (! $this->inPacks()) {
+            return null;
+        }
+        $packs = rtrim(rtrim(number_format((float) $this->quantity / (float) $this->product->pack_size, 2, '.', ''), '0'), '.');
+
+        return $packs.' '.($this->product->purchase_uom ?: 'packs');
+    }
+
     /** What the label prints in the part column: the SKU, or the free-text line. */
     public function label(): string
     {

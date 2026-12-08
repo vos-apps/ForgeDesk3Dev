@@ -102,9 +102,12 @@ class BoxLabelController extends Controller
             'shipment' => $ship ? $ship->only(['id', 'shipment_number', 'status', 'destination']) + ['ship_date' => $ship->ship_date?->format('Y-m-d')] : null,
             'items' => $box->items->map(fn ($i) => [
                 'id' => $i->id,
-                'product' => $i->product ? ['id' => $i->product->id, 'sku' => $i->product->sku, 'description' => $i->product->description] : null,
+                'product' => $i->product ? ['id' => $i->product->id, 'sku' => $i->product->sku, 'description' => $i->product->description,
+                    'pack_size' => $i->product->hasPackSize() ? (float) $i->product->pack_size : null, 'purchase_uom' => $i->product->purchase_uom] : null,
                 'description' => $i->description,
                 'quantity' => $i->quantity,
+                'eaches' => $i->eachesText(),
+                'pack' => $i->packText(),
             ])->values()->all(),
         ];
     }

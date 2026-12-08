@@ -122,4 +122,26 @@ class BoxLabelTest extends TestCase
         $this->assertSame(40.0, $label->items->sole()->quantity);
         $this->assertSame(0, DB::table('storage_locations')->where('type', 'box')->count());
     }
+
+    public function test_quantities_are_eaches_and_pack_items_also_show_packs(): void
+    {
+        $this->admin();
+        $screws = Product::create(['sku' => 'SCR-100', 'description' => 'Screws', 'pack_size' => 100, 'purchase_uom' => 'BX',
+            'supplier_id' => Supplier::firstOrCreate(['name' => 'Acme'])->id]);
+        $hinge = $this->product('HNG-1');
+
+        $id = $this->postJson('/api/v1/box-labels', ['items' => [
+            ['product_id' => $screws->id, 'quantity' => 250], ['product_id' => $hinge->id, 'quantity' => 4], ['description' => 'Shims', 'quantity' => 3],
+        ]])->assertCreated()
+            ->assertJsonPath('items.0.eaches', '250 EA')->assertJsonPath('items.0.pack', '2.5 BX')
+            ->assertJsonPath('items.1.eaches', '4')->assertJsonPath('items.1.pack', null)
+            ->assertJsonPath('items.2.pack', null)
+            ->json('id');
+
+        $html = view('pdfs.box-label-4x6', ['name' => 'x', 'code' => 'BOX-1', 'path' => '', 'more' => 0, 'qr' => '',
+            'items' => [['sku' => 'SCR-100', 'qty' => '250 EA', 'pack' => '2.5 BX']]])->render();
+        $this->assertStringContainsString('250 EA', $html);
+        $this->assertStringContainsString('(2.5 BX)', $html);
+        $this->get("/api/v1/box-labels/$id/pdf")->assertOk();
+    }
 }

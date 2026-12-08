@@ -31,7 +31,7 @@
           <div class="list-group position-absolute w-100 shadow-sm d-none" id="beProdResults" style="z-index:1060;max-height:260px;overflow:auto"></div>
         </div>
         <table class="table table-sm table-vcenter">
-          <thead><tr><th>Part</th><th style="width:120px">Qty</th><th style="width:40px"></th></tr></thead>
+          <thead><tr><th>Part</th><th style="width:150px">Qty (eaches)</th><th style="width:40px"></th></tr></thead>
           <tbody id="beItems"></tbody>
         </table>
         <div class="text-danger small" id="beError"></div>
@@ -71,7 +71,7 @@
   function openBoxEditor(box, onSaved) {
     boxEditor.box = box;
     boxEditor.onSaved = onSaved;
-    boxEditor.items = (box?.items || []).map(i => ({ product: i.product ? { id: i.product.id, sku: i.product.sku, description: i.product.description } : null, description: i.description || '', quantity: i.quantity }));
+    boxEditor.items = (box?.items || []).map(i => ({ product: i.product ? { id: i.product.id, sku: i.product.sku, description: i.product.description, pack_size: i.product.pack_size, purchase_uom: i.product.purchase_uom } : null, description: i.description || '', quantity: i.quantity }));
     boxEditor.location = box?.storage_location ? { id: box.storage_location.id, label: box.storage_location.code || box.storage_location.full_path || box.storage_location.name } : null;
     boxEditor.shipment = box?.shipment ? { id: box.shipment.id, label: box.shipment.shipment_number } : null;
     document.getElementById('boxEditorTitle').textContent = box ? `Edit ${box.box_number}` : 'New box';
@@ -85,13 +85,22 @@
     bootstrap.Modal.getOrCreateInstance(document.getElementById('boxEditorModal')).show();
   }
 
+  /** "= 2 BX" under the quantity for parts bought in packs (quantities are always eaches). */
+  function boxPackHint(it) {
+    const size = Number(it.product?.pack_size);
+    if (!(size > 1)) return '';
+    const packs = Math.round(Number(it.quantity) / size * 100) / 100;
+    return `= ${Number.isFinite(packs) ? packs : 0} ${it.product.purchase_uom || 'packs'} <span class="text-muted">(${boxQty(size)} per)</span>`;
+  }
+
   function drawBoxItems() {
     const tb = document.getElementById('beItems');
     tb.innerHTML = boxEditor.items.length ? boxEditor.items.map((it, i) => `<tr>
         <td>${it.product
           ? `<strong>${escapeHtml(it.product.sku)}</strong><div class="small text-muted text-truncate" style="max-width:420px">${escapeHtml(it.product.description || '')}</div>`
           : `<input class="form-control form-control-sm" data-desc="${i}" maxlength="255" placeholder="Describe the item" value="${escapeHtml(it.description)}">`}</td>
-        <td><input type="number" class="form-control form-control-sm" data-qty="${i}" min="0" step="any" value="${escapeHtml(boxQty(it.quantity))}"></td>
+        <td><input type="number" class="form-control form-control-sm" data-qty="${i}" min="0" step="any" value="${escapeHtml(boxQty(it.quantity))}">
+          <div class="small" data-pack="${i}">${boxPackHint(it)}</div></td>
         <td><button class="btn btn-sm btn-ghost-danger" data-rm="${i}" title="Remove"><i class="ti ti-x"></i></button></td></tr>`).join('')
       : '<tr><td colspan="3" class="text-muted small">No lines yet. Search for a part above, or add a free-text line.</td></tr>';
   }
@@ -133,8 +142,9 @@
       p => `<strong>${escapeHtml(p.sku)}</strong> <span class="text-muted small">${escapeHtml(p.description || '')}</span>`,
       p => {
         const existing = boxEditor.items.find(i => i.product?.id === p.id);
-        if (existing) existing.quantity = Number(existing.quantity) + 1;
-        else boxEditor.items.push({ product: { id: p.id, sku: p.sku, description: p.description }, description: '', quantity: 1 });
+        if (existing) existing.quantity = Number(existing.quantity) + (p.pack_size > 1 ? Number(p.pack_size) : 1);
+        // Quantities are eaches: a part bought in packs starts at one full pack.
+        else boxEditor.items.push({ product: { id: p.id, sku: p.sku, description: p.description, pack_size: p.pack_size > 1 ? p.pack_size : null, purchase_uom: p.purchase_uom }, description: '', quantity: p.pack_size > 1 ? Number(p.pack_size) : 1 });
         document.getElementById('beProdSearch').value = '';
         drawBoxItems();
         document.querySelector(`#beItems [data-qty="${boxEditor.items.findIndex(i => i.product?.id === p.id)}"]`)?.select();
@@ -162,7 +172,12 @@
 
     const tb = document.getElementById('beItems');
     tb.addEventListener('input', e => {
-      if (e.target.dataset.qty != null) boxEditor.items[+e.target.dataset.qty].quantity = e.target.value;
+      if (e.target.dataset.qty != null) {
+        const it = boxEditor.items[+e.target.dataset.qty];
+        it.quantity = e.target.value;
+        const hint = document.querySelector(`#beItems [data-pack="${e.target.dataset.qty}"]`);
+        if (hint) hint.innerHTML = boxPackHint(it);
+      }
       if (e.target.dataset.desc != null) boxEditor.items[+e.target.dataset.desc].description = e.target.value;
     });
     tb.addEventListener('click', e => {

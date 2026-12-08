@@ -57,9 +57,12 @@ class BoxLabelService
         $size = CompanySetting::current()->labelSize($printer);
 
         $rows = $box->items->filter(fn ($i) => $i->label() !== '');
-        $items = $rows->take($size === '4x6' ? 6 : 4)->map(fn ($i) => [
+        // A pack line under the quantity makes a row taller: a 4x6 only clears the QR with 4 of those.
+        $packs = $rows->take(6)->contains(fn ($i) => $i->inPacks());
+        $items = $rows->take($size === '4x6' && ! $packs ? 6 : 4)->map(fn ($i) => [
             'sku' => \Illuminate\Support\Str::limit($i->label(), 40),
-            'qty' => rtrim(rtrim(number_format((float) $i->quantity, 2, '.', ''), '0'), '.'),
+            'qty' => $i->eachesText(),
+            'pack' => $i->packText(),
         ])->values()->all();
 
         $qr = (new Builder(writer: new PngWriter))->build(

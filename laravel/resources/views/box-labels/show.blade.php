@@ -39,7 +39,7 @@
             <div class="card-header"><h3 class="card-title">Contents</h3></div>
             <div class="table-responsive">
               <table class="table table-vcenter card-table">
-                <thead><tr><th>Part</th><th>Description</th><th class="text-end">Qty</th></tr></thead>
+                <thead><tr><th>Part</th><th>Description</th><th class="text-end">Qty (eaches)</th></tr></thead>
                 <tbody id="boxItems"></tbody>
               </table>
             </div>
@@ -68,7 +68,7 @@
     document.getElementById('boxItems').innerHTML = b.items.length ? b.items.map(i => `<tr>
         <td>${i.product ? `<strong>${escapeHtml(i.product.sku)}</strong>` : '<span class="text-muted">—</span>'}</td>
         <td>${escapeHtml(i.product ? (i.product.description || '') : i.description)}</td>
-        <td class="text-end fw-bold">${escapeHtml(boxQty(i.quantity))}</td></tr>`).join('')
+        <td class="text-end"><span class="fw-bold">${escapeHtml(i.eaches || boxQty(i.quantity))}</span>${i.pack ? `<div class="small text-muted">(${escapeHtml(i.pack)})</div>` : ''}</td></tr>`).join('')
       : '<tr><td colspan="3" class="text-muted">No lines.</td></tr>';
     const row = (k, v) => `<div class="mb-2"><div class="text-muted small">${k}</div><div>${v}</div></div>`;
     const loc = b.storage_location;

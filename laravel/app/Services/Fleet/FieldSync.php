@@ -152,7 +152,7 @@ class FieldSync
             'shipment_number' => $b->shipment?->shipment_number,
             'items' => $b->items->map(fn ($i) => [
                 'sku' => $i->product?->sku, 'description' => $i->product ? $i->product->description : $i->description, 'quantity' => $i->quantity,
-            ])->values()->all(),
+            ] + ($i->inPacks() ? ['pack' => $i->packText()] : []))->values()->all(),
             'created_at' => $b->created_at?->toDateTimeString(),
         ];
     }

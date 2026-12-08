@@ -114,10 +114,12 @@ class LabelPrinterSettingsTest extends TestCase
         foreach (config('services.label_printer.sizes') as $size => $spec) {
             $box = [
                 'name' => 'Riverside Medical hinges + screws', 'code' => 'BOX-00012', 'path' => 'SHP-00042 Riverside Medical Office Building · FAB-E-2-4',
-                'items' => array_fill(0, $size === '4x6' ? 6 : 4, ['sku' => 'Hinge screws, 12-24 x 3/4 FHMS stainless (bag)', 'qty' => '1250']),
+                'items' => array_fill(0, 4, ['sku' => 'Hinge screws, 12-24 x 3/4 FHMS stainless (bag)', 'qty' => '12500 EA', 'pack' => '125.5 BX']),
                 'more' => 12, 'qr' => $qr,
             ];
-            foreach ([['door-labels', ['labels' => $labels], 4], ['box-label', $box, 1]] as [$view, $data, $pages]) {
+            // Without pack lines a 4x6 lists 6 parts.
+            $plain = ['items' => array_fill(0, $size === '4x6' ? 6 : 4, ['sku' => 'Hinge screws, 12-24 x 3/4 FHMS stainless (bag)', 'qty' => '12500'])] + $box;
+            foreach ([['door-labels', ['labels' => $labels], 4], ['box-label', $box, 1], ['box-label', $plain, 1]] as [$view, $data, $pages]) {
                 $pdf = Pdf::loadView("pdfs.$view-$size", $data)->setPaper([0, 0, ...$spec['points']]);
                 $out = $pdf->output();
                 if ($dir = getenv('LABEL_SAMPLE_DIR')) {
