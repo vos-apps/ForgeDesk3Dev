@@ -109,12 +109,12 @@ class LabelPrinterSettingsTest extends TestCase
         $labels = [$door('101A', 'LH', true, false), $door('VESTIBULE-102B', 'RHR', false, false),
             $door('X2218A', 'RH', false, true), $door('Config #4821 East Entry', null, false, false)];
         $qr = (new \Endroid\QrCode\Builder\Builder(writer: new \Endroid\QrCode\Writer\PngWriter))
-            ->build(data: 'http://example.test/storage-locations?location=1', size: 300, margin: 0)->getDataUri();
+            ->build(data: 'http://example.test/box-labels/12', size: 300, margin: 0)->getDataUri();
 
         foreach (config('services.label_printer.sizes') as $size => $spec) {
             $box = [
-                'name' => 'BOX-FAB-E-2-4', 'code' => 'FAB-E-2-4', 'path' => 'Shop / Fab / Aisle E / Rack 2 / Shelf 4',
-                'items' => array_fill(0, 4, ['sku' => 'E9-2217-C2-LONGSKU', 'qty' => '1250', 'home' => 'FAB-A-12-3']),
+                'name' => 'Riverside Medical hinges + screws', 'code' => 'BOX-00012', 'path' => 'SHP-00042 Riverside Medical Office Building · FAB-E-2-4',
+                'items' => array_fill(0, $size === '4x6' ? 6 : 4, ['sku' => 'Hinge screws, 12-24 x 3/4 FHMS stainless (bag)', 'qty' => '1250']),
                 'more' => 12, 'qr' => $qr,
             ];
             foreach ([['door-labels', ['labels' => $labels], 4], ['box-label', $box, 1]] as [$view, $data, $pages]) {

@@ -1,0 +1,99 @@
+<?php
+
+namespace App\Services;
+
+use App\Models\BoxLabel;
+use App\Models\CompanySetting;
+use App\Models\User;
+use Barryvdh\DomPDF\Facade\Pdf;
+use Endroid\QrCode\Builder\Builder;
+use Endroid\QrCode\ErrorCorrectionLevel;
+use Endroid\QrCode\Writer\PngWriter;
+use Illuminate\Support\Facades\DB;
+
+/** Saving, rendering and printing box labels, shared by the web page and the field app's ingest. */
+class BoxLabelService
+{
+    public function __construct(private LabelPrinterClient $printer) {}
+
+    /**
+     * Create or replace a box and its lines. `items` rows carry a product_id or a description (or both), and a quantity.
+     *
+     * @param  array{name?: ?string, notes?: ?string, storage_location_id?: ?int, shipment_id?: ?int, items: array}  $data
+     */
+    public function save(?BoxLabel $box, array $data, ?User $user = null, array $extra = []): BoxLabel
+    {
+        return DB::transaction(function () use ($box, $data, $user, $extra) {
+            $fields = [
+                'name' => ($n = trim((string) ($data['name'] ?? ''))) !== '' ? $n : null,
+                'notes' => ($n = trim((string) ($data['notes'] ?? ''))) !== '' ? $n : null,
+                'storage_location_id' => $data['storage_location_id'] ?? null,
+                'shipment_id' => $data['shipment_id'] ?? null,
+            ];
+            if ($box) {
+                $box->update($fields);
+                $box->items()->delete();
+            } else {
+                $box = BoxLabel::create($fields + $extra + ['box_number' => BoxLabel::nextNumber(), 'created_by' => $user?->id]);
+            }
+
+            foreach (array_values($data['items']) as $i => $item) {
+                $box->items()->create([
+                    'product_id' => $item['product_id'] ?? null,
+                    'description' => ($d = trim((string) ($item['description'] ?? ''))) !== '' ? $d : null,
+                    'quantity' => $item['quantity'],
+                    'sort_order' => $i,
+                ]);
+            }
+
+            return $box->load(['items.product', 'storageLocation', 'shipment']);
+        });
+    }
+
+    /** The label as a PDF at the chosen printer's label size. */
+    public function render(BoxLabel $box, string $printer = 'office')
+    {
+        $box->loadMissing(['items.product', 'storageLocation', 'shipment.jobs']);
+        $size = CompanySetting::current()->labelSize($printer);
+
+        $rows = $box->items->filter(fn ($i) => $i->label() !== '');
+        $items = $rows->take($size === '4x6' ? 6 : 4)->map(fn ($i) => [
+            'sku' => \Illuminate\Support\Str::limit($i->label(), 40),
+            'qty' => rtrim(rtrim(number_format((float) $i->quantity, 2, '.', ''), '0'), '.'),
+        ])->values()->all();
+
+        $qr = (new Builder(writer: new PngWriter))->build(
+            data: $box->contentsUrl(),
+            errorCorrectionLevel: ErrorCorrectionLevel::Medium,
+            size: 300,
+            margin: 0,
+        )->getDataUri();
+
+        return Pdf::loadView('pdfs.box-label-'.$size, [
+            'name' => $box->title(),
+            'code' => $box->box_number,
+            'path' => $this->subtitle($box),
+            'items' => $items,
+            'more' => max(0, $rows->count() - count($items)),
+            'qr' => $qr,
+        ])->setPaper([0, 0, ...config("services.label_printer.sizes.$size.points")]);
+    }
+
+    /** @return array{job_id: mixed, fake: bool} */
+    public function print(BoxLabel $box, string $printer = 'office'): array
+    {
+        $result = $this->printer->printPdf($this->render($box, $printer)->output(), 'Box '.$box->box_number, 1, $printer);
+        $box->forceFill(['last_printed_at' => now()])->save();
+
+        return $result;
+    }
+
+    /** The small line above the title: the shipment it's going out on, and where it's kept. */
+    private function subtitle(BoxLabel $box): string
+    {
+        $ship = $box->shipment ? trim($box->shipment->shipment_number.' '.($box->shipment->jobLabel() ?? '')) : null;
+        $where = $box->storageLocation ? ($box->storageLocation->code ?: $box->storageLocation->full_path) : null;
+
+        return collect([$ship, $where])->filter()->implode(' · ');
+    }
+}

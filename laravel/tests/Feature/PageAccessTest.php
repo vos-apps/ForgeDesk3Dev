@@ -58,7 +58,7 @@ class PageAccessTest extends TestCase
         $user = $this->user(['inventory.view']);
 
         $this->assertSame(['/', '/inventory/products', '/categories', '/suppliers', '/low-stock', '/critical-stock',
-            '/storage-locations', '/transactions'], $this->links($user));
+            '/storage-locations', '/box-labels', '/transactions'], $this->links($user));
 
         $sections = Navigation::for($user, config('navigation'));
         $this->assertSame(['Dashboard', 'Inventory'], array_column($sections, 'label'));

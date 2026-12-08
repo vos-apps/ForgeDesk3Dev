@@ -69,6 +69,8 @@ const ICON_PATHS = {
   alert: '<path d="M12 3l10 18H2zM12 10v5M12 18v.5"/>',
   gauge: '<path d="M4 17a8 8 0 1116 0M12 17l4-5"/>',
   plus: '<path d="M12 5v14M5 12h14"/>',
+  tag: '<path d="M3 12V4a1 1 0 011-1h8l9 9-9 9z"/><circle cx="8" cy="8" r="1.6"/>',
+  printer: '<path d="M7 9V3h10v6M7 17H4v-7h16v7h-3M7 14h10v7H7z"/>',
   wrench: '<path d="M14 6a4 4 0 005 5l-9 9a2 2 0 01-3-3l9-9a4 4 0 01-2-2z"/>',
 };
 const icon = (name) => `<svg class="i" viewBox="0 0 24 24" aria-hidden="true">${ICON_PATHS[name] || ''}</svg>`;
@@ -241,16 +243,16 @@ async function api(path, { method = 'GET', body } = {}) {
 
 // ---------- state -----------------------------------------------------------------------
 
-const state = { user: null, assets: [], checklists: [], shipments: [], jobs: [], types: [], recent: [], syncedAt: null, online: navigator.onLine, outbox: [], needLogin: false };
+const state = { user: null, assets: [], checklists: [], shipments: [], jobs: [], types: [], boxes: [], products: [], locations: [], recent: [], syncedAt: null, online: navigator.onLine, outbox: [], needLogin: false };
 
 async function loadCache() {
   const snap = await db.get('snapshot');
-  if (snap) Object.assign(state, { user: snap.user, assets: snap.assets, checklists: snap.checklists, shipments: snap.shipments || [], jobs: snap.jobs || [], types: snap.shipment_types || [], recent: snap.recent || [], syncedAt: snap.syncedAt });
+  if (snap) Object.assign(state, { user: snap.user, assets: snap.assets, checklists: snap.checklists, shipments: snap.shipments || [], jobs: snap.jobs || [], types: snap.shipment_types || [], boxes: snap.boxes || [], products: snap.products || [], locations: snap.locations || [], recent: snap.recent || [], syncedAt: snap.syncedAt });
   state.outbox = await db.outbox();
 }
 
 const saveSnapshot = () => db.set('snapshot', {
-  user: state.user, assets: state.assets, checklists: state.checklists, shipments: state.shipments, jobs: state.jobs, shipment_types: state.types, recent: state.recent, syncedAt: state.syncedAt,
+  user: state.user, assets: state.assets, checklists: state.checklists, shipments: state.shipments, jobs: state.jobs, shipment_types: state.types, boxes: state.boxes, products: state.products, locations: state.locations, recent: state.recent, syncedAt: state.syncedAt,
 });
 
 /** UI hint only: ForgeDesk re-checks permissions when the submission arrives. */
@@ -258,6 +260,7 @@ const can = (perm) => (state.user?.permissions || []).includes(perm);
 const canInspect = () => can('shipments.inspect');
 const canManage = () => can('shipments.manage');
 const canReportDev = () => can('dev.report');
+const canBoxes = () => can('box.labels');
 const canSeeQueue = () => can('shipments.view') || canManage() || canInspect();
 
 /** Pull fresh assets/checklists. Returns false when offline; throws ApiError(401) if signed out. */
@@ -265,6 +268,7 @@ async function refresh() {
   try {
     const d = await api('/bootstrap');
     state.user = d.user; state.assets = d.assets; state.checklists = d.checklists; state.shipments = d.shipments || []; state.jobs = d.jobs || []; state.types = d.shipment_types || []; state.recent = d.recent;
+    state.boxes = d.boxes || []; state.products = d.products || []; state.locations = d.locations || [];
     state.syncedAt = d.server_time; state.online = true; state.needLogin = false;
     await saveSnapshot();
     return true;
@@ -343,7 +347,7 @@ async function refreshNow(manual = false) {
 }
 
 /** Re-render only screens that have no inputs (lists, details), and only when nothing is focused. */
-const SOFT_ROUTES = new Set(['', 'pre', 'post', 'shipment', 'shipping', 'me', 'queue', 'asset']);
+const SOFT_ROUTES = new Set(['', 'pre', 'post', 'shipment', 'shipping', 'me', 'queue', 'asset', 'boxes', 'box']);
 function softRender() {
   if (state.needLogin || !state.user) return;
   const route = decodeURIComponent((location.hash || '#/').split('/')[1] ?? '');
@@ -389,6 +393,9 @@ function routeView() {
     case 'trip': return viewTrip(arg);
     case 'newshipment': return viewNewShipment();
     case 'scan': return viewScan();
+    case 'boxes': return viewBoxes();
+    case 'box': return viewBox(arg);
+    case 'boxedit': return viewBoxEdit(arg);
     case 'me':
     case 'queue': return viewMe();
     default: return viewHome();
@@ -407,6 +414,7 @@ function tabs(active) {
   const items = [['fleet', '#/', 'Fleet', 'truck', 0]];
   items.push(['post', '#/post', 'Deliveries', 'box', dueDeliveries().length]);
   if (canSeeQueue()) items.push(['shipping', '#/shipping', 'Shipping', 'calendar', 0]);
+  if (canBoxes()) items.push(['boxes', '#/boxes', 'Boxes', 'tag', 0]);
   items.push(['me', '#/me', 'Me', 'user', pendingCount() + failedCount()]);
   return `<nav class="tabs" aria-label="Sections">${items.map(([k, h, label, ico, n]) => `
     <a href="${h}" data-go="${h}" class="${k === active ? 'on' : ''}" ${k === active ? 'aria-current="page"' : ''}>
@@ -1214,6 +1222,167 @@ async function finish(kind, asset, payload, photos, message) {
   go(`#/asset/${encodeURIComponent(asset.asset_number)}`);
 }
 
+// ---------- box labels (administrators only, contract v10) ------------------------------
+
+const findBox = (n) => state.boxes.find((b) => b.box_number === n);
+const qtyText = (n) => String(Number(n)).replace(/\.0+$/, '');
+const boxLines = (b) => (b.items || []).map((i) => `${i.sku ? `<strong>${esc(i.sku)}</strong> ` : ''}<span class="muted">${esc(i.description || '')}</span>`);
+const printButtons = (id) => `<div class="row" style="gap:8px;margin-top:12px">
+  <button class="btn primary grow" type="button" data-print="office" id="${id}">${icon('printer')} Office printer</button>
+  <button class="btn grow" type="button" data-print="shop">${icon('printer')} Shop printer</button></div>`;
+
+function viewBoxes() {
+  if (!canBoxes()) return go('#/');
+  const unsent = state.outbox.filter((r) => r.kind === 'box_label_save' && r.asset_number.startsWith('NEW-'));
+  $app.innerHTML = `
+    ${topbar('Boxes', '', `<button class="btn small primary" data-go="#/boxedit">${icon('plus')} New</button>`, `${state.boxes.length} recent`)}${statusBanner()}
+    <input id="q" type="search" placeholder="Search box, name or part" value="${esc(sessionStorage.getItem('bq') || '')}" autocomplete="off" aria-label="Search boxes">
+    ${unsent.length ? `<div class="card" style="margin-top:12px"><h2>Waiting to send</h2><ul class="list">${unsent.map((r) => `<li><div class="item"><div class="grow"><strong>${esc(r.payload.name || 'New box')}</strong>
+      <div class="small muted">${r.payload.items.length} line${r.payload.items.length === 1 ? '' : 's'}${r.payload.print ? ` · prints on the ${r.payload.print} printer` : ''}</div></div><span class="chip warn">Waiting</span></div></li>`).join('')}</ul></div>` : ''}
+    <div class="card flush" style="margin-top:12px"><ul class="list" id="list"></ul></div>${tabs('boxes')}`;
+  const paint = () => {
+    const q = (sessionStorage.getItem('bq') || '').trim().toLowerCase();
+    const list = state.boxes.filter((b) => !q || [b.box_number, b.name, b.location_label, b.shipment_number, ...(b.items || []).flatMap((i) => [i.sku, i.description])]
+      .some((v) => String(v || '').toLowerCase().includes(q)));
+    document.getElementById('list').innerHTML = list.map((b) => {
+      const href = `#/box/${encodeURIComponent(b.box_number)}`;
+      return `<li><a href="${href}" data-go="${href}"><span class="avatar">${icon('tag')}</span><div class="grow">
+        <div><span class="num">${esc(b.name || b.box_number)}</span></div>
+        <div class="small muted">${esc([b.name ? b.box_number : '', `${(b.items || []).length} line${(b.items || []).length === 1 ? '' : 's'}`, b.location_label, b.shipment_number].filter(Boolean).join(' · '))}</div></div></a></li>`;
+    }).join('') || emptyState('tag', state.boxes.length ? 'No matching boxes.' : 'No boxes yet. Tap New to make one.');
+  };
+  paint();
+  document.getElementById('q').addEventListener('input', (e) => { sessionStorage.setItem('bq', e.target.value); paint(); });
+}
+
+function viewBox(number) {
+  if (!canBoxes()) return go('#/');
+  const b = findBox(number);
+  if (!b) { toast('That box is no longer listed.'); return go('#/boxes'); }
+  const pending = state.outbox.some((r) => r.asset_number === b.box_number && r.status !== 'failed');
+  $app.innerHTML = `
+    ${topbar(b.name || b.box_number, '#/boxes', `<button class="btn small" data-go="#/boxedit/${encodeURIComponent(b.box_number)}">Edit</button>`, b.name ? b.box_number : '')}${statusBanner()}
+    <div class="card">
+      ${b.location_label ? `<p class="small" style="margin:0 0 6px">Stored at: <strong>${esc(b.location_label)}</strong></p>` : ''}
+      ${b.shipment_number ? `<p class="small" style="margin:0 0 6px">Shipment: <strong>${esc(b.shipment_number)}</strong></p>` : ''}
+      ${b.notes ? `<div class="small"><strong>Notes:</strong><div class="notes">${esc(b.notes)}</div></div>` : ''}
+      ${pending ? '<div class="banner warn" style="margin-top:8px">A change to this box is waiting to send.</div>' : ''}
+      <h2 style="margin-top:12px">Contents</h2>
+      <ul class="list">${(b.items || []).map((i, n) => `<li><div class="item"><div class="grow">${boxLines(b)[n]}</div><strong>${esc(qtyText(i.quantity))}</strong></div></li>`).join('') || emptyState('tag', 'No lines.')}</ul>
+      ${printButtons('printOffice')}
+    </div>`;
+  $app.querySelectorAll('[data-print]').forEach((btn) => btn.addEventListener('click', async () => {
+    btn.disabled = true;
+    await enqueue('box_label_print', b.box_number, { printer: btn.dataset.print }, []);
+    toast(`Label queued for the ${btn.dataset.print} printer.${state.online ? ' It prints in a minute or two.' : ' It will send when you’re online.'}`);
+    btn.disabled = false;
+  }));
+}
+
+function viewBoxEdit(number) {
+  if (!canBoxes()) return go('#/');
+  const box = number ? findBox(number) : null;
+  if (number && !box) { toast('That box is no longer listed.'); return go('#/boxes'); }
+  const lines = (box?.items || []).map((i) => ({ sku: i.sku || '', description: i.description || '', quantity: i.quantity }));
+  let loc = box?.location_id ? state.locations.find((l) => l.location_id === box.location_id) || null : null;
+  $app.innerHTML = `
+    ${topbar(box ? `Edit ${box.box_number}` : 'New box', box ? `#/box/${encodeURIComponent(box.box_number)}` : '#/boxes')}${statusBanner()}
+    <form id="f" novalidate>
+      <div class="card"><h2>Contents</h2>
+        <ul class="list" id="lines"></ul>
+        <input id="ps" type="search" placeholder="Add a part: search part number or description" autocomplete="off" style="margin-top:8px">
+        <ul class="list pick" id="pl"></ul>
+        <button class="btn small" type="button" id="addText" style="margin-top:8px">${icon('plus')} Free-text line</button></div>
+      <div class="card"><h2>Details (optional)</h2>
+        <label for="nm" style="margin-top:0">Name</label><input id="nm" maxlength="255" autocomplete="off" value="${esc(box?.name || '')}" placeholder="Box number is used if blank">
+        <label for="ls">Stored at</label><div id="locChip" class="chips"></div>
+        <input id="ls" type="search" placeholder="Search location" autocomplete="off"><ul class="list pick" id="ll"></ul>
+        <label for="sh">Shipment</label><select id="sh"><option value="">None</option>${state.shipments.map((s) => `<option value="${esc(s.shipment_number)}" ${box?.shipment_number === s.shipment_number ? 'selected' : ''}>${esc([s.job_label || 'No job', s.ship_date ? prettyDate(s.ship_date) : ''].filter(Boolean).join(' · '))}</option>`).join('')}
+          ${box?.shipment_number && !findShipment(box.shipment_number) ? `<option value="${esc(box.shipment_number)}" selected>${esc(box.shipment_number)}</option>` : ''}</select>
+        <label for="no">Notes</label><textarea id="no" maxlength="5000">${esc(box?.notes || '')}</textarea></div>
+      <p id="err" class="err" role="alert"></p>
+      <div class="sticky-submit"><div class="row" style="gap:8px">
+        <button class="btn primary grow" type="submit" data-print="office">${icon('printer')} Save &amp; print (office)</button>
+        <button class="btn grow" type="submit" data-print="shop">Shop printer</button></div>
+        <button class="btn" type="submit" data-print="" style="margin-top:8px">Save without printing</button></div>
+    </form>`;
+  const drawLines = () => {
+    document.getElementById('lines').innerHTML = lines.map((l, i) => `<li><div class="item" style="gap:8px">
+      <div class="grow">${l.sku ? `<strong>${esc(l.sku)}</strong><div class="small muted">${esc(l.description)}</div>`
+        : `<input data-desc="${i}" maxlength="255" placeholder="Describe the item" value="${esc(l.description)}">`}</div>
+      <input data-qty="${i}" type="number" inputmode="decimal" min="0" step="any" value="${esc(qtyText(l.quantity))}" style="width:5.5em" aria-label="Quantity">
+      <button class="icon-btn" type="button" data-rm="${i}" aria-label="Remove">${icon('x')}</button></div></li>`).join('')
+      || '<li class="item muted small">No lines yet.</li>';
+  };
+  const drawLoc = () => {
+    document.getElementById('locChip').innerHTML = loc ? `<span class="chip">${esc(loc.code || loc.path)}<button type="button" id="locRm" aria-label="Clear location">×</button></span>` : '';
+  };
+  const search = (inputId, listId, rows, fmt) => {
+    const q = document.getElementById(inputId).value.trim().toLowerCase();
+    document.getElementById(listId).innerHTML = q.length < 2 ? '' : rows(q).slice(0, 20).map(fmt).join('') || '<li class="item muted small">No matches.</li>';
+  };
+  drawLines(); drawLoc();
+  document.getElementById('ps').addEventListener('input', () => search('ps', 'pl',
+    (q) => state.products.filter((p) => p.sku.toLowerCase().includes(q) || (p.description || '').toLowerCase().includes(q)),
+    (p) => `<li><button type="button" class="item" data-sku="${esc(p.sku)}" style="width:100%;text-align:left"><div><strong>${esc(p.sku)}</strong><div class="small muted">${esc(p.description)}</div></div></button></li>`));
+  document.getElementById('ls').addEventListener('input', () => search('ls', 'll',
+    (q) => state.locations.filter((l) => `${l.code || ''} ${l.path}`.toLowerCase().includes(q)),
+    (l) => `<li><button type="button" class="item" data-loc="${l.location_id}" style="width:100%;text-align:left"><div><strong>${esc(l.code || '')}</strong><div class="small muted">${esc(l.path)}</div></div></button></li>`));
+  const form = document.getElementById('f');
+  form.addEventListener('click', (e) => {
+    const t = e.target.closest('[data-sku],[data-loc],[data-rm],#addText,#locRm');
+    if (!t) return;
+    if (t.dataset.sku != null) {
+      const p = state.products.find((x) => x.sku === t.dataset.sku);
+      const have = lines.find((l) => l.sku === p.sku);
+      if (have) have.quantity = Number(have.quantity) + 1; else lines.push({ sku: p.sku, description: p.description || '', quantity: 1 });
+      document.getElementById('ps').value = ''; document.getElementById('pl').innerHTML = '';
+      drawLines();
+    } else if (t.dataset.loc != null) {
+      loc = state.locations.find((l) => String(l.location_id) === t.dataset.loc) || null;
+      document.getElementById('ls').value = ''; document.getElementById('ll').innerHTML = '';
+      drawLoc();
+    } else if (t.dataset.rm != null) {
+      lines.splice(+t.dataset.rm, 1); drawLines();
+    } else if (t.id === 'addText') {
+      lines.push({ sku: '', description: '', quantity: 1 }); drawLines();
+      form.querySelector(`[data-desc="${lines.length - 1}"]`)?.focus();
+    } else if (t.id === 'locRm') {
+      loc = null; drawLoc();
+    }
+  });
+  form.addEventListener('input', (e) => {
+    if (e.target.dataset.qty != null) lines[+e.target.dataset.qty].quantity = e.target.value;
+    if (e.target.dataset.desc != null) lines[+e.target.dataset.desc].description = e.target.value;
+  });
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const err = document.getElementById('err');
+    const printer = e.submitter?.dataset.print || '';
+    const items = lines.map((l) => ({ ...(l.sku && { sku: l.sku }), ...(l.description.trim() && { description: l.description.trim() }), quantity: Number(l.quantity) }));
+    if (!items.length) { err.textContent = 'Add at least one line.'; return; }
+    if (items.some((i) => !i.sku && !i.description)) { err.textContent = 'Every free-text line needs a description.'; return; }
+    if (items.some((i) => !Number.isFinite(i.quantity) || i.quantity < 0)) { err.textContent = 'Quantities must be numbers.'; return; }
+    const val = (id) => document.getElementById(id).value.trim();
+    const payload = {
+      items, ...(val('nm') && { name: val('nm') }), ...(val('no') && { notes: val('no') }), ...(val('sh') && { shipment_number: val('sh') }),
+      ...(loc && { location_id: Math.trunc(loc.location_id) }), ...(printer && { print: printer }),
+    };
+    form.querySelectorAll('[type=submit]').forEach((b) => { b.disabled = true; });
+    const number = box ? box.box_number : `NEW-${uuidv4().replace(/-/g, '').slice(0, 8).toUpperCase()}`;
+    await enqueue('box_label_save', number, payload, []);
+    if (box) {   // show the change right away; the next sync confirms it
+      Object.assign(box, { name: payload.name || null, notes: payload.notes || null, shipment_number: payload.shipment_number || null,
+        location_id: loc?.location_id ?? null, location_label: loc ? (loc.code || loc.path) : null,
+        items: items.map((i) => ({ sku: i.sku || null, description: i.description || '', quantity: i.quantity })) });
+      await saveSnapshot();
+    }
+    await sleep(150);
+    toast(`Box saved${printer ? `; the label prints on the ${printer} printer` : ''}.${state.online ? ' The office will see it shortly.' : ' It will send when you’re online.'}`);
+    go(box ? `#/box/${encodeURIComponent(box.box_number)}` : '#/boxes');
+  });
+}
+
 // ----- scanning
 
 function viewScan() {
@@ -1297,11 +1466,15 @@ function loadScript(src) {
 
 // ----- queue / history
 
-const KIND = { inspection: 'Inspection', meter: 'Meter reading', defect: 'Problem report', shipment_inspection: 'Post-Trip', shipment_precheck: 'Pre-Trip', shipment_create: 'New shipment', shipment_reschedule: 'Reschedule', shipment_ship: 'Marked shipped', dev_report: 'Dev report' };
+const KIND = { inspection: 'Inspection', meter: 'Meter reading', defect: 'Problem report', shipment_inspection: 'Post-Trip', shipment_precheck: 'Pre-Trip', shipment_create: 'New shipment', shipment_reschedule: 'Reschedule', shipment_ship: 'Marked shipped', dev_report: 'Dev report', box_label_save: 'Box label', box_label_print: 'Label reprint' };
 
 /** What a sent item was about, for the activity lists: the asset number, or the shipment's job (never its number). */
 function sentAbout(r) {
   const ref = String(r.asset_number || '');
+  if (r.kind === 'box_label_save' || r.kind === 'box_label_print') {
+    const about = ref.startsWith('NEW-') ? (r.payload?.name || '') : (findBox(ref)?.name || ref);
+    return about ? ` · ${esc(about)}` : '';
+  }
   const about = /^(SHP|NEW)-/.test(ref) ? findShipment(ref)?.job_label : (ref === 'DEV' ? '' : ref);
   return about ? ` · ${esc(about)}` : '';
 }

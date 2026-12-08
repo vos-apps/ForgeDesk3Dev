@@ -25,6 +25,8 @@ return [
         'low-stock' => $all('inventory.view'),
         'critical-stock' => $all('inventory.view'),
         'storage-locations' => $all('inventory.view'),
+        'box-labels' => $all('inventory.view'),
+        'box-labels/*' => $all('inventory.view'),
         'transactions' => $all('inventory.view'),
         'cycle-counting' => $all('cycle-count.view'),
         'purchase-orders' => $all('orders.view'),

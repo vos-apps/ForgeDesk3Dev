@@ -51,6 +51,7 @@ return [
             ['divider' => true],
             ['label' => 'Cycle Counting', 'href' => '/cycle-counting'],
             ['label' => 'Storage Locations', 'href' => '/storage-locations'],
+            ['label' => 'Box Labels', 'href' => '/box-labels', 'active' => ['box-labels', 'box-labels/*']],
         ],
     ],
     [

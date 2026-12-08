@@ -125,3 +125,21 @@ test('dev_report: needs a valid type and title, rebuilds payload, caps console o
   assert.equal(r.value.payload.console_output.length, 20000);
   assert.equal(r.value.payload.evil, undefined);
 });
+
+test('box_label_save: needs lines with a part or description and numeric quantities; keeps known fields only', () => {
+  const box = (payload) => validateSubmission(base({ kind: 'box_label_save', asset_number: 'NEW-AB12CD34', payload }), true);
+  assert.equal(box({ items: [] }).ok, false);
+  assert.equal(box({ items: [{ quantity: 1 }] }).ok, false);
+  assert.equal(box({ items: [{ sku: 'A-1', quantity: '2' }] }).ok, false);
+  assert.equal(box({ items: [{ sku: 'A-1', quantity: 1 }], location_id: 'x' }).ok, false);
+  assert.equal(box({ items: [{ sku: 'A-1', quantity: 1 }], print: 'kitchen' }).ok, false);
+  const r = box({ items: [{ sku: 'A-1', quantity: 2, evil: 1 }, { description: 'Shims', quantity: 10 }], name: 'Hinges', location_id: 4, shipment_number: 'SHP-00001', print: 'shop', x: 1 });
+  assert.equal(r.ok, true);
+  assert.deepEqual(r.value.payload, { items: [{ sku: 'A-1', quantity: 2 }, { description: 'Shims', quantity: 10 }], name: 'Hinges', shipment_number: 'SHP-00001', location_id: 4, print: 'shop' });
+});
+
+test('box_label_print: defaults to the office printer', () => {
+  const r = validateSubmission(base({ kind: 'box_label_print', asset_number: 'BOX-00001', payload: { printer: 'nope' } }), true);
+  assert.equal(r.ok, true);
+  assert.deepEqual(r.value.payload, { printer: 'office' });
+});

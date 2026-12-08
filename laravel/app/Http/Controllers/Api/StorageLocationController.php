@@ -202,7 +202,7 @@ class StorageLocationController extends Controller
             'start' => 'nullable|integer|min:0',
             'prefix' => 'nullable|string|max:200',
             'code_prefix' => 'nullable|string|max:40',
-            'type' => 'required|in:aisle,rack,shelf,bin,box,warehouse,zone,other',
+            'type' => 'required|in:aisle,rack,shelf,bin,warehouse,zone,other',
             'description' => 'nullable|string',
             'is_active' => 'boolean',
         ]);
@@ -275,7 +275,7 @@ class StorageLocationController extends Controller
         $validator = Validator::make($request->all(), [
             'name' => 'required|string|max:255|unique:storage_locations,name',
             'code' => 'nullable|string|max:50|unique:storage_locations,code',
-            'type' => 'required|in:aisle,rack,shelf,bin,box,warehouse,zone,other',
+            'type' => 'required|in:aisle,rack,shelf,bin,warehouse,zone,other',
             'description' => 'nullable|string',
             'parent_id' => 'nullable|exists:storage_locations,id',
             'aisle' => 'nullable|string|max:50',
@@ -381,7 +381,7 @@ class StorageLocationController extends Controller
         $validator = Validator::make($request->all(), [
             'name' => 'sometimes|required|string|max:255|unique:storage_locations,name,'.$storageLocation->id,
             'code' => 'nullable|string|max:50|unique:storage_locations,code,'.$storageLocation->id,
-            'type' => 'sometimes|required|in:aisle,rack,shelf,bin,box,warehouse,zone,other',
+            'type' => 'sometimes|required|in:aisle,rack,shelf,bin,warehouse,zone,other',
             'description' => 'nullable|string',
             'parent_id' => 'nullable|exists:storage_locations,id',
             'aisle' => 'nullable|string|max:50',
@@ -593,89 +593,5 @@ class StorageLocationController extends Controller
         }
 
         return $code;
-    }
-
-    /**
-     * Box label at the configured label size (name, parts + qty, QR to this location's page) as a PDF — preview/download.
-     */
-    public function boxLabelPdf(StorageLocation $storageLocation)
-    {
-        return $this->renderBoxLabel($storageLocation)->stream('box-label-'.$storageLocation->id.'.pdf');
-    }
-
-    /**
-     * Render the box label and send it to the chosen label printer (the office one by default).
-     */
-    public function boxLabelPrint(Request $request, StorageLocation $storageLocation, \App\Services\LabelPrinterClient $printer)
-    {
-        $data = $request->validate([
-            'printer' => ['nullable', \Illuminate\Validation\Rule::in(\App\Models\CompanySetting::LABEL_PRINTERS)],
-        ]);
-        $target = $data['printer'] ?? 'office';
-
-        try {
-            $result = $printer->printPdf(
-                $this->renderBoxLabel($storageLocation, $target)->output(),
-                'Box '.($storageLocation->code ?: $storageLocation->name),
-                1,
-                $target
-            );
-        } catch (\Throwable $e) {
-            report($e);
-
-            return response()->json(['message' => 'Could not print: '.$e->getMessage()], 502);
-        }
-
-        return response()->json(['printed' => 1, 'job_id' => $result['job_id'], 'fake' => $result['fake']]);
-    }
-
-    private function renderBoxLabel(StorageLocation $location, string $printer = 'office')
-    {
-        $rows = \App\Models\InventoryLocation::where('storage_location_id', $location->id)
-            ->whereNull('deleted_at')
-            ->with('product')
-            ->get()
-            ->filter(fn ($il) => $il->quantity > 0 && $il->product)
-            ->sortBy(fn ($il) => $il->product->sku, SORT_NATURAL | SORT_FLAG_CASE)
-            ->values();
-
-        $size = \App\Models\CompanySetting::current()->labelSize($printer);
-
-        // Where each part's primary stock lives (this box is overflow), so it can be returned.
-        $shown = $rows->take($size === '4x6' ? 6 : 4);
-        $homes = \App\Models\InventoryLocation::whereIn('product_id', $shown->pluck('product_id'))
-            ->where('is_primary', true)
-            ->where('storage_location_id', '!=', $location->id)
-            ->whereNull('deleted_at')
-            ->with('storageLocation')
-            ->get()
-            ->keyBy('product_id');
-
-        // A "home:" line makes a row taller, and a 4x6 only clears the QR with 4 of those.
-        if ($homes->isNotEmpty()) {
-            $shown = $shown->take(4);
-        }
-
-        $items = $shown->map(fn ($il) => [
-            'home' => ($h = $homes->get($il->product_id)?->storageLocation) ? ($h->code ?: $h->name) : null,
-            'sku' => $il->product->sku,
-            'qty' => rtrim(rtrim(number_format((float) $il->quantity, 2, '.', ''), '0'), '.'),
-        ])->all();
-
-        $qr = (new \Endroid\QrCode\Builder\Builder(writer: new \Endroid\QrCode\Writer\PngWriter))->build(
-            data: url('/storage-locations?location='.$location->id),
-            errorCorrectionLevel: \Endroid\QrCode\ErrorCorrectionLevel::Medium,
-            size: 300,
-            margin: 0,
-        )->getDataUri();
-
-        return \Barryvdh\DomPDF\Facade\Pdf::loadView('pdfs.box-label-'.$size, [
-            'name' => $location->name,
-            'code' => $location->code,
-            'path' => $location->full_path,
-            'items' => $items,
-            'more' => max(0, $rows->count() - count($items)),
-            'qr' => $qr,
-        ])->setPaper([0, 0, ...config("services.label_printer.sizes.$size.points")]);
     }
 }

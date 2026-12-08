@@ -8,7 +8,7 @@ const router = express.Router();
 router.use(auth.csrfGuard);
 router.use(auth.loadUser);
 
-const SHIPMENT_PERMS = ['shipments.view', 'shipments.manage', 'shipments.inspect', 'dev.report'];
+const SHIPMENT_PERMS = ['shipments.view', 'shipments.manage', 'shipments.inspect', 'dev.report', 'box.labels'];
 /** Permissions are a UI hint only; ForgeDesk re-checks them when the submission is ingested. */
 const permsOf = (u) => { try { const p = JSON.parse(u.permissions || '[]'); return Array.isArray(p) ? p.filter((x) => SHIPMENT_PERMS.includes(x)) : []; } catch { return []; } };
 const publicUser = (u) => ({ id: u.id, username: u.username, display_name: u.display_name, permissions: permsOf(u) });
@@ -54,6 +54,8 @@ router.get('/bootstrap', auth.requireAuth, async (req, res, next) => {
       query('SELECT type_id, name FROM fa_shipment_types WHERE is_active ORDER BY sort_order, name'),
       recent(req.user.display_name),
     ]);
+    // Boxes, parts and locations are for administrators only (contract v10); others never receive them.
+    const boxes = permsOf(req.user).includes('box.labels') ? await boxData() : null;
     res.json({
       user: publicUser(req.user),
       server_time: new Date().toISOString(),
@@ -63,9 +65,26 @@ router.get('/bootstrap', auth.requireAuth, async (req, res, next) => {
       jobs: jobs.rows,
       shipment_types: types.rows,
       recent: mine,
+      ...(boxes && { boxes: boxes.boxes, products: boxes.products, locations: boxes.locations }),
     });
   } catch (e) { next(e); }
 });
+
+/** A field DB not yet upgraded to v10 has no box tables: send empty lists rather than failing the whole bootstrap. */
+async function boxData() {
+  try {
+    const [boxes, products, locations] = await Promise.all([
+      query(`SELECT box_number, name, notes, location_id::float8 AS location_id, location_label, shipment_number, items, created_at
+               FROM fa_box_labels WHERE is_active ORDER BY box_number DESC`),
+      query('SELECT sku, description FROM fa_products WHERE is_active ORDER BY sku'),
+      query('SELECT location_id::float8 AS location_id, code, path FROM fa_storage_locations WHERE is_active ORDER BY path'),
+    ]);
+    return { boxes: boxes.rows.map((b) => ({ ...b, items: safeJson(b.items, []) })), products: products.rows, locations: locations.rows };
+  } catch (e) {
+    if (e.code === '42P01') return { boxes: [], products: [], locations: [] };   // undefined_table
+    throw e;
+  }
+}
 
 router.get('/submissions/mine', auth.requireAuth, async (req, res, next) => {
   try { res.json({ items: await recent(req.user.display_name) }); } catch (e) { next(e); }
@@ -92,7 +111,8 @@ router.post('/submissions', auth.requireAuth, async (req, res, next) => {
     const kind = req.body?.kind;
     const num = String(req.body?.asset_number || '');
     let known;
-    if (kind === 'shipment_create' || kind === 'dev_report') known = { rowCount: 1 };
+    if (kind === 'shipment_create' || kind === 'dev_report' || (kind === 'box_label_save' && /^NEW-[A-Z0-9]{4,12}$/.test(num))) known = { rowCount: 1 };
+    else if (kind === 'box_label_save' || kind === 'box_label_print') known = await client.query('SELECT 1 FROM fa_box_labels WHERE box_number = $1 AND is_active', [num]);
     else if (kind === 'shipment_inspection') known = await client.query(
       // Also accepted while a "mark shipped" from this app is still waiting for ForgeDesk to publish the new status.
       `SELECT 1 FROM fa_shipments sh WHERE sh.shipment_number = $1 AND sh.is_active AND (sh.status = 'shipped' OR
@@ -100,6 +120,7 @@ router.post('/submissions', auth.requireAuth, async (req, res, next) => {
     else if (kind === 'shipment_ship') known = await client.query("SELECT 1 FROM fa_shipments WHERE shipment_number = $1 AND is_active AND status = 'pre_check_done'", [num]);
     else if (kind === 'shipment_precheck' || kind === 'shipment_reschedule') known = await client.query("SELECT 1 FROM fa_shipments WHERE shipment_number = $1 AND is_active AND status IN ('draft','pre_check_done')", [num]);
     else known = await client.query('SELECT 1 FROM fa_assets WHERE asset_number = $1 AND is_active', [num]);
+    if ((kind === 'box_label_save' || kind === 'box_label_print') && !permsOf(req.user).includes('box.labels')) return res.status(403).json({ error: 'Only administrators can make box labels.' });
     if (kind === 'dev_report' && !permsOf(req.user).includes('dev.report')) return res.status(403).json({ error: 'Only administrators can send development reports.' });
     if (kind === 'shipment_create' && !permsOf(req.user).includes('shipments.manage')) return res.status(403).json({ error: 'You do not have permission to create shipments.' });
     if ((kind === 'shipment_reschedule' || kind === 'shipment_ship') && !permsOf(req.user).includes('shipments.manage')) return res.status(403).json({ error: 'You do not have permission to reschedule shipments.' });

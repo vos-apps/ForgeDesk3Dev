@@ -15,7 +15,6 @@
   table.parts th { font-size: 7.5pt; text-align: left; border-bottom: 1pt solid #000; padding-bottom: 1pt; }
   table.parts td { font-size: 11pt; line-height: 1; padding: 2pt 0; border-bottom: .5pt solid #999; white-space: nowrap; overflow: hidden; }
   table.parts .qty { text-align: right; font-weight: bold; }
-  .home { font-size: 7pt; line-height: 1; }
   .more, .empty { font-size: 8.5pt; margin-top: 3pt; }
   .qr { position: absolute; right: 12pt; top: 66pt; width: 84pt; height: 84pt; }
   .scan { position: absolute; right: 12pt; top: 154pt; width: 84pt; font-size: 8pt; text-align: center; }
@@ -34,12 +33,12 @@
       <table class="parts">
         <tr><th style="width: 134pt;">PART NUMBER</th><th class="qty" style="width: 36pt;">QTY</th></tr>
         @foreach ($items as $it)
-          <tr><td style="font-size: {{ round(max(7.5, min(11, 134 / (max(1, mb_strlen($it['sku'])) * 0.65))), 1) }}pt;">{{ $it['sku'] }}@if ($it['home'])<div class="home">home: {{ $it['home'] }}</div>@endif</td><td class="qty">{{ $it['qty'] }}</td></tr>
+          <tr><td style="font-size: {{ round(max(7.5, min(11, 134 / (max(1, mb_strlen($it['sku'])) * 0.65))), 1) }}pt;">{{ $it['sku'] }}</td><td class="qty">{{ $it['qty'] }}</td></tr>
         @endforeach
       </table>
       @if ($more > 0)<div class="more">+ {{ $more }} more — scan for all</div>@endif
     @else
-      <div class="empty">No parts assigned to this box.</div>
+      <div class="empty">No parts listed for this box.</div>
     @endif
   </div>
 

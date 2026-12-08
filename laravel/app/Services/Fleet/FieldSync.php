@@ -2,6 +2,7 @@
 
 namespace App\Services\Fleet;
 
+use App\Models\BoxLabel;
 use App\Models\BusinessJob;
 use App\Models\DevItem;
 use App\Models\FieldAsset;
@@ -10,11 +11,14 @@ use App\Models\FieldAssetInspection;
 use App\Models\FieldAssetType;
 use App\Models\FieldAssetWorkOrder;
 use App\Models\FieldSyncLog;
+use App\Models\Product;
 use App\Models\Shipment;
 use App\Models\ShipmentRequest;
 use App\Models\ShipmentType;
+use App\Models\StorageLocation;
 use App\Models\SystemNotification;
 use App\Models\User;
+use App\Services\BoxLabelService;
 use App\Services\ImageSanitizer;
 use App\Services\Shipping\ShipmentInspectionService;
 use App\Services\Shipping\ShipmentRequestNotifier;
@@ -43,6 +47,9 @@ class FieldSync
     public const CACHE_LAST_IN = 'fleet:sync:last_in';
 
     private const SHIPMENT_PERMISSIONS = ['shipments.view', 'shipments.manage', 'shipments.inspect'];
+
+    /** Pseudo-permissions published to administrators only: phone bug reports and box labels (contract v6, v10). */
+    private const ADMIN_FLAGS = ['dev.report', 'box.labels'];
 
     private const PHOTO_MIMES = ['image/jpeg' => 'jpg', 'image/png' => 'png', 'image/webp' => 'webp'];
 
@@ -124,10 +131,75 @@ class FieldSync
         $shipments = $this->publishShipments($remote);
         $jobs = $this->publishJobs($remote);
         $types = $this->publishShipmentTypes($remote);
+        $boxes = $this->publishBoxLabels($remote);
 
         Cache::forever(self::CACHE_LAST_OUT, now()->toIso8601String());
 
-        return ['assets' => count($rows), 'checklists' => count($checklists), 'users' => $users, 'shipments' => $shipments, 'jobs' => $jobs, 'shipment_types' => $types];
+        return ['assets' => count($rows), 'checklists' => count($checklists), 'users' => $users, 'shipments' => $shipments, 'jobs' => $jobs, 'shipment_types' => $types, 'box_labels' => $boxes];
+    }
+
+    /**
+     * Box labels for the admin-only Boxes tab (contract v10): recent boxes with their lines, plus the part numbers and
+     * storage locations the phone picks from. Only part number + description and location code + path leave ForgeDesk;
+     * no stock, costs or suppliers. A field DB without the v10 tables is skipped with a warning.
+     */
+    private function publishBoxLabels(Connection $remote): ?int
+    {
+        $schema = $remote->getSchemaBuilder();
+        if (! $schema->hasTable('fa_box_labels')) {
+            Log::warning('Field DB has no fa_box_labels table: run field-app/db/upgrades/009-box-labels.sql to show box labels on phones.');
+
+            return null;
+        }
+        $now = now()->toDateTimeString();
+
+        $boxes = BoxLabel::with(['items.product:id,sku,description', 'storageLocation', 'shipment:id,shipment_number,status'])
+            ->where(fn ($q) => $q->where('updated_at', '>=', now()->subDays(120))
+                ->orWhereHas('shipment', fn ($s) => $s->whereIn('status', Shipment::OPEN_STATUSES)))
+            ->orderByDesc('id')->limit(500)->get();
+        $rows = $boxes->map(fn (BoxLabel $b) => [
+            'box_number' => $b->box_number,
+            'name' => $b->name,
+            'notes' => $b->notes,
+            'location_id' => $b->storage_location_id,
+            'location_label' => $b->storageLocation ? ($b->storageLocation->code ?: $b->storageLocation->name) : null,
+            'shipment_number' => $b->shipment?->shipment_number,
+            'items' => json_encode($b->items->map(fn ($i) => [
+                'sku' => $i->product?->sku, 'description' => $i->product ? $i->product->description : $i->description, 'quantity' => $i->quantity,
+            ])->values()),
+            'created_at' => $b->created_at?->toDateTimeString(),
+            'is_active' => true,
+            'synced_at' => $now,
+        ])->all();
+
+        $products = Product::where('is_active', true)->whereNotNull('sku')->orderBy('sku')->limit(20000)->get(['sku', 'description'])
+            ->map(fn ($p) => ['sku' => Str::limit($p->sku, 100, ''), 'description' => Str::limit((string) $p->description, 255, ''), 'is_active' => true, 'synced_at' => $now])
+            ->unique('sku')->values()->all();
+
+        $locations = StorageLocation::active()->get()->map(fn ($l) => [
+            'location_id' => $l->id, 'code' => $l->code, 'path' => Str::limit($l->full_path, 255, ''), 'is_active' => true, 'synced_at' => $now,
+        ])->all();
+
+        $remote->transaction(function () use ($remote, $rows, $products, $locations) {
+            foreach (array_chunk($rows, 200) as $chunk) {
+                $remote->table('fa_box_labels')->upsert($chunk, ['box_number'], ['name', 'notes', 'location_id', 'location_label', 'shipment_number', 'items', 'created_at', 'is_active', 'synced_at']);
+            }
+            $remote->table('fa_box_labels')->whereNotIn('box_number', array_column($rows, 'box_number'))->update(['is_active' => false]);
+
+            // Thousands of SKUs are too many for a whereNotIn: hide them all, then re-activate this run's (one transaction,
+            // so phones never see the gap).
+            $remote->table('fa_products')->update(['is_active' => false]);
+            foreach (array_chunk($products, 500) as $chunk) {
+                $remote->table('fa_products')->upsert($chunk, ['sku'], ['description', 'is_active', 'synced_at']);
+            }
+
+            foreach (array_chunk($locations, 200) as $chunk) {
+                $remote->table('fa_storage_locations')->upsert($chunk, ['location_id'], ['code', 'path', 'is_active', 'synced_at']);
+            }
+            $remote->table('fa_storage_locations')->whereNotIn('location_id', array_column($locations, 'location_id'))->update(['is_active' => false]);
+        });
+
+        return count($rows);
     }
 
     /**
@@ -295,9 +367,9 @@ class FieldSync
                 'password_hash' => $canSignIn ? $u->password : '',
                 // Only the shipment permissions are published, to hide buttons on the phone. ForgeDesk re-checks them on ingest.
                 'permissions' => json_encode($canSignIn ? array_values(array_filter(
-                    // `dev.report` is a pseudo-permission: administrators only (shows the bug-report button on the phone).
-                    [...self::SHIPMENT_PERMISSIONS, 'dev.report'],
-                    fn ($p) => $p === 'dev.report' ? $u->isAdmin() : $u->hasPermission($p)
+                    // `dev.report` and `box.labels` are pseudo-permissions: administrators only (bug button, Boxes tab).
+                    [...self::SHIPMENT_PERMISSIONS, ...self::ADMIN_FLAGS],
+                    fn ($p) => in_array($p, self::ADMIN_FLAGS, true) ? $u->isAdmin() : $u->hasPermission($p)
                 )) : []),
                 'is_active' => (bool) $canSignIn,
                 'synced_at' => $now,
@@ -376,7 +448,7 @@ class FieldSync
         if (! is_array($payload)) {
             return ['rejected', 'Payload is not valid JSON.', null];
         }
-        if (! in_array($row->kind, ['inspection', 'meter', 'defect', 'shipment_inspection', 'shipment_precheck', 'shipment_create', 'shipment_reschedule', 'shipment_ship', 'dev_report'], true)) {
+        if (! in_array($row->kind, ['inspection', 'meter', 'defect', 'shipment_inspection', 'shipment_precheck', 'shipment_create', 'shipment_reschedule', 'shipment_ship', 'dev_report', 'box_label_save', 'box_label_print'], true)) {
             return ['rejected', 'Unknown submission kind.', null];
         }
         $by = Str::limit(trim((string) ($row->submitted_by ?? '')), 100, '') ?: 'field app';
@@ -386,6 +458,9 @@ class FieldSync
 
         if ($row->kind === 'dev_report') {
             return $this->ingestDevReport($row, $payload);
+        }
+        if ($row->kind === 'box_label_save' || $row->kind === 'box_label_print') {
+            return $this->ingestBoxLabel($row, $payload);
         }
         if ($row->kind === 'shipment_inspection') {
             return $this->ingestShipmentInspection($row, $payload, $by, $this->deviceTime($row->submitted_at ?? null), $remote);
@@ -512,6 +587,88 @@ class FieldSync
         ]);
 
         return ['ingested', null, ['dev_item', $item->id]];
+    }
+
+    /** An active, mobile-enabled administrator, or null. */
+    private function adminSubmitter(object $row): ?User
+    {
+        $id = (int) ($row->submitted_by_user_id ?? 0);
+        $user = $id ? User::find($id) : null;
+
+        return $user && $user->is_active && ! $user->is_disabled && $user->mobile_app_access && $user->isAdmin() ? $user : null;
+    }
+
+    /**
+     * A box made or edited on the phone (`box_label_save`, asset_number = box number or NEW-xxxxxx), or a reprint
+     * (`box_label_print`, asset_number = box number). Administrators only (contract v10). Part numbers that no longer
+     * match a product are kept as free-text lines; an unknown location or shipment is left off, not guessed.
+     */
+    private function ingestBoxLabel(object $row, array $p): array
+    {
+        $user = $this->adminSubmitter($row);
+        if (! $user) {
+            return ['rejected', 'Only administrators can make box labels from the phone.', null];
+        }
+        $printer = in_array($p['print'] ?? $p['printer'] ?? null, \App\Models\CompanySetting::LABEL_PRINTERS, true) ? ($p['print'] ?? $p['printer']) : null;
+        $number = (string) $row->asset_number;
+        $existing = str_starts_with($number, 'NEW-') ? null : BoxLabel::where('box_number', $number)->first();
+        if (! $existing && ($row->kind === 'box_label_print' || ! str_starts_with($number, 'NEW-'))) {
+            return ['rejected', 'Unknown box number (it may have been deleted).', null];
+        }
+
+        $notes = [];
+        if ($row->kind === 'box_label_save') {
+            $v = Validator::make($p, [
+                'name' => 'nullable|string|max:255', 'notes' => 'nullable|string|max:5000',
+                'location_id' => 'nullable|integer', 'shipment_number' => 'nullable|string|max:30',
+                'items' => 'required|array|min:1|max:200', 'items.*.sku' => 'nullable|string|max:100',
+                'items.*.description' => 'nullable|string|max:255', 'items.*.quantity' => 'required|numeric|min:0|max:99999999',
+            ]);
+            if ($v->fails()) {
+                return ['rejected', 'Invalid box: '.$v->errors()->first(), null];
+            }
+            $products = Product::whereIn('sku', array_filter(array_column($p['items'], 'sku')))->pluck('id', 'sku');
+            $items = [];
+            foreach ($p['items'] as $i) {
+                $sku = trim((string) ($i['sku'] ?? ''));
+                $desc = trim((string) ($i['description'] ?? ''));
+                if ($sku !== '' && $products->has($sku)) {
+                    $items[] = ['product_id' => $products[$sku], 'quantity' => $i['quantity']];
+                } elseif ($sku !== '' || $desc !== '') {
+                    $items[] = ['description' => Str::limit($sku !== '' ? trim($sku.' '.$desc) : $desc, 255, ''), 'quantity' => $i['quantity']];
+                }
+            }
+            if (! $items) {
+                return ['rejected', 'The box has no usable lines.', null];
+            }
+            $location = ! empty($p['location_id']) ? StorageLocation::active()->find((int) $p['location_id']) : null;
+            if (! empty($p['location_id']) && ! $location) {
+                $notes[] = 'storage location no longer exists';
+            }
+            $shipment = ! empty($p['shipment_number']) ? Shipment::where('shipment_number', $p['shipment_number'])->first() : null;
+            if (! empty($p['shipment_number']) && ! $shipment) {
+                $notes[] = 'shipment '.$p['shipment_number'].' not found';
+            }
+
+            $box = app(BoxLabelService::class)->save($existing, [
+                'name' => $p['name'] ?? null, 'notes' => $p['notes'] ?? null,
+                'storage_location_id' => $location?->id, 'shipment_id' => $shipment?->id, 'items' => $items,
+            ], $user, ['source' => 'field_app', 'submission_uuid' => Str::limit((string) $row->submission_uuid, 64, '')]);
+        } else {
+            $box = $existing;
+            $printer ??= 'office';
+        }
+
+        if ($printer) {
+            try {
+                app(BoxLabelService::class)->print($box, $printer);
+            } catch (Throwable $e) {
+                report($e);
+                $notes[] = 'printing failed: '.Str::limit($e->getMessage(), 200);
+            }
+        }
+
+        return ['ingested', $notes ? 'Saved; '.implode('; ', $notes).'.' : null, ['box_label', $box->id]];
     }
 
     /** The submitting person, only if they are still allowed in and hold `$permission` in ForgeDesk. */

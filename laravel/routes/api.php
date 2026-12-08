@@ -406,14 +406,22 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::get('/locations', [InventoryLocationController::class, 'getAllLocations'])->middleware('permission:inventory.view');
         Route::get('/locations/products-without-storage', [InventoryLocationController::class, 'productsWithoutStorageLocation'])->middleware('permission:inventory.view');
 
+        // Box labels: parts packed in a box, not tied to a storage location (shipment / location optional).
+        $bl = \App\Http\Controllers\Api\BoxLabelController::class;
+        Route::get('/box-labels', [$bl, 'index'])->middleware('permission:inventory.view');
+        Route::post('/box-labels', [$bl, 'store'])->middleware('permission:inventory.edit');
+        Route::get('/box-labels/{id}/pdf', [$bl, 'pdf'])->middleware('permission:inventory.view');
+        Route::post('/box-labels/{id}/print', [$bl, 'print'])->middleware('permission:inventory.view');
+        Route::get('/box-labels/{id}', [$bl, 'show'])->middleware('permission:inventory.view');
+        Route::put('/box-labels/{id}', [$bl, 'update'])->middleware('permission:inventory.edit');
+        Route::delete('/box-labels/{id}', [$bl, 'destroy'])->middleware('permission:inventory.edit');
+
         // Storage Locations (Master Location Management)
         Route::get('/storage-locations-tree', [App\Http\Controllers\Api\StorageLocationController::class, 'tree'])->middleware('permission:inventory.view');
         Route::get('/storage-locations-stats', [App\Http\Controllers\Api\StorageLocationController::class, 'withStats'])->middleware('permission:inventory.view');
         Route::get('/storage-locations-names', [App\Http\Controllers\Api\StorageLocationController::class, 'locationNames'])->middleware('permission:inventory.view');
         Route::get('/storage-locations/bulk-shelf-labels-pdf', [App\Http\Controllers\Api\StorageLocationController::class, 'bulkShelfLabelsPdf'])->middleware('permission:inventory.view');
         Route::get('/storage-locations/{storageLocation}/shelf-label-pdf', [App\Http\Controllers\Api\StorageLocationController::class, 'shelfLabelPdf'])->middleware('permission:inventory.view');
-        Route::get('/storage-locations/{storageLocation}/box-label-pdf', [App\Http\Controllers\Api\StorageLocationController::class, 'boxLabelPdf'])->middleware('permission:inventory.view');
-        Route::post('/storage-locations/{storageLocation}/box-label-print', [App\Http\Controllers\Api\StorageLocationController::class, 'boxLabelPrint'])->middleware('permission:inventory.view');
         Route::post('/inventory-locations/transfer', [InventoryLocationController::class, 'transferToStorageLocation'])->middleware('permission:inventory.adjust');
         Route::post('/storage-locations/bulk-children', [App\Http\Controllers\Api\StorageLocationController::class, 'storeBulk'])->middleware('permission:inventory.create');
         Route::apiResource('storage-locations', App\Http\Controllers\Api\StorageLocationController::class)

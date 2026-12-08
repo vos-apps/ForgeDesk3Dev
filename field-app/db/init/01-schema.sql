@@ -70,6 +70,38 @@ CREATE TABLE fa_shipment_types (
   synced_at  timestamp
 );
 
+-- Box labels for the admin-only Boxes tab (contract v10). Published by ForgeDesk.
+-- items is JSON: [{"sku":"E9-2217"|null,"description":"...","quantity":4}] (sku null = a free-text line)
+CREATE TABLE fa_box_labels (
+  box_number      text PRIMARY KEY,                    -- BOX-00012, also on the printed label
+  name            text,
+  notes           text,
+  location_id     bigint,                              -- fa_storage_locations.location_id, optional
+  location_label  text,
+  shipment_number text,                                -- optional
+  items           text NOT NULL DEFAULT '[]',
+  created_at      timestamp,
+  is_active       boolean NOT NULL DEFAULT true,
+  synced_at       timestamp
+);
+
+-- Part numbers a box line can be picked from (contract v10). SKU + description only. Published by ForgeDesk.
+CREATE TABLE fa_products (
+  sku         text PRIMARY KEY,
+  description text NOT NULL DEFAULT '',
+  is_active   boolean NOT NULL DEFAULT true,
+  synced_at   timestamp
+);
+
+-- Storage locations a box can be kept at (contract v10). Code + path only. Published by ForgeDesk.
+CREATE TABLE fa_storage_locations (
+  location_id bigint PRIMARY KEY,
+  code        text,
+  path        text NOT NULL DEFAULT '',
+  is_active   boolean NOT NULL DEFAULT true,
+  synced_at   timestamp
+);
+
 -- Append-only inbox written by the field app, drained by ForgeDesk.
 CREATE TABLE fa_submissions (
   id              bigserial PRIMARY KEY,

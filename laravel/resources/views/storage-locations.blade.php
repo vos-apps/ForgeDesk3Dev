@@ -54,7 +54,7 @@
                       <option value="">All types</option>
                       <option value="warehouse">Warehouse</option><option value="zone">Zone</option>
                       <option value="aisle">Aisle</option><option value="rack">Rack</option>
-                      <option value="shelf">Shelf</option><option value="bin">Bin</option><option value="box">Box</option><option value="other">Other</option>
+                      <option value="shelf">Shelf</option><option value="bin">Bin</option><option value="other">Other</option>
                     </select>
                     <select class="form-select form-select-sm" id="usageFilter">
                       <option value="">In use + empty</option>
@@ -95,14 +95,7 @@
                       <div class="btn-list">
                         <button class="btn btn-sm" id="detailAddChild"><i class="ti ti-plus me-1"></i>Child</button>
                         <button class="btn btn-sm" id="detailEdit"><i class="ti ti-edit me-1"></i>Edit</button>
-                        <div class="btn-group d-none" id="boxLabelGroup">
-                          <button class="btn btn-sm btn-primary" id="printBoxLabelBtn" onclick="printBoxLabel('office')"><i class="ti ti-tag me-1"></i>Print box label</button>
-                          <button class="btn btn-sm btn-primary dropdown-toggle dropdown-toggle-split" data-bs-toggle="dropdown" aria-label="Choose printer"></button>
-                          <div class="dropdown-menu dropdown-menu-end">
-                            <button class="dropdown-item" onclick="printBoxLabel('office')">Office printer</button>
-                            <button class="dropdown-item" onclick="printBoxLabel('shop')">Shop printer</button>
-                          </div>
-                        </div>
+                        <a class="btn btn-sm" id="detailBoxes" href="/box-labels"><i class="ti ti-package me-1"></i>Boxes</a>
                         <button class="btn btn-sm" id="printShelfTagBtn" onclick="printShelfLabel()"><i class="ti ti-file-type-pdf me-1"></i>Label</button>
                         <button class="btn btn-sm btn-outline-danger" id="detailDelete"><i class="ti ti-trash"></i></button>
                       </div>
@@ -176,12 +169,11 @@
                 <option value="rack">Rack</option>
                 <option value="shelf">Shelf</option>
                 <option value="bin" selected>Bin</option>
-                <option value="box">Box (top-of-shelf storage)</option>
                 <option value="warehouse">Warehouse</option>
                 <option value="zone">Zone</option>
                 <option value="other">Other</option>
               </select>
-              <small class="form-text">Hierarchy: Aisle → Rack → Shelf → Bin or Box</small>
+              <small class="form-text">Hierarchy: Aisle → Rack → Shelf → Bin</small>
             </div>
             <div class="mb-3">
               <label class="form-label">Description</label>
@@ -318,7 +310,7 @@
   </style>
 
   <script>
-    const TYPE_ICONS = { warehouse: 'ti-building-warehouse', zone: 'ti-map-2', aisle: 'ti-road', rack: 'ti-columns', shelf: 'ti-layout-rows', bin: 'ti-box', box: 'ti-package', other: 'ti-dots' };
+    const TYPE_ICONS = { warehouse: 'ti-building-warehouse', zone: 'ti-map-2', aisle: 'ti-road', rack: 'ti-columns', shelf: 'ti-layout-rows', bin: 'ti-box', other: 'ti-dots' };
     let currentLocations = [];
     let locationTree = [];
     let statsById = new Map();
@@ -346,7 +338,7 @@
     }
 
     document.addEventListener('DOMContentLoaded', () => {
-      // ?location=ID deep link (the QR on box labels points here)
+      // ?location=ID deep link (QR codes on labels printed before box labels moved to /box-labels still point here)
       loadLocations().then(() => {
         const id = parseInt(new URLSearchParams(window.location.search).get('location'), 10);
         if (id) selectLocation(id, true);
@@ -528,7 +520,7 @@
         ? `<li class="breadcrumb-item active">${escapeHtml(l.name)}</li>`
         : `<li class="breadcrumb-item"><a href="#" data-id="${l.id}">${escapeHtml(l.name)}</a></li>`).join('');
 
-      document.getElementById('boxLabelGroup').classList.toggle('d-none', location.type !== 'box');
+      document.getElementById('detailBoxes').href = `/box-labels?storage_location_id=${location.id}`;
       document.getElementById('detailName').innerHTML = `<i class="ti ${TYPE_ICONS[location.type] || 'ti-map-pin'} me-2 text-secondary"></i>${escapeHtml(location.name)}`;
       document.getElementById('detailMeta').innerHTML = `
         <span class="badge bg-azure-lt">${escapeHtml(location.type)}</span>
@@ -617,22 +609,6 @@
         URL.revokeObjectURL(blobUrl);
       } catch (e) {
         showNotification(errorMsg, 'danger');
-      } finally {
-        btn.disabled = false; btn.innerHTML = original;
-      }
-    }
-
-    async function printBoxLabel(printer) {
-      if (!currentViewLocationId) return;
-      const btn = document.getElementById('printBoxLabelBtn');
-      const original = btn.innerHTML;
-      btn.disabled = true;
-      btn.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span>Printing…';
-      try {
-        const data = await authenticatedFetch(`/storage-locations/${currentViewLocationId}/box-label-print`, { method: 'POST', body: JSON.stringify({ printer }) });
-        showNotification(data.fake ? 'Simulated box label print (printer disabled).' : `Box label sent to the ${printer} printer.`, 'success');
-      } catch (e) {
-        showNotification(e.message || 'Could not print box label.', 'danger');
       } finally {
         btn.disabled = false; btn.innerHTML = original;
       }

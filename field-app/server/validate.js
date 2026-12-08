@@ -7,10 +7,11 @@
  */
 
 const UUID_V4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
-const KINDS = ['inspection', 'meter', 'defect', 'shipment_inspection', 'shipment_precheck', 'shipment_create', 'shipment_reschedule', 'shipment_ship', 'dev_report'];
+const KINDS = ['inspection', 'meter', 'defect', 'shipment_inspection', 'shipment_precheck', 'shipment_create', 'shipment_reschedule', 'shipment_ship', 'dev_report', 'box_label_save', 'box_label_print'];
 const SHIPMENT_CHECKS = ['shipment_inspection', 'shipment_precheck'];
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 const RESULTS = ['pass', 'fail', 'na'];
+const PRINTERS = ['office', 'shop'];
 const SEVERITIES = ['low', 'medium', 'high', 'critical'];
 const MAX_PHOTOS = 10;
 const MAX_SHIPMENT_PHOTOS = 30;
@@ -71,6 +72,28 @@ function validatePayload(kind, p) {
     if (!title) return fail('Give the report a title.');
     const out = { type, title, priority: ['low', 'normal', 'high', 'critical'].includes(p.priority) ? p.priority : 'normal' };
     for (const [k, max] of [['description', 5000], ['console_output', 20000], ['page', 200]]) { const v = str(p[k], max); if (v) out[k] = v; }
+    return { ok: true, value: out };
+  }
+
+  if (kind === 'box_label_print') {
+    return { ok: true, value: { printer: PRINTERS.includes(p.printer) ? p.printer : 'office' } };
+  }
+
+  if (kind === 'box_label_save') {
+    // A box made or edited by an administrator (contract v10). ForgeDesk matches SKUs to products itself.
+    if (!Array.isArray(p.items) || p.items.length < 1 || p.items.length > 200) return fail('Add at least one line to the box.');
+    const items = [];
+    for (const i of p.items) {
+      const sku = str(i?.sku, 100);
+      const description = str(i?.description, 255);
+      if (!sku && !description) return fail('Every line needs a part or a description.');
+      if (!isNum(i?.quantity)) return fail('Quantities must be numbers.');
+      items.push({ ...(sku && { sku }), ...(description && { description }), quantity: i.quantity });
+    }
+    const out = { items };
+    for (const [k, max] of [['name', 255], ['notes', 5000], ['shipment_number', 30]]) { const v = str(p[k], max); if (v) out[k] = v; }
+    if (p.location_id != null) { if (!Number.isInteger(p.location_id) || p.location_id < 1) return fail('Bad storage location.'); out.location_id = p.location_id; }
+    if (p.print != null) { if (!PRINTERS.includes(p.print)) return fail('Pick the office or shop printer.'); out.print = p.print; }
     return { ok: true, value: out };
   }
 
@@ -152,7 +175,8 @@ function validateSubmission(body, knownAsset) {
   if (!UUID_V4.test(String(body.submission_uuid || ''))) return fail('submission_uuid must be a UUID v4.');
   if (!KINDS.includes(body.kind)) return fail('Unknown submission kind.');
   if (!knownAsset) return fail(body.kind === 'shipment_inspection' ? 'That delivery is no longer open. Refresh your list.'
-    : (['shipment_precheck', 'shipment_reschedule', 'shipment_ship'].includes(body.kind)) ? 'That shipment has shipped or is no longer open. Refresh your list.' : 'That asset is not available. Refresh your asset list.');
+    : (['shipment_precheck', 'shipment_reschedule', 'shipment_ship'].includes(body.kind)) ? 'That shipment has shipped or is no longer open. Refresh your list.'
+    : (['box_label_save', 'box_label_print'].includes(body.kind)) ? 'That box is no longer listed. Refresh your list.' : 'That asset is not available. Refresh your asset list.');
 
   const payload = validatePayload(body.kind, body.payload);
   if (!payload.ok) return payload;

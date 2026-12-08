@@ -33,7 +33,7 @@ return [
         // Stock and purchasing. Purchasing + stock control used to live under "Operations".
         'label' => 'Inventory', 'icon' => 'package',
         'active' => ['inventory/*', 'low-stock', 'critical-stock', 'transactions', 'categories', 'suppliers',
-            'purchase-orders', 'cycle-counting', 'storage-locations', 'operations/*'],
+            'purchase-orders', 'cycle-counting', 'storage-locations', 'box-labels*', 'operations/*'],
         'items' => [
             ['header' => 'Catalog'],
             ['label' => 'All Products', 'href' => '/inventory/products', 'active' => ['inventory/products']],
@@ -44,6 +44,7 @@ return [
             ['label' => 'Critical Stock', 'href' => '/critical-stock'],
             ['label' => 'Cycle Counting', 'href' => '/cycle-counting'],
             ['label' => 'Storage Locations', 'href' => '/storage-locations'],
+            ['label' => 'Box Labels', 'href' => '/box-labels', 'active' => ['box-labels', 'box-labels/*']],
             ['header' => 'Activity'],
             ['label' => 'Transaction History', 'href' => '/transactions'],
             ['header' => 'Purchasing'],

@@ -1,0 +1,58 @@
+<?php
+
+namespace App\Models;
+
+use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\SoftDeletes;
+
+/**
+ * A packed box and its printed label. Not an inventory location: listing a part here never moves stock.
+ * Where the box is kept and which shipment it goes out on are both optional.
+ */
+class BoxLabel extends Model
+{
+    use SoftDeletes;
+
+    protected $fillable = ['box_number', 'name', 'notes', 'storage_location_id', 'shipment_id', 'created_by', 'source', 'submission_uuid', 'last_printed_at'];
+
+    protected $casts = ['last_printed_at' => 'datetime'];
+
+    public function items()
+    {
+        return $this->hasMany(BoxLabelItem::class)->orderBy('sort_order')->orderBy('id');
+    }
+
+    public function storageLocation()
+    {
+        return $this->belongsTo(StorageLocation::class);
+    }
+
+    public function shipment()
+    {
+        return $this->belongsTo(Shipment::class);
+    }
+
+    public function creator()
+    {
+        return $this->belongsTo(User::class, 'created_by');
+    }
+
+    public static function nextNumber(): string
+    {
+        $max = static::withTrashed()->where('box_number', 'like', 'BOX-%')->pluck('box_number')
+            ->map(fn ($n) => (int) substr($n, 4))->max() ?? 0;
+
+        return sprintf('BOX-%05d', $max + 1);
+    }
+
+    /** The big text on the label: the box's name, or its number when it has none. */
+    public function title(): string
+    {
+        return $this->name ?: $this->box_number;
+    }
+
+    public function contentsUrl(): string
+    {
+        return url('/box-labels/'.$this->id);
+    }
+}

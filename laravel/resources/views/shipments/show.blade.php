@@ -32,6 +32,7 @@
           <div data-section="post" class="d-none"><div id="postCard"></div><div id="postResults"></div></div>
           <div data-section="post-photos" class="d-none"></div>
           <div data-section="tickets" class="d-none"></div>
+          <div data-section="boxes" class="d-none"></div>
         </div>
       </div>
     </div>
@@ -50,6 +51,9 @@
 
   async function load() {
     S = await flApi('/shipments/' + SHIPMENT_ID);
+    // Box labels need inventory access; without it the section simply isn't shown.
+    S.boxes = hasPermission('inventory.view')
+      ? await authenticatedFetch(`/box-labels?shipment_id=${SHIPMENT_ID}&per_page=200`).then(d => d.data || []).catch(() => null) : null;
     render();
   }
 
@@ -61,6 +65,7 @@
     renderElevations();
     renderVerifyBanner();
     renderTickets();
+    renderBoxes();
 
     const acts = [];
     if (S.status === 'awaiting_verification') acts.push(`<button class="btn btn-success" data-permission="shipments.manage" onclick="verifyDelivery()"><i class="ti ti-circle-check me-1"></i>Verify delivery</button>`);
@@ -317,10 +322,11 @@
 
   const SECTIONS = [['details', 'Details', 'ti-info-circle'], ['elevations', 'Elevations', 'ti-building'], ['pre', 'Pre-shipment inspection', 'ti-clipboard-check'],
     ['pre-photos', 'Pre-shipment photos', 'ti-camera'], ['post', 'Post-delivery inspection', 'ti-truck-delivery'],
-    ['post-photos', 'Post-delivery photos', 'ti-photo'], ['tickets', 'Signed tickets', 'ti-file-certificate']];
+    ['post-photos', 'Post-delivery photos', 'ti-photo'], ['tickets', 'Signed tickets', 'ti-file-certificate'], ['boxes', 'Boxes', 'ti-package']];
 
   // Pickups by others have no inspections: only details, elevations and photos/documents.
-  const sectionsNow = () => S && S.pickup_by_others ? SECTIONS.filter(x => ['details', 'elevations', 'tickets'].includes(x[0])) : SECTIONS;
+  const sectionsNow = () => (S && S.pickup_by_others ? SECTIONS.filter(x => ['details', 'elevations', 'tickets', 'boxes'].includes(x[0])) : SECTIONS)
+    .filter(x => x[0] !== 'boxes' || (S && S.boxes));
   const byPhase = ph => S.inspections.filter(n => n.phase === ph);
   const photoCount = ph => byPhase(ph).reduce((t, n) => t + n.photos.length, 0);
 
@@ -331,6 +337,7 @@
     }
     if (key.endsWith('-photos')) return flBadge(photoCount(key.replace('-photos', '')), 'secondary');
     if (key === 'elevations') return flBadge((S.elevations || []).length, (S.elevations || []).length ? 'azure' : 'secondary');
+    if (key === 'boxes') return flBadge(S.boxes.length, S.boxes.length ? 'azure' : 'secondary');
     if (key === 'tickets') return flBadge((S.documents || []).length, (S.documents || []).length ? 'success' : 'secondary');
     return '';
   }
@@ -349,6 +356,17 @@
   }
 
   const placeLine = (loc, addr) => !loc ? '—' : esc(loc.name) + (addr ? ` <span class="text-muted">· ${esc(addr)}</span>` : '');
+
+  /** Box labels going out on this shipment (made on the Box Labels page, which links back here). */
+  function renderBoxes() {
+    if (!S.boxes) return;
+    document.querySelector('[data-section="boxes"]').innerHTML = `<div class="card"><div class="card-header"><h3 class="card-title">Boxes</h3>
+      <div class="card-actions"><a class="btn btn-sm" href="/box-labels?shipment_id=${SHIPMENT_ID}">Open in Box Labels</a></div></div>
+      ${S.boxes.length ? `<div class="list-group list-group-flush">${S.boxes.map(b => `<a class="list-group-item list-group-item-action d-flex align-items-center gap-2" href="/box-labels/${b.id}">
+        <i class="ti ti-package"></i><span class="flex-grow-1"><strong>${esc(b.box_number)}</strong>${b.name ? ' · ' + esc(b.name) : ''}</span>
+        <span class="text-muted small">${b.items_count} line${b.items_count === 1 ? '' : 's'}</span></a>`).join('')}</div>`
+        : '<div class="card-body text-muted">No boxes on this shipment. Pick this shipment when you make a box label.</div>'}</div>`;
+  }
 
   function renderDetails() {
     document.querySelector('[data-section="details"]').innerHTML = `<div class="card"><div class="card-header"><h3 class="card-title">Details</h3></div><div class="card-body"><dl class="row mb-0">

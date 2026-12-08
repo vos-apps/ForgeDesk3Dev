@@ -1,4 +1,4 @@
-# Field app ⇄ ForgeDesk sync contract (v3)
+# Field app ⇄ ForgeDesk sync contract (v10)
 
 `schema_version: 3`. Two codebases depend on this; change it deliberately.
 
@@ -260,3 +260,26 @@ Existing field databases are upgraded with `field-app/db/upgrades/008-shipment-n
 `fa_shipments` gains `notes text` (nullable, read-only for the field app): the notes on the shipment's details, shown on the phone's shipment card. Verification notes are not published.
 
 The phone also takes photos in one place per inspection (the load or delivery photos) instead of per question. Payloads keep their shape: those photos are listed on the first `photo` question, if any; other photo-required answers carry no photo indices.
+
+## Box labels (v10)
+
+Existing field databases are upgraded with `field-app/db/upgrades/009-box-labels.sql`, run **before** deploying the matching field app release. ForgeDesk checks for `fa_box_labels` on each publish and, without it, publishes everything else and logs a warning.
+
+Administrators get an extra **Boxes** tab: list recent boxes, see a box's contents, make or edit one, and print its label on the office or shop label printer. Printing happens in ForgeDesk when the submission is ingested (≤ 2 min).
+
+**Published by ForgeDesk (read-only for the field app)**
+- `fa_users.permissions` may contain the pseudo-permission `box.labels`, published **only for administrators** (like `dev.report`). The field server returns the three tables below in `/bootstrap` only to users holding it.
+- `fa_box_labels(box_number PK, name, notes, location_id, location_label, shipment_number, items, created_at, is_active, synced_at)`: boxes updated in the last 120 days or on an open shipment (max 500). `items` is JSON `[{"sku":"E9-2217"|null,"description":"...","quantity":4}]`; `sku` null is a free-text line. Deleted or aged-out boxes are flagged `is_active=false`, never deleted.
+- `fa_products(sku PK, description, is_active, synced_at)`: active products, part number and description only (no stock, costs or suppliers).
+- `fa_storage_locations(location_id PK, code, path, is_active, synced_at)`: active storage locations, code and path only.
+
+Grants: `field_app` SELECT; `forgedesk_sync` SELECT/INSERT/UPDATE.
+
+**New submission kinds** (administrators only: the field server answers 403 to anyone else, and ForgeDesk re-checks that `submitted_by_user_id` is an active, mobile-enabled admin and otherwise `rejected`s)
+
+| kind | `asset_number` | payload |
+|---|---|---|
+| `box_label_save` | box number to edit, or `NEW-xxxxxxxx` (client reference) to create | `{"items":[{"sku":"A-1","quantity":2},{"description":"Shims","quantity":10}],"name":"","notes":"","location_id":4,"shipment_number":"SHP-00001","print":"office|shop"}` (all but `items` optional; no `print` = save only) |
+| `box_label_print` | box number | `{"printer":"office|shop"}` |
+
+Outcomes: a SKU that no longer matches a product becomes a free-text line; an unknown location or shipment is left off and noted in `field_sync_log.error`; a print failure still ingests the box and is noted the same way. An unknown box number => `rejected`. An edit replaces the box's lines with the payload's. Nothing touches inventory quantities.

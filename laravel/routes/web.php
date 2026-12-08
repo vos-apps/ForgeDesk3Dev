@@ -74,6 +74,12 @@ Route::get('/cycle-counting', function () {
     return view('cycle-counting');
 });
 
+Route::get('/box-labels', function () {
+    return view('box-labels.index');
+});
+Route::get('/box-labels/{id}', function ($id) {
+    return view('box-labels.show', ['boxId' => (int) $id]);
+})->whereNumber('id');
 Route::get('/storage-locations', function () {
     return view('storage-locations');
 });
