@@ -219,17 +219,21 @@ class ShipmentController extends Controller
         ]);
     }
 
-    /** A jobsite address searched for on a shipment is written back to the job (only if the job has none and the user may edit jobs). */
+    /**
+     * A jobsite address searched for on a shipment's pickup or drop-off (`save_site_from`, drop-off by default) is
+     * written back to the job, only if the job has none and the user may edit jobs.
+     */
     private function saveJobSite(Request $request, array $data): void
     {
         $jobId = (int) ($data['save_site_to_job_id'] ?? 0);
-        if (! $jobId || blank($data['dropoff_address'] ?? null) || ! in_array($jobId, $data['job_ids'] ?? [], true)
+        $address = $data[($data['save_site_from'] ?? 'dropoff').'_address'] ?? null;
+        if (! $jobId || blank($address) || ! in_array($jobId, $data['job_ids'] ?? [], true)
             || ! $request->user()->hasPermission('jobs.edit')) {
             return;
         }
         $job = BusinessJob::find($jobId);
         if ($job && blank($job->site_address)) {
-            $job->update(['site_address' => Str::limit($data['dropoff_address'], 500, '')]);
+            $job->update(['site_address' => Str::limit($address, 500, '')]);
         }
     }
 
@@ -285,7 +289,7 @@ class ShipmentController extends Controller
                 'shipment_number' => Shipment::nextNumber(), 'status' => 'draft', 'created_by' => $request->user()->id,
                 // A load can carry several work orders; like a split trip, it belongs to the first of them.
                 'work_order_id' => $elevations->min('work_order_id'),
-            ] + collect($data)->except('loads', 'job_ids', 'pickup_new_name', 'dropoff_new_name', 'save_site_to_job_id')->all());
+            ] + collect($data)->except('loads', 'job_ids', 'pickup_new_name', 'dropoff_new_name', 'save_site_to_job_id', 'save_site_from')->all());
             $s->jobs()->sync($data['job_ids'] ?? []);
             $s->loads()->createMany($data['loads'] ?? []);
             if ($elevations->isNotEmpty()) {
@@ -342,7 +346,7 @@ class ShipmentController extends Controller
 
         DB::transaction(function () use ($shipment, $data) {
             $before = $shipment->loads()->pluck('shipment_type_id')->sort()->values()->all();
-            $shipment->update(collect($data)->except('loads', 'job_ids', 'pickup_new_name', 'dropoff_new_name', 'save_site_to_job_id')->all());
+            $shipment->update(collect($data)->except('loads', 'job_ids', 'pickup_new_name', 'dropoff_new_name', 'save_site_to_job_id', 'save_site_from')->all());
             if (array_key_exists('job_ids', $data)) {
                 $shipment->jobs()->sync($data['job_ids'] ?? []);
             }
@@ -621,7 +625,7 @@ class ShipmentController extends Controller
             'pickup_location_id' => ($creating && ! $others ? 'required' : 'sometimes').'|nullable|integer|exists:shipment_locations,id',
             'dropoff_location_id' => ($creating && ! $others ? 'required' : 'sometimes').'|nullable|integer|exists:shipment_locations,id',
             'pickup_new_name' => 'nullable|string|max:120', 'dropoff_new_name' => 'nullable|string|max:120',
-            'save_site_to_job_id' => 'nullable|integer',
+            'save_site_to_job_id' => 'nullable|integer', 'save_site_from' => 'nullable|in:pickup,dropoff',
             'pickup_address' => 'nullable|string|max:500', 'dropoff_address' => 'nullable|string|max:500',
             'pickup_lat' => 'nullable|numeric|between:-90,90', 'pickup_lng' => 'nullable|numeric|between:-180,180',
             'dropoff_lat' => 'nullable|numeric|between:-90,90', 'dropoff_lng' => 'nullable|numeric|between:-180,180',

@@ -132,7 +132,7 @@
     window.jobToggle = (id, on) => {
       const j = jobs.find(x => x.id === id) || picked.get(id);
       if (on && j) picked.set(id, j); else picked.delete(id);
-      drawPicked(); drawList(jobs); drawPlace('dropoff');
+      drawPicked(); drawList(jobs); drawPlace('pickup'); drawPlace('dropoff');
     };
     let jt; window.jobSearch = v => { lastSearch = v; clearTimeout(jt); drawList(jobs); jt = setTimeout(async () => { const r = await flApi('/shipments/job-options?search=' + encodeURIComponent(v)); if (v === lastSearch) drawList(r); }, 250); };
     setTimeout(() => { drawPicked(); drawList(jobs); }, 0);
@@ -175,7 +175,10 @@
         d.job_ids = [...picked.keys()];
         if (preset) d.elevation_ids = preset.elevation_ids;
         d.custom_jobs = customs;
-        d.save_site_to_job_id = place.dropoff.src === 'search' && place.dropoff.saveJob ? +place.dropoff.saveJob : null;
+        // A searched jobsite address can be saved to a job from either leg (drop-off wins if both ask).
+        const saveFrom = ['dropoff', 'pickup'].find(w => place[w].src === 'search' && place[w].saveJob && isJobsite(locOf(place[w].id)));
+        d.save_site_to_job_id = saveFrom ? +place[saveFrom].saveJob : null;
+        d.save_site_from = saveFrom || null;
         for (const w of ['pickup', 'dropoff']) {
           const p = place[w], l = locOf(p.id);
           if (!l && others) { d[w + '_location_id'] = null; d[w + '_address'] = null; d[w + '_lat'] = null; d[w + '_lng'] = null; d[w + '_new_name'] = null; continue; }

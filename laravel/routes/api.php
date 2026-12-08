@@ -615,7 +615,13 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::get('/shipments', [$sh, 'index'])->middleware('permission:shipments.view');
         Route::get('/shipments/queue', [$sh, 'queue'])->middleware('permission:shipments.view');
         Route::get('/shipments/locations', [$sh, 'locations'])->middleware('permission:shipments.view');
-        Route::get('/shipments/address-search', [$sh, 'addressSearch'])->middleware(['permission:shipments.manage', 'throttle:30,1']);
+        Route::get('/shipments/address-search', [$sh, 'addressSearch'])->middleware(['permission:shipments.manage,settings.edit', 'throttle:30,1']);
+        // Shipping address book (Admin > Shipping Settings).
+        $slc = \App\Http\Controllers\Api\ShipmentLocationController::class;
+        Route::get('/shipment-locations', [$slc, 'index'])->middleware('permission:settings.edit');
+        Route::post('/shipment-locations', [$slc, 'store'])->middleware('permission:settings.edit');
+        Route::put('/shipment-locations/{id}', [$slc, 'update'])->middleware('permission:settings.edit');
+        Route::delete('/shipment-locations/{id}', [$slc, 'destroy'])->middleware('permission:settings.edit');
         Route::get('/shipments/job-options', [$sh, 'jobOptions'])->middleware('permission:shipments.view');
         $se = \App\Http\Controllers\Api\ShipmentElevationController::class;
         Route::get('/shipments/unscheduled', [$se, 'unscheduled'])->middleware('permission:shipments.view');
