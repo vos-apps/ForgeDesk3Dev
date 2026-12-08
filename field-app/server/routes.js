@@ -11,7 +11,13 @@ router.use(auth.loadUser);
 const SHIPMENT_PERMS = ['shipments.view', 'shipments.manage', 'shipments.inspect', 'dev.report', 'box.labels'];
 /** Permissions are a UI hint only; ForgeDesk re-checks them when the submission is ingested. */
 const permsOf = (u) => { try { const p = JSON.parse(u.permissions || '[]'); return Array.isArray(p) ? p.filter((x) => SHIPMENT_PERMS.includes(x)) : []; } catch { return []; } };
-const publicUser = (u) => ({ id: u.id, username: u.username, display_name: u.display_name, permissions: permsOf(u) });
+/**
+ * Direct box labels (contract v11): where an administrator's phone can reach ForgeDesk on the shop wifi, and the token
+ * ForgeDesk published for them. Sent only to the signed-in user, and only when both ends have it switched on.
+ */
+const DIRECT_URL = (process.env.FORGEDESK_DIRECT_URL || '').replace(/\/+$/, '');
+const directOf = (u) => (DIRECT_URL && u.direct_token && permsOf(u).includes('box.labels') ? { url: DIRECT_URL, token: u.direct_token } : null);
+const publicUser = (u) => ({ id: u.id, username: u.username, display_name: u.display_name, permissions: permsOf(u), direct: directOf(u) });
 
 router.post('/login', async (req, res, next) => {
   try {

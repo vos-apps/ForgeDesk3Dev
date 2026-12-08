@@ -138,6 +138,25 @@ class FieldSync
         return ['assets' => count($rows), 'checklists' => count($checklists), 'users' => $users, 'shipments' => $shipments, 'jobs' => $jobs, 'shipment_types' => $types, 'box_labels' => $boxes];
     }
 
+    /** A box as the phone sees it (fa_box_labels row, items still an array). */
+    public function boxRow(BoxLabel $b): array
+    {
+        $b->loadMissing(['items.product', 'storageLocation', 'shipment']);
+
+        return [
+            'box_number' => $b->box_number,
+            'name' => $b->name,
+            'notes' => $b->notes,
+            'location_id' => $b->storage_location_id,
+            'location_label' => $b->storageLocation ? ($b->storageLocation->code ?: $b->storageLocation->name) : null,
+            'shipment_number' => $b->shipment?->shipment_number,
+            'items' => $b->items->map(fn ($i) => [
+                'sku' => $i->product?->sku, 'description' => $i->product ? $i->product->description : $i->description, 'quantity' => $i->quantity,
+            ])->values()->all(),
+            'created_at' => $b->created_at?->toDateTimeString(),
+        ];
+    }
+
     /**
      * Box labels for the admin-only Boxes tab (contract v10): recent boxes with their lines, plus the part numbers and
      * storage locations the phone picks from. Only part number + description and location code + path leave ForgeDesk;
@@ -157,20 +176,7 @@ class FieldSync
             ->where(fn ($q) => $q->where('updated_at', '>=', now()->subDays(120))
                 ->orWhereHas('shipment', fn ($s) => $s->whereIn('status', Shipment::OPEN_STATUSES)))
             ->orderByDesc('id')->limit(500)->get();
-        $rows = $boxes->map(fn (BoxLabel $b) => [
-            'box_number' => $b->box_number,
-            'name' => $b->name,
-            'notes' => $b->notes,
-            'location_id' => $b->storage_location_id,
-            'location_label' => $b->storageLocation ? ($b->storageLocation->code ?: $b->storageLocation->name) : null,
-            'shipment_number' => $b->shipment?->shipment_number,
-            'items' => json_encode($b->items->map(fn ($i) => [
-                'sku' => $i->product?->sku, 'description' => $i->product ? $i->product->description : $i->description, 'quantity' => $i->quantity,
-            ])->values()),
-            'created_at' => $b->created_at?->toDateTimeString(),
-            'is_active' => true,
-            'synced_at' => $now,
-        ])->all();
+        $rows = $boxes->map(fn (BoxLabel $b) => ['items' => json_encode($this->boxRow($b)['items'])] + $this->boxRow($b) + ['is_active' => true, 'synced_at' => $now])->all();
 
         $products = Product::where('is_active', true)->whereNotNull('sku')->orderBy('sku')->limit(20000)->get(['sku', 'description'])
             ->map(fn ($p) => ['sku' => Str::limit($p->sku, 100, ''), 'description' => Str::limit((string) $p->description, 255, ''), 'is_active' => true, 'synced_at' => $now])
@@ -376,16 +382,38 @@ class FieldSync
             ];
         })->all();
 
-        $remote->transaction(function () use ($remote, $rows) {
+        // Direct box-label token (contract v11): administrators only, and only while direct sends are on and the
+        // field DB has the column.
+        $withDirect = $remote->getSchemaBuilder()->hasColumn('fa_users', 'direct_token');
+        $direct = $withDirect && config('fleet.direct.enabled');
+        $updated = ['login', 'display_name', 'password_hash', 'permissions', 'is_active', 'synced_at'];
+        if ($withDirect) {
+            $updated[] = 'direct_token';
+            foreach ($rows as $i => $row) {
+                $u = $users->firstWhere('id', $row['forgedesk_user_id']);
+                $rows[$i]['direct_token'] = $direct && $row['is_active'] && $u->isAdmin() ? self::directToken($u) : null;
+            }
+        }
+
+        $remote->transaction(function () use ($remote, $rows, $updated) {
             foreach (array_chunk($rows, 200) as $chunk) {
-                $remote->table('fa_users')->upsert($chunk, ['forgedesk_user_id'], ['login', 'display_name', 'password_hash', 'permissions', 'is_active', 'synced_at']);
+                $remote->table('fa_users')->upsert($chunk, ['forgedesk_user_id'], $updated);
             }
             // Revoked or deleted: keep the row (sessions/history reference it) but strip the credential.
             $remote->table('fa_users')->whereNotIn('forgedesk_user_id', array_column($rows, 'forgedesk_user_id'))
-                ->update(['is_active' => false, 'password_hash' => '']);
+                ->update(['is_active' => false, 'password_hash' => ''] + (in_array('direct_token', $updated, true) ? ['direct_token' => null] : []));
         });
 
         return count($rows);
+    }
+
+    /**
+     * A user's direct box-label token: an HMAC of their id and password hash under the app key, so it changes when the
+     * password does and can't be forged without the key. Only ever accepted for box labels from administrators.
+     */
+    public static function directToken(User $u): string
+    {
+        return hash_hmac('sha256', 'field-direct|'.$u->id.'|'.$u->password, (string) config('app.key'));
     }
 
     // ---- field app -> ForgeDesk ----------------------------------------------------------
@@ -409,24 +437,7 @@ class FieldSync
                 continue;
             }
 
-            try {
-                [$status, $error, $target] = $this->process($row, $remote);
-            } catch (Throwable $e) {
-                report($e);
-                [$status, $error, $target] = ['needs_review', 'Unexpected error: '.Str::limit($e->getMessage(), 300), null];
-            }
-
-            FieldSyncLog::create([
-                'submission_uuid' => $uuid,
-                'kind' => Str::limit((string) $row->kind, 20, ''),
-                'asset_number' => Str::limit((string) $row->asset_number, 100, ''),
-                'status' => $status,
-                'error' => $error,
-                'payload' => json_decode((string) $row->payload, true) ?: ['raw' => Str::limit((string) $row->payload, 2000)],
-                'target_type' => $target[0] ?? null,
-                'target_id' => $target[1] ?? null,
-                'ingested_at' => now(),
-            ]);
+            [$status] = $this->handle($row, $remote);
             $tally[$status]++;
             $this->markRemote($remote, $row->id);
         }
@@ -436,13 +447,43 @@ class FieldSync
         return $tally;
     }
 
+    /**
+     * Process one submission and log it in field_sync_log, which is also what makes a replay (the sync copy of a box
+     * label already sent directly, or the other way round) a no-op.
+     *
+     * @return array{0: string, 1: ?string, 2: ?array} status, error, [target_type, target_id]
+     */
+    public function handle(object $row, ?Connection $remote): array
+    {
+        try {
+            [$status, $error, $target] = $this->process($row, $remote);
+        } catch (Throwable $e) {
+            report($e);
+            [$status, $error, $target] = ['needs_review', 'Unexpected error: '.Str::limit($e->getMessage(), 300), null];
+        }
+
+        FieldSyncLog::create([
+            'submission_uuid' => (string) $row->submission_uuid,
+            'kind' => Str::limit((string) $row->kind, 20, ''),
+            'asset_number' => Str::limit((string) $row->asset_number, 100, ''),
+            'status' => $status,
+            'error' => $error,
+            'payload' => json_decode((string) $row->payload, true) ?: ['raw' => Str::limit((string) $row->payload, 2000)],
+            'target_type' => $target[0] ?? null,
+            'target_id' => $target[1] ?? null,
+            'ingested_at' => now(),
+        ]);
+
+        return [$status, $error, $target];
+    }
+
     private function markRemote(Connection $remote, $id): void
     {
         $remote->table('fa_submissions')->where('id', $id)->update(['ingested_at' => now()->toDateTimeString()]);
     }
 
     /** @return array{0: string, 1: ?string, 2: ?array} status, error, [target_type, target_id] */
-    private function process(object $row, Connection $remote): array
+    private function process(object $row, ?Connection $remote): array
     {
         $payload = json_decode((string) $row->payload, true);
         if (! is_array($payload)) {

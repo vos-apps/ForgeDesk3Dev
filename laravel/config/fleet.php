@@ -17,6 +17,15 @@ return [
         'purge_ingested_photos' => env('FIELDSYNC_PURGE_PHOTOS', true),
     ],
 
+    /*
+    | Direct box labels (contract v11): an administrator's phone on the shop wifi sends box labels straight to
+    | ForgeDesk (/field-direct/*) instead of waiting for the sync, authenticated by a per-user token that
+    | sync-out publishes. The field app needs FORGEDESK_DIRECT_URL set to the address phones reach ForgeDesk at.
+    */
+    'direct' => [
+        'enabled' => env('FIELDSYNC_DIRECT_ENABLED', false),
+    ],
+
     // Compliance/document alert thresholds, in days before expiry.
     'alert_thresholds' => [90, 60, 30, 7],
 ];

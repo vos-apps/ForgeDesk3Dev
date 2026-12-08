@@ -74,5 +74,5 @@ return [
     ],
 
     // Reachable without these checks: sign-in screens and the kiosks, which have their own sign-in.
-    'open' => ['login', 'password/reset', 'up', 'cut-station', 'cut-station/*', 'cut-record/*', 'storage/*', 'dev/*', 'livewire*', 'sanctum/*'],
+    'open' => ['login', 'password/reset', 'up', 'cut-station', 'cut-station/*', 'cut-record/*', 'storage/*', 'dev/*', 'livewire*', 'sanctum/*', 'field-direct/*'],
 ];

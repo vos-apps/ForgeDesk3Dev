@@ -12,6 +12,15 @@ return Application::configure(basePath: dirname(__DIR__))
         api: __DIR__.'/../routes/api.php',
         commands: __DIR__.'/../routes/console.php',
         health: '/up',
+        // Direct box labels from phones (FieldDirectController): no session, CSRF or page rules, so outside web/api.
+        then: function () {
+            \Illuminate\Support\Facades\Route::prefix('field-direct')->middleware('throttle:60,1')->group(function () {
+                $c = \App\Http\Controllers\FieldDirectController::class;
+                \Illuminate\Support\Facades\Route::get('/ping', [$c, 'ping']);
+                \Illuminate\Support\Facades\Route::post('/submissions', [$c, 'submit']);
+                \Illuminate\Support\Facades\Route::options('/{any}', [$c, 'preflight'])->where('any', 'ping|submissions');
+            });
+        },
     )
     ->withMiddleware(function (Middleware $middleware): void {
         // Trust X-Forwarded-For/Port/Proto (needed for correct client IP and

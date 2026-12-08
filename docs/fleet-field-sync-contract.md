@@ -1,4 +1,4 @@
-# Field app ⇄ ForgeDesk sync contract (v10)
+# Field app ⇄ ForgeDesk sync contract (v11)
 
 `schema_version: 3`. Two codebases depend on this; change it deliberately.
 
@@ -283,3 +283,18 @@ Grants: `field_app` SELECT; `forgedesk_sync` SELECT/INSERT/UPDATE.
 | `box_label_print` | box number | `{"printer":"office|shop"}` |
 
 Outcomes: a SKU that no longer matches a product becomes a free-text line; an unknown location or shipment is left off and noted in `field_sync_log.error`; a print failure still ingests the box and is noted the same way. An unknown box number => `rejected`. An edit replaces the box's lines with the payload's. Nothing touches inventory quantities.
+
+## Direct box labels (v11)
+
+The one exception to "ForgeDesk always initiates": when an administrator's phone can reach ForgeDesk (in practice, on the shop wifi), it sends box-label submissions straight to ForgeDesk so the label prints at once instead of after the next sync. The phone can't print by itself: the label printers speak plain IPP with no cross-site access, and ForgeDesk draws the label.
+
+Turn it on at both ends:
+- ForgeDesk: `FIELDSYNC_DIRECT_ENABLED=true`. sync-out then publishes `fa_users.direct_token` for administrators who can sign in (null for everyone else, and for all when off). The token is an HMAC of the user id and password hash under ForgeDesk's app key, so a password change replaces it.
+- Field app: `FORGEDESK_DIRECT_URL` = the HTTPS address phones reach ForgeDesk at (added to the CSP's `connect-src`). The server gives `{url, token}` only to the signed-in user, and only with `box.labels`.
+- Existing field DBs: `field-app/db/upgrades/010-direct-box-labels.sql` adds the column. Without it, everything works through the sync as before.
+
+ForgeDesk endpoints (outside the web/api middleware: no session, cookies or CSRF; any origin; `Access-Control-Allow-Private-Network: true` on the preflight; 60 requests a minute; 404 while off):
+- `GET /field-direct/ping` → `{"ok": true}`. The phone calls it with a 1.5 s timeout to decide whether ForgeDesk is reachable.
+- `POST /field-direct/submissions` with headers `X-Field-User` (ForgeDesk user id) and `X-Field-Token`, and body `{submission_uuid, kind, asset_number, submitted_at, payload}`. Only `box_label_save` and `box_label_print` are accepted, from active, mobile-enabled administrators (otherwise 403). Answer: `{"status": "ingested|rejected|needs_review", "duplicate": bool, "error": "...", "box": {fa_box_labels row, items as an array} | null}`.
+
+The phone still puts the same submission (same `submission_uuid`) in its outbox and sends it through the field app. Both paths are recorded in `field_sync_log` by `submission_uuid`, so whichever arrives second is skipped: no second box and no second label. A bad token is refused before logging, so the sync copy is still processed. If ForgeDesk can't be reached or doesn't answer, nothing changes: the sync delivers it.

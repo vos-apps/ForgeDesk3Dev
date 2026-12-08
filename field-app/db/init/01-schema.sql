@@ -137,7 +137,8 @@ CREATE TABLE fa_users (
   password_hash     text NOT NULL DEFAULT '',
   permissions       text NOT NULL DEFAULT '[]', -- JSON list of the shipments.* permissions the user holds (contract v4); UI hint only
   is_active         boolean NOT NULL DEFAULT true,
-  synced_at         timestamp
+  synced_at         timestamp,
+  direct_token      text                        -- contract v11: an administrator's direct box-label token, else null
 );
 CREATE UNIQUE INDEX fa_users_login_uq ON fa_users (lower(login));
 

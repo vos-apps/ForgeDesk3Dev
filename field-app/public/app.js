@@ -1231,9 +1231,56 @@ const printButtons = (id) => `<div class="row" style="gap:8px;margin-top:12px">
   <button class="btn primary grow" type="button" data-print="office" id="${id}">${icon('printer')} Office printer</button>
   <button class="btn grow" type="button" data-print="shop">${icon('printer')} Shop printer</button></div>`;
 
+/**
+ * Direct box labels (contract v11). On the shop wifi an administrator's phone can usually reach ForgeDesk itself: check
+ * with a quick ping, then hand it the submission so the label prints now. The same submission stays in the outbox and
+ * goes through the sync as usual; ForgeDesk recognises the repeat and skips it. Returns ForgeDesk's answer, or null
+ * when ForgeDesk can't be reached (then the sync delivers it).
+ */
+async function sendDirect(rec) {
+  const d = state.user?.direct;
+  if (!d?.url || !d.token) return null;
+  const call = (path, init, ms) => fetch(`${d.url}${path}`, { ...init, mode: 'cors', credentials: 'omit', cache: 'no-store', signal: AbortSignal.timeout(ms) });
+  try {
+    if (!(await call('/field-direct/ping', {}, 1500)).ok) return null;
+    const res = await call('/field-direct/submissions', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Field-User': String(state.user.id), 'X-Field-Token': d.token },
+      body: JSON.stringify({ submission_uuid: rec.submission_uuid, kind: rec.kind, asset_number: rec.asset_number, submitted_at: rec.submitted_at, payload: rec.payload }),
+    }, 30000);
+    if (!res.ok) return null;
+    const out = await res.json();
+    // Still in the outbox (it also goes through the sync): mark it so lists don't call it "waiting".
+    const queued = (await db.outbox()).find((r) => r.submission_uuid === rec.submission_uuid);
+    if (queued) { await db.put({ ...queued, direct: true }); state.outbox = await db.outbox(); }
+    if (out.box) {   // show ForgeDesk's copy right away (a new box gets its number here)
+      const i = state.boxes.findIndex((b) => b.box_number === out.box.box_number);
+      if (i >= 0) state.boxes[i] = out.box; else state.boxes.unshift(out.box);
+      await saveSnapshot();
+    }
+    return out;
+  } catch {
+    return null;
+  }
+}
+
+/** Queue a box submission, try ForgeDesk directly, and say what happened. */
+async function sendBox(kind, number, payload, printer, what) {
+  const rec = await enqueue(kind, number, payload, []);
+  const direct = await sendDirect(rec);
+  if (direct && direct.status === 'ingested') {
+    const failed = /printing failed/i.test(direct.error || '');
+    toast(`${what}${printer ? (failed ? ' The label did not print: check the printer and reprint.' : ` Printing on the ${printer} printer.`) : ''}`);
+    return direct.box;
+  }
+  if (direct && direct.status === 'rejected') { toast(direct.error || 'ForgeDesk refused it.'); return null; }
+  toast(`${what}${printer ? ` The label prints on the ${printer} printer in a minute or two.` : ''}${state.online ? '' : ' It will send when you’re online.'}`);
+  return null;
+}
+
 function viewBoxes() {
   if (!canBoxes()) return go('#/');
-  const unsent = state.outbox.filter((r) => r.kind === 'box_label_save' && r.asset_number.startsWith('NEW-'));
+  const unsent = state.outbox.filter((r) => r.kind === 'box_label_save' && r.asset_number.startsWith('NEW-') && !r.direct);
   $app.innerHTML = `
     ${topbar('Boxes', '', `<button class="btn small primary" data-go="#/boxedit">${icon('plus')} New</button>`, `${state.boxes.length} recent`)}${statusBanner()}
     <input id="q" type="search" placeholder="Search box, name or part" value="${esc(sessionStorage.getItem('bq') || '')}" autocomplete="off" aria-label="Search boxes">
@@ -1272,10 +1319,9 @@ function viewBox(number) {
       ${printButtons('printOffice')}
     </div>`;
   $app.querySelectorAll('[data-print]').forEach((btn) => btn.addEventListener('click', async () => {
-    btn.disabled = true;
-    await enqueue('box_label_print', b.box_number, { printer: btn.dataset.print }, []);
-    toast(`Label queued for the ${btn.dataset.print} printer.${state.online ? ' It prints in a minute or two.' : ' It will send when you’re online.'}`);
-    btn.disabled = false;
+    $app.querySelectorAll('[data-print]').forEach((x) => { x.disabled = true; });
+    await sendBox('box_label_print', b.box_number, { printer: btn.dataset.print }, btn.dataset.print, 'Label sent.');
+    $app.querySelectorAll('[data-print]').forEach((x) => { x.disabled = false; });
   }));
 }
 
@@ -1370,16 +1416,16 @@ function viewBoxEdit(number) {
     };
     form.querySelectorAll('[type=submit]').forEach((b) => { b.disabled = true; });
     const number = box ? box.box_number : `NEW-${uuidv4().replace(/-/g, '').slice(0, 8).toUpperCase()}`;
-    await enqueue('box_label_save', number, payload, []);
-    if (box) {   // show the change right away; the next sync confirms it
+    const saved = await sendBox('box_label_save', number, payload, printer, 'Box saved.');
+    if (box && !saved) {   // show the change right away; the next sync confirms it
       Object.assign(box, { name: payload.name || null, notes: payload.notes || null, shipment_number: payload.shipment_number || null,
         location_id: loc?.location_id ?? null, location_label: loc ? (loc.code || loc.path) : null,
         items: items.map((i) => ({ sku: i.sku || null, description: i.description || '', quantity: i.quantity })) });
       await saveSnapshot();
     }
     await sleep(150);
-    toast(`Box saved${printer ? `; the label prints on the ${printer} printer` : ''}.${state.online ? ' The office will see it shortly.' : ' It will send when you’re online.'}`);
-    go(box ? `#/box/${encodeURIComponent(box.box_number)}` : '#/boxes');
+    const shown = saved || box;
+    go(shown ? `#/box/${encodeURIComponent(shown.box_number)}` : '#/boxes');
   });
 }
 

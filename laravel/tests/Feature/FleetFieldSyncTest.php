@@ -540,4 +540,62 @@ class FleetFieldSyncTest extends TestCase
         $this->assertSame('ingested', FieldSyncLog::where('submission_uuid', $reprint)->value('status'));
         $this->assertSame('rejected', FieldSyncLog::where('submission_uuid', $unknown)->value('status'));
     }
+
+    // ---- Direct box labels (contract v11) -----------------------------------------------------
+
+    private function directPost(User $u, ?string $token, array $body)
+    {
+        return $this->withHeaders(['X-Field-User' => (string) $u->id, 'X-Field-Token' => (string) $token, 'Origin' => 'https://field.example.com'])
+            ->postJson('/field-direct/submissions', $body);
+    }
+
+    public function test_direct_box_labels_print_at_once_and_the_sync_copy_is_skipped(): void
+    {
+        config(['fleet.direct.enabled' => true, 'services.label_printer.fake' => true]);
+        $this->boxTables();
+        Schema::connection('fieldsync')->table('fa_users', fn ($t) => $t->text('direct_token')->nullable());
+        $admin = $this->mobileUser(['role' => 'admin', 'email' => 'boss@example.com']);
+        $crew = $this->mobileUser(['role' => 'manager', 'email' => 'crew@example.com']);
+        $this->boxProduct('HNG-1');
+
+        // Only administrators get a token, and it is the one ForgeDesk accepts.
+        $this->artisan('fleet:sync-out')->assertSuccessful();
+        $remote = $this->remoteUsers();
+        $this->assertSame(\App\Services\Fleet\FieldSync::directToken($admin), $remote[$admin->id]->direct_token);
+        $this->assertNull($remote[$crew->id]->direct_token);
+
+        $this->call('OPTIONS', '/field-direct/submissions')->assertNoContent()->assertHeader('Access-Control-Allow-Private-Network', 'true');
+        $this->getJson('/field-direct/ping')->assertOk()->assertHeader('Access-Control-Allow-Origin', '*');
+
+        $uuid = (string) \Illuminate\Support\Str::uuid();
+        $body = ['submission_uuid' => $uuid, 'kind' => 'box_label_save', 'asset_number' => 'NEW-AB12CD34',
+            'payload' => ['name' => 'Hinges', 'print' => 'office', 'items' => [['sku' => 'HNG-1', 'quantity' => 4]]]];
+
+        $this->directPost($admin, 'wrong', $body)->assertForbidden();
+        $this->directPost($crew, \App\Services\Fleet\FieldSync::directToken($crew), $body)->assertForbidden();
+        $this->directPost($admin, \App\Services\Fleet\FieldSync::directToken($admin), ['kind' => 'shipment_ship'] + $body)->assertUnprocessable();
+
+        $this->directPost($admin, \App\Services\Fleet\FieldSync::directToken($admin), $body)->assertOk()
+            ->assertJsonPath('status', 'ingested')->assertJsonPath('duplicate', false)
+            ->assertJsonPath('box.box_number', 'BOX-00001')->assertJsonPath('box.items.0.sku', 'HNG-1');
+        $this->assertNotNull(\App\Models\BoxLabel::sole()->last_printed_at);
+
+        // A retry from the phone and the copy arriving through the sync are both no-ops.
+        $this->directPost($admin, \App\Services\Fleet\FieldSync::directToken($admin), $body)->assertOk()->assertJsonPath('duplicate', true);
+        $this->submit('box_label_save', 'NEW-AB12CD34', $body['payload'], ['uuid' => $uuid]);
+        $this->artisan('fleet:sync-in')->assertSuccessful();
+        $this->assertSame(1, \App\Models\BoxLabel::count());
+
+        // A password change retires the old token.
+        $old = \App\Services\Fleet\FieldSync::directToken($admin);
+        $admin->update(['password' => 'a-new-password-2']);
+        $this->directPost($admin->fresh(), $old, ['submission_uuid' => (string) \Illuminate\Support\Str::uuid()] + $body)->assertForbidden();
+    }
+
+    public function test_direct_box_labels_are_off_unless_enabled(): void
+    {
+        $admin = $this->mobileUser(['role' => 'admin', 'email' => 'boss@example.com']);
+        $this->getJson('/field-direct/ping')->assertNotFound();
+        $this->directPost($admin, \App\Services\Fleet\FieldSync::directToken($admin), [])->assertNotFound();
+    }
 }
