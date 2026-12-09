@@ -510,14 +510,18 @@ class ShipmentInspectionTest extends TestCase
         $this->assertSame('ingested', \App\Models\FieldSyncLog::where('submission_uuid', $move)->value('status'));
         $s->refresh();
         $this->assertSame('shipped', $s->status);   // a completed pre-check ships the load
-        $this->assertSame('2026-12-24', $s->ship_date->toDateString());
+        // Office staff can't approve dates: the phone's move is a pending request, not a new date
+        // (shipping stamped today's date on it).
+        $this->assertNotSame('2026-12-24', $s->ship_date?->toDateString());
+        $before = $s->ship_date?->toDateString();
+        $this->assertSame('2026-12-24', \App\Models\ShipmentRequest::where('shipment_id', $s->id)->where('kind', 'reschedule')->first()->requested_date->toDateString());
         $this->assertSame('pre', $s->inspections()->first()->phase);
 
         $s->update(['status' => 'shipped']);
         $late = $this->phoneSubmit('shipment_reschedule', $s->shipment_number, ['ship_date' => '2027-01-01'], $u->id);
         $this->artisan('fleet:sync-in')->assertSuccessful();
         $this->assertSame('needs_review', \App\Models\FieldSyncLog::where('submission_uuid', $late)->value('status'));
-        $this->assertSame('2026-12-24', $s->fresh()->ship_date->toDateString());
+        $this->assertSame($before, $s->fresh()->ship_date?->toDateString());
     }
 
     private function fieldSubmit(Shipment $s, array $items, array $extra = [], ?string $uuid = null): string

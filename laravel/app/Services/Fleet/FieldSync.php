@@ -22,6 +22,7 @@ use App\Services\BoxLabelService;
 use App\Services\ImageSanitizer;
 use App\Services\Shipping\ShipmentInspectionService;
 use App\Services\Shipping\ShipmentRequestNotifier;
+use App\Services\Shipping\ShipmentReschedule;
 use Carbon\Carbon;
 use Illuminate\Database\Connection;
 use Illuminate\Support\Facades\Cache;
@@ -29,8 +30,8 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Facades\Validator;
-use Illuminate\Validation\ValidationException;
 use Illuminate\Support\Str;
+use Illuminate\Validation\ValidationException;
 use Throwable;
 
 /**
@@ -516,7 +517,7 @@ class FieldSync
             return match ($row->kind) {
                 'shipment_precheck' => $this->ingestShipmentInspection($row, $payload, $by, $this->deviceTime($row->submitted_at ?? null), $remote, 'pre'),
                 'shipment_create' => DB::transaction(fn () => $this->ingestShipmentCreate($row, $payload, $user)),
-                'shipment_reschedule' => $this->ingestShipmentReschedule($row, $payload),
+                'shipment_reschedule' => $this->ingestShipmentReschedule($row, $payload, $user),
                 'shipment_ship' => $this->ingestShipmentShip($row),
             };
         }
@@ -579,7 +580,7 @@ class FieldSync
         }
 
         try {
-            $inspection = $this->shipments->record($shipment, $phase, $answers, $photos, [
+            $inspection = $this->shipments->record($shipment, $phase, $answers, $kept, [
                 'external' => $by, 'source' => 'field_app', 'at' => $at, 'notes' => $p['notes'] ?? null, 'uuid' => (string) $row->submission_uuid, 'lenient_photos' => true,
             ]);
         } catch (ValidationException $e) {
@@ -788,7 +789,7 @@ class FieldSync
         return ['ingested', null, ['shipment', $shipment->id]];
     }
 
-    private function ingestShipmentReschedule(object $row, array $p): array
+    private function ingestShipmentReschedule(object $row, array $p, ?User $user = null): array
     {
         $v = Validator::make($p, ['ship_date' => 'present|nullable|date_format:Y-m-d']);
         if ($v->fails()) {
@@ -846,6 +847,19 @@ class FieldSync
         return ['ingested', null, ['work_order', $wo->id]];
     }
 
+        // Same rule as on the shipping queue: without approval rights the move becomes a pending request.
+        if (ShipmentReschedule::needsApproval($user)) {
+            if ($p['ship_date'] === null) {
+                return ['rejected', 'Only a manager or admin can clear a ship date.', null];
+            }
+            try {
+                DB::transaction(fn () => app(ShipmentReschedule::class)->request(Shipment::whereKey($shipment->id)->lockForUpdate()->first(), $p['ship_date'], $user));
+            } catch (\Symfony\Component\HttpKernel\Exception\HttpException $e) {
+                return ['needs_review', $e->getMessage(), null];   // e.g. someone else's move is already pending
+            }
+
+            return ['ingested', null, ['shipment', $shipment->id]];
+        }
     private function ingestInspection(FieldAsset $asset, object $row, array $p, string $by, Carbon $at, Connection $remote): array
     {
         $v = Validator::make($p, [

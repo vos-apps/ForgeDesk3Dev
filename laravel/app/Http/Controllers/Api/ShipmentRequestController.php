@@ -8,6 +8,7 @@ use App\Models\ShipmentRequest;
 use App\Models\ShipmentType;
 use App\Models\SystemNotification;
 use App\Services\Shipping\ShipmentRequestNotifier;
+use App\Services\Shipping\ShipmentReschedule;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
@@ -79,45 +80,12 @@ class ShipmentRequestController extends Controller
         return DB::transaction(function () use ($data, $date, $user) {
             // Locking the shipment also stops two drags from each creating a pending request.
             $s = Shipment::whereKey($data['shipment_id'])->lockForUpdate()->firstOrFail();
-            abort_unless(in_array($s->status, ['draft', 'pre_check_done'], true), 422, 'A shipment that has shipped cannot be rescheduled.');
-
-            $pending = ShipmentRequest::where('kind', 'reschedule')->where('shipment_id', $s->id)->where('status', 'pending')->first();
-            if ($pending && $pending->requested_by !== $user->id && ! $user->hasPermission('shipments.approve')) {
-                abort(422, 'Someone else already has a pending move for this shipment.');
+            $res = app(ShipmentReschedule::class)->request($s, $date, $user);
+            if (! $res['request']) {
+                return response()->json(['withdrawn' => $res['withdrawn']]);
             }
 
-            $current = $s->ship_date?->toDateString();
-            if ($date === $current) {
-                if ($pending) {
-                    $pending->clearNotification($user->id);
-                    $pending->update(['status' => 'withdrawn', 'decided_by' => $user->id, 'decided_at' => now()]);
-                }
-
-                return response()->json(['withdrawn' => (bool) $pending]);
-            }
-            abort_if($date === null, 422, 'Only a manager or admin can clear a ship date.');
-            if ($pending && $pending->requested_date->toDateString() === $date) {
-                return response()->json($pending);
-            }
-
-            $values = ['requested_date' => $date, 'previous_date' => $current, 'requested_by' => $user->id];
-            if ($pending) {
-                $pending->clearNotification($user->id);
-                $pending->update($values);
-                $r = $pending;
-            } else {
-                $r = ShipmentRequest::create($values + ['kind' => 'reschedule', 'shipment_id' => $s->id, 'status' => 'pending']);
-            }
-
-            $from = $current ? Carbon::parse($current)->format('M j') : 'not scheduled';
-            SystemNotification::create(['type' => 'shipment_request', 'level' => 'info',
-                'title' => 'Reschedule awaiting approval',
-                'message' => $user->name.' asked to move '.$s->shipment_number.($s->jobLabel() ? ' ('.$s->jobLabel().')' : '')
-                    .' from '.$from.' to '.Carbon::parse($date)->format('M j').'.',
-                'data' => ['shipment_request_id' => $r->id]]);
-            $this->notifier->requested($r);   // emailed once it has been quiet for a couple of minutes
-
-            return response()->json($r->fresh(), $pending ? 200 : 201);
+            return response()->json($res['request']->fresh(), $res['created'] ? 201 : 200);
         });
     }
 

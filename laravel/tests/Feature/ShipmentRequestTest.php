@@ -198,4 +198,34 @@ class ShipmentRequestTest extends TestCase
         $this->assertSame('SHP-00001', $mail->details['Shipment']);
         $this->assertSame('Thu, Dec 10, 2026', $mail->details['Moving to']);
     }
+
+    public function test_office_staff_date_changes_from_the_form_or_a_new_shipment_become_requests(): void
+    {
+        Permission::firstOrCreate(['name' => 'shipments.manage'], ['display_name' => 'm', 'description' => 'm', 'category' => 'shipments']);
+        $staff = $this->as('office_staff');
+        Role::where('name', 'office_staff')->first()->assignPermission('shipments.manage');
+        $type = ShipmentType::firstOrCreate(['name' => 'Metal'], ['is_active' => true, 'sort_order' => 1]);
+        $base = ['pickup_by_others' => true, 'loads' => [['shipment_type_id' => $type->id]]];
+
+        // Created with a date: unscheduled, with that date pending approval.
+        $res = $this->postJson('/api/v1/shipments', $base + ['ship_date' => '2026-12-14'])->assertCreated();
+        $res->assertJsonPath('date_requested', '2026-12-14');
+        $s = Shipment::findOrFail($res->json('id'));
+        $this->assertNull($s->ship_date);
+        $this->assertSame('2026-12-14', ShipmentRequest::where('shipment_id', $s->id)->where('status', 'pending')->first()->requested_date->toDateString());
+
+        // Editing the date on the form revises the pending move; everything else saves.
+        $this->putJson("/api/v1/shipments/{$s->id}", $base + ['ship_date' => '2026-12-15', 'notes' => 'Call first'])
+            ->assertOk()->assertJsonPath('date_requested', '2026-12-15');
+        $s->refresh();
+        $this->assertNull($s->ship_date);
+        $this->assertSame('Call first', $s->notes);
+        $this->assertSame(1, ShipmentRequest::where('shipment_id', $s->id)->where('status', 'pending')->count());
+        $this->putJson("/api/v1/shipments/{$s->id}", $base + ['ship_date' => null])->assertOk();   // unchanged (still unscheduled): fine
+
+        // A manager's edit still saves the date straight away.
+        $this->as('manager');
+        $this->putJson("/api/v1/shipments/{$s->id}", $base + ['ship_date' => '2026-12-16'])->assertOk()->assertJsonPath('date_requested', null);
+        $this->assertSame('2026-12-16', $s->fresh()->ship_date->toDateString());
+    }
 }

@@ -12,6 +12,7 @@ use App\Models\ShipmentInspectionPhoto;
 use App\Models\ShipmentLocation;
 use App\Services\ImageSanitizer;
 use App\Services\Shipping\ShipmentInspectionService;
+use App\Services\Shipping\ShipmentReschedule;
 use Barryvdh\DomPDF\Facade\Pdf;
 use Carbon\Carbon;
 use Illuminate\Http\Request;
@@ -24,6 +25,7 @@ use Illuminate\Support\Facades\URL;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
+
 
 /**
  * Shipments and their pre-shipment inspection. Post-delivery inspections arrive from the
@@ -120,7 +122,7 @@ class ShipmentController extends Controller
             return response()->json(['message' => 'A shipment that has shipped cannot be rescheduled.'], 422);
         }
         // Someone who requests shipments but can't approve them can't move one outright (see ShipmentRequestController::reschedule).
-        if ($moving && $request->user()->hasPermission('shipments.request') && ! $request->user()->hasPermission('shipments.approve')) {
+        if ($moving && ShipmentReschedule::needsApproval($request->user())) {
             return response()->json(['message' => 'Changing the ship date needs approval. Submit a reschedule request.'], 403);
         }
 
@@ -283,8 +285,14 @@ class ShipmentController extends Controller
         $elevations = $this->unscheduledElevations($picked['elevation_ids'] ?? [], $validated['job_ids'] ?? []);
         $data = $this->withLocations($validated, true);
         $this->saveJobSite($request, $data);
+        // Someone who needs approval for dates creates it unscheduled, with the date as a pending request.
+        $wantedDate = null;
+        if (ShipmentReschedule::needsApproval($request->user()) && ! empty($data['ship_date'])) {
+            $wantedDate = Carbon::parse($data['ship_date'])->toDateString();
+            $data['ship_date'] = null;
+        }
 
-        $shipment = DB::transaction(function () use ($data, $request, $elevations) {
+        $shipment = DB::transaction(function () use ($data, $request, $elevations, $wantedDate) {
             $s = Shipment::create([
                 'shipment_number' => Shipment::nextNumber(), 'status' => 'draft', 'created_by' => $request->user()->id,
                 // A load can carry several work orders; like a split trip, it belongs to the first of them.
@@ -298,11 +306,14 @@ class ShipmentController extends Controller
                     app(\App\Services\Shipping\WorkOrderShipmentService::class)->ensureDefaultCategory($s, $e);
                 }
             }
+            if ($wantedDate) {
+                app(ShipmentReschedule::class)->request($s, $wantedDate, $request->user());
+            }
 
             return $s;
         });
 
-        return response()->json($this->detail($shipment), 201);
+        return response()->json($this->detail($shipment) + ['date_requested' => $wantedDate], 201);
     }
 
     /**
@@ -342,9 +353,24 @@ class ShipmentController extends Controller
     {
         $shipment = Shipment::findOrFail($id);
         $data = $this->withLocations($this->validated($request, false), false);
+        // A date change by someone who needs approval is filed as a reschedule request, not saved.
+        $wantedDate = false;
+        if (array_key_exists('ship_date', $data) && ShipmentReschedule::needsApproval($request->user())) {
+            $new = $data['ship_date'] ? Carbon::parse($data['ship_date'])->toDateString() : null;
+            unset($data['ship_date']);
+            if ($new !== $shipment->ship_date?->toDateString()) {
+                abort_if($new === null, 422, 'Only a manager or admin can clear a ship date.');
+                abort_unless(in_array($shipment->status, ['draft', 'pre_check_done'], true), 422, 'A shipment that has shipped cannot be rescheduled.');
+                $wantedDate = $new;
+            }
+        }
         $this->saveJobSite($request, $data);
 
-        DB::transaction(function () use ($shipment, $data) {
+        DB::transaction(function () use ($shipment, $data, $wantedDate, $request) {
+            if ($wantedDate) {
+                $locked = Shipment::whereKey($shipment->id)->lockForUpdate()->first();
+                app(ShipmentReschedule::class)->request($locked, $wantedDate, $request->user());
+            }
             $before = $shipment->loads()->pluck('shipment_type_id')->sort()->values()->all();
             $shipment->update(collect($data)->except('loads', 'job_ids', 'pickup_new_name', 'dropoff_new_name', 'save_site_to_job_id', 'save_site_from')->all());
             if (array_key_exists('job_ids', $data)) {
@@ -363,7 +389,7 @@ class ShipmentController extends Controller
             }
         });
 
-        return response()->json($this->detail($shipment->fresh()));
+        return response()->json($this->detail($shipment->fresh()) + ['date_requested' => $wantedDate ?: null]);
     }
 
     public function destroy(int $id)

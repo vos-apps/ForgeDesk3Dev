@@ -8,6 +8,8 @@
     RESULT: { pass: ['Pass', 'success'], pass_with_issues: ['Pass with issues', 'warning'], fail: ['Fail', 'danger'] },
     INPUTS: { pass_fail: 'Pass / Fail / N/A', number: 'Number', text: 'Text', choice: 'Choice list', photo: 'Photos' },
   };
+  // Can request shipments but not approve them: a ship date is sent for approval instead of saved (server enforces).
+  const shDateNeedsApproval = () => typeof hasPermission === 'function' && hasPermission('shipments.request') && !hasPermission('shipments.approve');
   const shStatus = (s, pickupByOthers) => {
     // A planned pickup by others reads as such instead of "Draft" / "Pre-check done".
     const m = pickupByOthers && ['draft', 'pre_check_done'].includes(s) ? ['Pickup by others', 'teal'] : (SH.STATUS[s] || [s, 'secondary']);
@@ -156,7 +158,7 @@
           <span class="text-muted small ms-1">(customer or another carrier collects it: no inspection, no pickup / drop-off legs or categories needed)</span></label>
           <div id="pickupBy" class="mt-2 ${S?.pickup_by_others ? '' : 'd-none'}"><label class="form-label">Picked up by <span class="text-muted small">(company / person, optional until it is collected)</span></label>
           <input type="text" class="form-control" name="picked_up_by" value="${esc(S?.picked_up_by || '')}" maxlength="255"></div></div>` +
-      flField('ship_date', 'Ship date', S ? String(S.ship_date || '').substring(0, 10) : preset?.ship_date || '', 'date') + flField('carrier', 'Carrier / driver', S?.carrier || '') +
+      flField('ship_date', shDateNeedsApproval() ? 'Ship date (a change is sent for approval)' : 'Ship date', S ? String(S.ship_date || '').substring(0, 10) : preset?.ship_date || '', 'date') + flField('carrier', 'Carrier / driver', S?.carrier || '') +
       flField('destination', 'Destination', S?.destination || preset?.destination || '', 'text', '', 'col-12') +
       `<div class="col-12"><label class="form-label">What is on this shipment?</label>` + loadRow(main) +
       (rest.length ? `<div class="mb-1"><label class="form-check mb-0"><input type="checkbox" class="form-check-input" id="otherCb" ${restOn ? 'checked' : ''}
@@ -188,8 +190,10 @@
           d[w + '_new_name'] = l.saves_visits ? p.newName.trim() : null;
           d[w + '_location_id'] = +p.id; d[w + '_address'] = p.address || null; d[w + '_lat'] = p.lat; d[w + '_lng'] = p.lng;
         }
-        if (S) { await flApi('/shipments/' + S.id, 'PUT', d); await load(); return; }
+        const asked = when => showNotification(`Ship date ${flDate(when)} sent to a manager for approval. The date changes once it is approved.`, 'info');
+        if (S) { const r = await flApi('/shipments/' + S.id, 'PUT', d); if (r.date_requested) asked(r.date_requested); await load(); return; }
         const s = await flApi('/shipments', 'POST', d);
+        if (s.date_requested) sessionStorage.setItem('shDateAsked', s.date_requested);
         location.href = '/shipments/' + s.id;
       }, S ? 'Save' : 'Create', 'modal-xl');
   }

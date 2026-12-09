@@ -49,6 +49,11 @@
   let section = (location.hash || '#details').slice(1);
   let preFiles = [];            // {file, itemId|null}
 
+  // A new shipment whose date went for approval (see shipment form): say so once on arrival.
+  if (sessionStorage.getItem('shDateAsked')) {
+    const when = sessionStorage.getItem('shDateAsked'); sessionStorage.removeItem('shDateAsked');
+    setTimeout(() => showNotification(`Created unscheduled. Ship date ${when} was sent to a manager for approval.`, 'info'), 300);
+  }
   async function load() {
     S = await flApi('/shipments/' + SHIPMENT_ID);
     // Box labels need inventory access; without it the section simply isn't shown.
