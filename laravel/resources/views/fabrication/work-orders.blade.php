@@ -4105,11 +4105,26 @@ function wizDatePromptSubmit() {
     wizDatePromptResolve(val);
 }
 function promptForDate() {
+    const el = document.getElementById('wizDatePromptModal');
+    if (!el.dataset.skipOnClose) {
+        // Closed with Esc or a click outside counts as Skip, so the save that asked never hangs.
+        el.dataset.skipOnClose = '1';
+        el.addEventListener('hidden.bs.modal', () => {
+            if (_wizDatePromptResolve) { _wizDatePromptResolve(null); _wizDatePromptResolve = null; }
+        });
+    }
     return new Promise(resolve => {
         _wizDatePromptResolve = resolve;
         document.getElementById('wiz-date-prompt-value').value = '';
         showModal(document.getElementById('wizDatePromptModal'));
     });
+}
+
+/** If no row has a date requested, ask once and apply the answer to every elevation about to be created. */
+async function askSharedDate(creates) {
+    if (!creates.length || creates.some(c => c.date_requested)) return;
+    const sharedDate = await promptForDate();
+    if (sharedDate) creates.forEach(c => c.date_requested = sharedDate);
 }
 
 async function wizardSaveElevations() {
@@ -4130,12 +4145,7 @@ async function wizardSaveElevations() {
 
     if (!creates.length) { showWizardStep(3); return; }
 
-    // If every row has no date_requested, prompt once and apply to all
-    const allBlank = creates.every(c => !c.date_requested);
-    if (allBlank) {
-        const sharedDate = await promptForDate();
-        if (sharedDate) creates.forEach(c => c.date_requested = sharedDate);
-    }
+    await askSharedDate(creates);
 
     const btn = document.getElementById('wo-wizard-next');
     btn.disabled = true; btn.textContent = 'Saving…';
@@ -4193,6 +4203,7 @@ async function wizardFinishDoors() {
     });
 
     if (!creates.length) { wizardComplete(); return; }
+    await askSharedDate(creates);
 
     const btn = document.getElementById('wo-wizard-next');
     btn.disabled = true; btn.textContent = 'Saving…';
@@ -4855,6 +4866,7 @@ async function saveDoorSchedule() {
         if (!tag) return;
         creates.push(...buildDoorCreates(tag, leaves, frameChecked, doorTypeId, frameTypeId, dateRequested));
     });
+    await askSharedDate(creates);
 
     try {
         for (const body of creates) {
