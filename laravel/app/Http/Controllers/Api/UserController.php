@@ -536,6 +536,32 @@ class UserController extends Controller
     }
 
     /**
+     * Admin: email the user a link to choose their own new password (the same email as "Forgot password?").
+     */
+    public function sendResetEmail(Request $request, $id)
+    {
+        $user = User::findOrFail($id);
+
+        if ($denied = $this->denyUnlessMayManage($request, $user)) {
+            return $denied;
+        }
+        if (! $user->is_active || $user->is_disabled || blank($user->email)) {
+            return response()->json(['message' => 'This user is inactive or has no email, so a reset email cannot be sent.'], 422);
+        }
+
+        try {
+            PasswordResetController::sendResetLink($user);
+        } catch (\Throwable $e) {
+            report($e);
+
+            return response()->json(['message' => 'The reset email could not be sent. Check the mail settings, or set a temporary password instead.'], 500);
+        }
+
+        return response()->json(['message' => "Password reset email sent to {$user->email}. The link works for "
+            .config('auth.passwords.users.expire', 60).' minutes.']);
+    }
+
+    /**
      * Send password reset link to user
      */
     public function sendPasswordResetLink(Request $request)

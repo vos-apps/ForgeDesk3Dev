@@ -184,8 +184,14 @@
               <input type="email" class="form-control" id="editUserEmail">
             </div>
             <div class="mb-3">
-              <label class="form-label">New Password (leave blank to keep current)</label>
-              <input type="password" class="form-control" id="editUserPassword" placeholder="New password" autocomplete="new-password">
+              <label class="form-label">Password</label>
+              <div class="d-flex gap-2 align-items-start">
+                <input type="password" class="form-control" id="editUserPassword" placeholder="Set a temporary password (leave blank to keep current)" autocomplete="new-password">
+                <button type="button" class="btn btn-outline-primary text-nowrap" onclick="sendUserResetEmail()" data-permission="users.edit">
+                  <i class="ti ti-mail me-1"></i>Send reset email
+                </button>
+              </div>
+              <small class="form-hint">Send reset email lets them choose their own new password from a link. A temporary password typed here must be changed at their next sign-in.</small>
             </div>
             <div class="mb-3">
               <label class="form-label required">Role</label>
@@ -468,6 +474,18 @@
         } catch (error) {
           console.error('Error updating user:', error);
           showNotification(error.message || 'Failed to update user', 'danger');
+        }
+      }
+
+      async function sendUserResetEmail() {
+        const userId = document.getElementById('editUserId').value;
+        const email = document.getElementById('editUserEmail').value;
+        if (!confirm(`Email ${email} a link to choose a new password? Their current password keeps working until they use it.`)) return;
+        try {
+          const res = await authenticatedFetch(`/users/${userId}/send-reset-email`, { method: 'POST' });
+          showNotification(res.message || 'Password reset email sent', 'success');
+        } catch (error) {
+          showNotification(error.message || 'Failed to send the reset email', 'danger');
         }
       }
 

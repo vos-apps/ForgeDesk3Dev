@@ -214,6 +214,7 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::delete('/users/{user}', [\App\Http\Controllers\Api\UserController::class, 'destroy'])->middleware('permission:users.delete');
         Route::post('/users/{user}/restore', [\App\Http\Controllers\Api\UserController::class, 'restore'])->middleware('permission:users.delete');
         Route::post('/users/{user}/reset-password', [\App\Http\Controllers\Api\UserController::class, 'resetPassword'])->middleware('permission:users.edit');
+        Route::post('/users/{user}/send-reset-email', [\App\Http\Controllers\Api\UserController::class, 'sendResetEmail'])->middleware(['permission:users.edit', 'throttle:10,1']);
         Route::post('/users/{user}/resend-invitation', [\App\Http\Controllers\Api\UserController::class, 'resendInvitation'])->middleware('permission:users.edit');
 
         // Self-service user endpoints
