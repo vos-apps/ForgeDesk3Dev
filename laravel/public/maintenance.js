@@ -78,17 +78,18 @@ function renderAlerts(items) {
   list.innerHTML = items.map(t => {
     const badgeClass = t.is_overdue ? 'overdue' : 'due-soon';
     const label = t.is_overdue ? 'OVERDUE' : 'DUE SOON';
-    const due = t.next_due_date ? new Date(t.next_due_date).toLocaleDateString() : '-';
+    const due = fmtDay(t.next_due_date);
 
     return `
       <div class="d-flex align-items-center justify-content-between border-bottom py-2">
         <div>
           <span class="badge ${badgeClass} me-2">${label}</span>
-          <strong>${t.title}</strong> — ${t.machine}
+          <strong>${escapeHtml(t.title)}</strong> — ${escapeHtml(t.machine)}
           <span class="badge priority-${t.priority} ms-1">${t.priority}</span>
         </div>
         <div class="d-flex align-items-center gap-2">
           <span class="text-muted">Due ${due}</span>
+          <button type="button" class="btn btn-sm btn-success" data-permission="maintenance.manage" onclick="logServiceForTask(${t.id})">Log service</button>
           <button type="button" class="btn btn-sm btn-outline-primary" onclick="jumpToTask(${t.id})">View</button>
         </div>
       </div>
@@ -103,6 +104,19 @@ function jumpToTask(id) {
   }
   editTask(id);
 }
+
+// Dates come as 'YYYY-MM-DD'. new Date('YYYY-MM-DD') reads that as UTC midnight, which is the day before in
+// US time zones, so build them as local dates.
+function parseDay(s) {
+  if (!s) return null;
+  const [y, m, d] = String(s).slice(0, 10).split('-').map(Number);
+  return new Date(y, m - 1, d);
+}
+function fmtDay(s, fallback = '-') {
+  const d = parseDay(s);
+  return d ? d.toLocaleDateString() : fallback;
+}
+const todayYmd = () => { const n = new Date(); return dateKey(n.getFullYear(), n.getMonth(), n.getDate()); };
 
 // Normalize a response that may be a Laravel paginator object or a plain array
 function extractPaginated(response) {
@@ -234,7 +248,7 @@ function renderMachines() {
       <td>${m.model || '-'}</td>
       <td>${m.location || '-'}</td>
       <td>${m.task_count || 0}</td>
-      <td>${m.last_service_at ? new Date(m.last_service_at).toLocaleDateString() : 'Never'}</td>
+      <td>${fmtDay(m.last_service_at, 'Never')}</td>
       <td class="table-actions">
         <button class="btn btn-sm btn-primary" onclick="editMachine(${m.id})">Edit</button>
         <button class="btn btn-sm btn-danger" onclick="deleteMachine(${m.id})">Delete</button>
@@ -471,7 +485,12 @@ async function loadTasks() {
 function populateTaskDropdowns() {
   const taskSelect = document.getElementById('recordTaskId');
   taskSelect.innerHTML = '<option value="">Unplanned Maintenance</option>' +
-    tasks.map(t => `<option value="${t.id}">${t.title} (${t.machine?.name})</option>`).join('');
+    tasks.map(t => `<option value="${t.id}">${escapeHtml(t.title)} (${escapeHtml(t.machine?.name || '')})</option>`).join('');
+  // Picking a task picks its machine.
+  taskSelect.onchange = () => {
+    const t = tasks.find(x => String(x.id) === taskSelect.value);
+    if (t) document.getElementById('recordMachineId').value = t.machine_id;
+  };
 }
 
 async function loadTasksTable(page = 1) {
@@ -511,18 +530,20 @@ function renderTasks() {
   tbody.innerHTML = tasksTableRows.map(t => {
     const priorityClass = `priority-${t.priority}`;
     const dueClass = t.is_overdue ? 'overdue' : (t.is_due_soon ? 'due-soon' : '');
-    const nextDue = t.next_due_date ? new Date(t.next_due_date).toLocaleDateString() : 'Not scheduled';
+    const nextDue = t.next_due_date ? fmtDay(t.next_due_date) : (t.interval_count ? 'Not scheduled' : 'As required');
 
     return `
       <tr>
-        <td>${t.machine ? t.machine.name : 'Unknown'}</td>
-        <td>${t.title}</td>
+        <td>${t.machine ? escapeHtml(t.machine.name) : 'Unknown'}</td>
+        <td>${escapeHtml(t.title)}</td>
         <td><span class="badge ${priorityClass}">${t.priority}</span></td>
-        <td>${t.frequency || '-'}</td>
+        <td>${escapeHtml(t.frequency_label || t.frequency || '-')}</td>
+        <td>${fmtDay(t.last_performed_at, 'Never')}</td>
         <td><span class="badge ${dueClass}">${nextDue}</span></td>
         <td><span class="badge">${t.status}</span></td>
-        <td>${t.assigned_user ? t.assigned_user.name : '-'}</td>
+        <td>${t.assigned_user ? escapeHtml(t.assigned_user.name) : '-'}</td>
         <td class="table-actions">
+          <button class="btn btn-sm btn-success" data-permission="maintenance.manage" onclick="logServiceForTask(${t.id})" title="Record that this was done">Log service</button>
           <button class="btn btn-sm btn-primary" onclick="editTask(${t.id})">Edit</button>
           <button class="btn btn-sm btn-danger" onclick="deleteTask(${t.id})">Delete</button>
         </td>
@@ -551,7 +572,6 @@ function openTaskModal(id = null) {
     document.getElementById('taskMachineId').value = task.machine_id;
     document.getElementById('taskTitle').value = task.title;
     document.getElementById('taskDescription').value = task.description || '';
-    document.getElementById('taskFrequency').value = task.frequency || '';
     document.getElementById('taskAssignedTo').value = task.assigned_to || '';
     document.getElementById('taskIntervalCount').value = task.interval_count || '';
     document.getElementById('taskIntervalUnit').value = task.interval_unit || '';
@@ -562,6 +582,42 @@ function openTaskModal(id = null) {
     document.getElementById('taskModalTitle').textContent = 'Add Maintenance Task';
     document.getElementById('taskId').value = '';
   }
+  taskFrequencyPreview();
+}
+
+/** Live "Every 2 weeks · next due ..." under the frequency fields. */
+function taskFrequencyPreview() {
+  const hint = document.getElementById('taskFrequencyHint');
+  const n = parseInt(document.getElementById('taskIntervalCount').value, 10);
+  const unit = document.getElementById('taskIntervalUnit').value;
+  if (!unit) { hint.textContent = n ? 'Choose days, weeks, months or years.' : 'No schedule: log service whenever it\'s needed.'; return; }
+  if (!n) { hint.textContent = 'Enter how many ' + unit + 's between services.'; return; }
+  const label = n === 1 ? { day: 'Daily', week: 'Weekly', month: 'Monthly', year: 'Yearly' }[unit] : `Every ${n} ${unit}s`;
+  const id = parseInt(document.getElementById('taskId').value, 10);
+  const task = id ? (tasksTableRows.find(t => t.id === id) || tasks.find(t => t.id === id)) : null;
+  const base = parseDay(task?.last_performed_at || document.getElementById('taskStartDate').value || todayYmd());
+  const due = new Date(base);
+  if (unit === 'day') due.setDate(due.getDate() + n);
+  else if (unit === 'week') due.setDate(due.getDate() + 7 * n);
+  else {
+    // Same day of month, clamped to the month's last day (Jan 31 + 1 month = Feb 28).
+    const day = base.getDate();
+    due.setDate(1);
+    if (unit === 'month') due.setMonth(due.getMonth() + n); else due.setFullYear(due.getFullYear() + n);
+    due.setDate(Math.min(day, new Date(due.getFullYear(), due.getMonth() + 1, 0).getDate()));
+  }
+  hint.textContent = `${label} · next due ${due.toLocaleDateString()}` + (task?.last_performed_at ? ' (from the last service)' : '');
+}
+
+/** Record that a task was done today: the service record form, filled in for it. */
+function logServiceForTask(id) {
+  const task = tasksTableRows.find(t => t.id === id) || tasks.find(t => t.id === id);
+  if (!task) return;
+  openRecordModal();
+  document.getElementById('recordTaskId').value = task.id;
+  document.getElementById('recordMachineId').value = task.machine_id;
+  if (currentUser?.id) document.getElementById('recordPerformedBy').value = currentUser.id;
+  showModal(document.getElementById('recordModal'));
 }
 
 function editTask(id) {
@@ -593,7 +649,6 @@ document.getElementById('taskForm').addEventListener('submit', async (e) => {
     machine_id: parseInt(document.getElementById('taskMachineId').value),
     title: document.getElementById('taskTitle').value,
     description: document.getElementById('taskDescription').value || null,
-    frequency: document.getElementById('taskFrequency').value || null,
     assigned_to: document.getElementById('taskAssignedTo').value ? parseInt(document.getElementById('taskAssignedTo').value) : null,
     interval_count: document.getElementById('taskIntervalCount').value ? parseInt(document.getElementById('taskIntervalCount').value) : null,
     interval_unit: document.getElementById('taskIntervalUnit').value || null,
@@ -617,7 +672,7 @@ document.getElementById('taskForm').addEventListener('submit', async (e) => {
     renderCalendar();
   } catch (error) {
     console.error('Failed to save task:', error);
-    alert('Failed to save task');
+    alert('Failed to save task' + (error?.message ? ': ' + error.message : ''));
   }
 });
 
@@ -658,13 +713,13 @@ function renderRecords() {
   const tbody = document.getElementById('recordsTable');
   tbody.innerHTML = records.map(r => `
     <tr>
-      <td>${r.performed_at ? new Date(r.performed_at).toLocaleDateString() : '-'}</td>
-      <td>${r.machine ? r.machine.name : 'Unknown'}</td>
-      <td>${r.task ? r.task.title : 'Unplanned'}</td>
-      <td>${r.performer ? r.performer.name : '-'}</td>
+      <td>${fmtDay(r.performed_at)}</td>
+      <td>${r.machine ? escapeHtml(r.machine.name) : 'Unknown'}</td>
+      <td>${r.task ? escapeHtml(r.task.title) : 'Unplanned'}</td>
+      <td>${r.performer ? escapeHtml(r.performer.name) : '-'}</td>
       <td>${r.downtime_minutes ? r.downtime_minutes + ' min' : '-'}</td>
       <td>${r.labor_hours ? r.labor_hours + ' hrs' : '-'}</td>
-      <td>${r.notes ? (r.notes.length > 50 ? r.notes.substring(0, 50) + '...' : r.notes) : '-'}</td>
+      <td>${r.notes ? escapeHtml(r.notes.length > 50 ? r.notes.substring(0, 50) + '...' : r.notes) : '-'}</td>
       <td class="table-actions">
         <button class="btn btn-sm btn-primary" onclick="editRecord(${r.id})">Edit</button>
         <button class="btn btn-sm btn-danger" onclick="deleteRecord(${r.id})">Delete</button>
@@ -707,7 +762,7 @@ function openRecordModal(id = null) {
   } else {
     document.getElementById('recordModalTitle').textContent = 'Add Service Record';
     document.getElementById('recordId').value = '';
-    document.getElementById('recordPerformedAt').value = new Date().toISOString().split('T')[0];
+    document.getElementById('recordPerformedAt').value = todayYmd();
   }
 }
 
@@ -721,8 +776,7 @@ async function deleteRecord(id) {
 
   try {
     await authenticatedFetch(`/maintenance-records/${id}`, { method: 'DELETE' });
-    await loadRecords(recordsPage);
-    await loadDashboard();
+    await refreshAfterService();
   } catch (error) {
     console.error('Failed to delete record:', error);
     alert('Failed to delete record');
@@ -756,13 +810,23 @@ document.getElementById('recordForm').addEventListener('submit', async (e) => {
     }
 
     hideModal(document.getElementById('recordModal'));
-    await loadRecords(recordsPage);
-    await loadDashboard();
+    await refreshAfterService();
   } catch (error) {
     console.error('Failed to save record:', error);
-    alert('Failed to save record');
+    alert('Failed to save record' + (error?.message ? ': ' + error.message : ''));
   }
 });
+
+/** A service moves its task's next due date: reload everything that shows it. */
+async function refreshAfterService() {
+  await loadRecords(recordsPage);
+  await loadTasks();
+  await loadTasksTable(tasksPage);
+  await loadDashboard();
+  await loadAlerts();
+  await loadMachinesTable(machinesPage);
+  renderCalendar();
+}
 
 // Calendar
 let calendarYear;
@@ -805,8 +869,7 @@ function renderCalendar() {
   const byDate = {};
   tasks.forEach(t => {
     if (!t.next_due_date || t.status !== 'active') return;
-    const d = new Date(t.next_due_date);
-    const key = dateKey(d.getFullYear(), d.getMonth(), d.getDate());
+    const key = String(t.next_due_date).slice(0, 10);
     if (!byDate[key]) byDate[key] = [];
     byDate[key].push(t);
   });
@@ -875,7 +938,7 @@ async function exportServiceHistoryPdf() {
     const downloadUrl = window.URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = downloadUrl;
-    a.download = `maintenance-service-history-${new Date().toISOString().split('T')[0]}.pdf`;
+    a.download = `maintenance-service-history-${todayYmd()}.pdf`;
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);

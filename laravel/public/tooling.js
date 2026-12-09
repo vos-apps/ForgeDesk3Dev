@@ -241,7 +241,7 @@ function openInstallToolModal(machineId = null, tool = null) {
   }
 
   // Set default date to today
-  document.getElementById('installToolDate').valueAsDate = new Date();
+  document.getElementById('installToolDate').value = todayYmd();   // local today (valueAsDate uses UTC)
 
   showModal(modal);
 }

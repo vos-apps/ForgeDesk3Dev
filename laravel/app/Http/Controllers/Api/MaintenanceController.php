@@ -21,7 +21,7 @@ class MaintenanceController extends Controller
         $activeTasks = MaintenanceTask::where('status', 'active')->count();
         $totalRecords = MaintenanceRecord::count();
 
-        $allTasks = MaintenanceTask::where('status', 'active')->get();
+        $allTasks = MaintenanceTask::where('status', 'active')->with('maintenanceRecords')->get();
         $overdueTasks = $allTasks->filter(fn ($task) => $task->is_overdue)->count();
         $dueSoonTasks = $allTasks->filter(fn ($task) => $task->is_due_soon)->count();
 
@@ -78,7 +78,7 @@ class MaintenanceController extends Controller
     public function upcomingTasks()
     {
         $tasks = MaintenanceTask::where('status', 'active')
-            ->with('machine')
+            ->with(['machine', 'maintenanceRecords'])
             ->get();
 
         $upcoming = $tasks->filter(function ($task) {
@@ -91,6 +91,8 @@ class MaintenanceController extends Controller
                 'machine_id' => $task->machine_id,
                 'priority' => $task->priority,
                 'next_due_date' => $task->next_due_date,
+                'last_performed_at' => $task->last_performed_at,
+                'frequency_label' => $task->frequency_label,
                 'is_overdue' => $task->is_overdue,
                 'is_due_soon' => $task->is_due_soon,
             ];

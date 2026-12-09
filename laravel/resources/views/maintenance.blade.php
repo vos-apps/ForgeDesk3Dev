@@ -368,6 +368,7 @@
                           <th>Title</th>
                           <th>Priority</th>
                           <th>Frequency</th>
+                          <th>Last Done</th>
                           <th>Next Due</th>
                           <th>Status</th>
                           <th>Assigned To</th>
@@ -580,36 +581,34 @@
               <label class="form-label">Description</label>
               <textarea class="form-control" id="taskDescription" rows="2"></textarea>
             </div>
-            <div class="row">
-              <div class="col-md-6 mb-3">
-                <label class="form-label">Frequency</label>
-                <input type="text" class="form-control" id="taskFrequency" placeholder="e.g., Weekly, Monthly">
+            <div class="mb-1"><label class="form-label mb-1">Frequency</label></div>
+            <div class="row g-2 align-items-center mb-1">
+              <div class="col-auto">Repeats every</div>
+              <div class="col-3">
+                <input type="number" class="form-control" id="taskIntervalCount" min="1" max="1000" placeholder="—" oninput="taskFrequencyPreview()">
               </div>
-              <div class="col-md-6 mb-3">
-                <label class="form-label">Assigned To</label>
-                <select class="form-select" id="taskAssignedTo" data-sort>
-                  <option value="">Unassigned</option>
-                </select>
-              </div>
-            </div>
-            <div class="row">
-              <div class="col-md-4 mb-3">
-                <label class="form-label">Interval Count</label>
-                <input type="number" class="form-control" id="taskIntervalCount" min="1">
-              </div>
-              <div class="col-md-4 mb-3">
-                <label class="form-label">Interval Unit</label>
-                <select class="form-select" id="taskIntervalUnit">
-                  <option value="">Select...</option>
+              <div class="col-4">
+                <select class="form-select" id="taskIntervalUnit" onchange="taskFrequencyPreview()">
+                  <option value="">As required</option>
                   <option value="day">Day(s)</option>
                   <option value="week">Week(s)</option>
                   <option value="month">Month(s)</option>
                   <option value="year">Year(s)</option>
                 </select>
               </div>
-              <div class="col-md-4 mb-3">
-                <label class="form-label">Start Date</label>
-                <input type="date" class="form-control" id="taskStartDate">
+            </div>
+            <div class="form-hint mb-3" id="taskFrequencyHint">No schedule: log service whenever it's needed.</div>
+            <div class="row">
+              <div class="col-md-6 mb-3">
+                <label class="form-label">Starting</label>
+                <input type="date" class="form-control" id="taskStartDate" onchange="taskFrequencyPreview()">
+                <div class="form-hint">Next due counts from the last service, or from this date before the first one. Blank = today.</div>
+              </div>
+              <div class="col-md-6 mb-3">
+                <label class="form-label">Assigned To</label>
+                <select class="form-select" id="taskAssignedTo" data-sort>
+                  <option value="">Unassigned</option>
+                </select>
               </div>
             </div>
             <div class="row">

@@ -319,7 +319,7 @@ class DashboardWidgetController extends Controller
     public function maintenanceUpcoming(Request $request)
     {
         $items = MaintenanceTask::where('status', 'active')
-            ->with('machine:id,name')
+            ->with(['machine:id,name', 'maintenanceRecords'])
             ->get()
             ->filter(fn (MaintenanceTask $t) => $t->is_overdue || $t->is_due_soon)
             ->sortBy(fn (MaintenanceTask $t) => $t->next_due_date)
