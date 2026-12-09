@@ -84,6 +84,12 @@ test('shipment_inspection: answers keyed by item id, photo refs bounded, up to 3
   assert.equal(bad([{ item_id: 1, value: 'fail', photos: [99] }]), false);
   assert.equal(validateSubmission(base({ kind: 'shipment_inspection', payload: { items: [{ item_id: 1, value: 'pass' }] }, photos: Array(30).fill({ filename: 'a.jpg', data_b64: JPEG }) }), true).ok, true);
   assert.equal(validateSubmission(base({ kind: 'shipment_inspection', payload: { items: [{ item_id: 1, value: 'pass' }] }, photos: Array(31).fill({ filename: 'a.jpg', data_b64: JPEG }) }), true).ok, false);
+  // Post-Trip ticket photos are passed through (deduplicated); a pre-trip drops them.
+  const tk = (kind, ticket_photos) => validateSubmission(base({ kind, payload: { items: [{ item_id: 1, value: 'pass' }], ticket_photos } }), true);
+  assert.deepEqual(tk('shipment_inspection', [2, 3, 3]).value.payload.ticket_photos, [2, 3]);
+  assert.equal(tk('shipment_inspection', [30]).ok, false);
+  assert.equal(tk('shipment_inspection', ['a']).ok, false);
+  assert.equal(tk('shipment_precheck', [1]).value.payload.ticket_photos, undefined);
   assert.equal(validateSubmission(base({ kind: 'shipment_inspection', payload: { items: [{ item_id: 1, value: 'pass' }] } }), false).ok, false);
 });
 

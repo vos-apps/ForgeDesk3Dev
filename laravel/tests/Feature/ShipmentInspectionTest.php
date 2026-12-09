@@ -530,7 +530,7 @@ class ShipmentInspectionTest extends TestCase
         DB::connection('fieldsync')->table('fa_submissions')->insert([
             'submission_uuid' => $uuid, 'kind' => 'shipment_inspection', 'asset_number' => $extra['number'] ?? $s->shipment_number,
             'submitted_by' => 'Crew Lead', 'submitted_at' => now()->toDateTimeString(),
-            'payload' => json_encode(['notes' => 'on site', 'items' => $items]),
+            'payload' => json_encode(['notes' => 'on site', 'items' => $items] + array_intersect_key($extra, ['ticket_photos' => 1])),
         ]);
 
         return $uuid;
@@ -563,6 +563,29 @@ class ShipmentInspectionTest extends TestCase
         $this->assertSame('Crew Lead', $insp->submitted_by_external);
         $this->assertSame(1, $insp->photos()->whereNotNull('item_id')->count());
         $this->assertSame(0, DB::connection('fieldsync')->table('fa_photos')->count());
+    }
+
+    public function test_signed_ticket_photos_from_the_post_trip_are_filed_as_ticket_documents(): void
+    {
+        Storage::fake('local');
+        $s = $this->shipment('shipped');
+        $items = $this->postItems($s);
+        $items[0]['photos'] = [0, 1];
+        // Load photos 0 and 1, then the ticket at 2.
+        $uuid = $this->fieldSubmit($s, $items, ['ticket_photos' => [2]]);
+        foreach (['a.png', 'b.png', 'ticket.png'] as $name) {
+            DB::connection('fieldsync')->table('fa_photos')->insert(['submission_uuid' => $uuid, 'filename' => $name, 'data_b64' => self::PNG]);
+        }
+
+        $this->artisan('fleet:sync-in')->assertSuccessful();
+
+        $this->assertSame('ingested', FieldSyncLog::where('submission_uuid', $uuid)->value('status'));
+        $insp = $s->inspections()->where('phase', 'post')->first();
+        $this->assertSame(2, $insp->photos()->count(), 'the ticket is not an inspection photo');
+        $this->assertSame(2, $insp->photos()->whereNotNull('item_id')->count(), 'the answer keeps both load photos');
+        $doc = $s->documents()->sole();
+        $this->assertSame('signed_ticket', $doc->kind);
+        Storage::disk('local')->assertExists($doc->file_path);
     }
 
     public function test_office_can_record_a_delivery_with_photos_and_it_marks_delivered(): void

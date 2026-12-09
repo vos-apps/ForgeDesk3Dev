@@ -142,6 +142,12 @@ function validatePayload(kind, p) {
     const value = { items };
     const notes = str(p.notes, 5000);
     if (notes) value.notes = notes;
+    // Post-Trip: which photos are of the signed shipping ticket (ForgeDesk files them as ticket documents).
+    if (kind === 'shipment_inspection' && p.ticket_photos != null) {
+      if (!Array.isArray(p.ticket_photos) || p.ticket_photos.length > MAX_SHIPMENT_PHOTOS
+        || !p.ticket_photos.every((n) => Number.isInteger(n) && n >= 0 && n < MAX_SHIPMENT_PHOTOS)) return fail('Bad photo reference.');
+      if (p.ticket_photos.length) value.ticket_photos = [...new Set(p.ticket_photos)];
+    }
     return { ok: true, value };
   }
 

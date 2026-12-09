@@ -109,20 +109,23 @@ const DRAFT_MS = 24 * 3600 * 1000;
 let draftTimer;
 const draftKey = () => `draft:${location.hash}`;
 
+/** Keep a photo picker's photos in the form's draft under `${draftKey()}:${slot}`. */
+function bindPhotoDraft(form, pics, slot) {
+  const photoKey = `${draftKey()}:${slot}`;
+  pics.onChange(() => {
+    const v = pics.get();
+    (v.length ? db.set(photoKey, { v, t: Date.now() }) : db.del(photoKey)).catch(() => {});
+  });
+  db.get(photoKey).then((d) => {
+    if (!d || !form.isConnected) return;
+    if (Date.now() - d.t > DRAFT_MS) return db.del(photoKey);
+    pics.restore(d.v);
+  }).catch(() => {});
+}
+
 function bindDraft(form, pics) {
   const key = draftKey();
-  if (pics) {
-    const photoKey = `${key}:photos`;
-    pics.onChange(() => {
-      const v = pics.get();
-      (v.length ? db.set(photoKey, { v, t: Date.now() }) : db.del(photoKey)).catch(() => {});
-    });
-    db.get(photoKey).then((d) => {
-      if (!d || !form.isConnected) return;
-      if (Date.now() - d.t > DRAFT_MS) return db.del(photoKey);
-      pics.restore(d.v);
-    }).catch(() => {});
-  }
+  if (pics) bindPhotoDraft(form, pics, 'photos');
   const fields = () => [...form.elements].filter((el) => (el.name || el.id) && !['file', 'password', 'submit', 'button'].includes(el.type));
   const snap = () => {
     const o = {};
@@ -157,7 +160,7 @@ function bindDraft(form, pics) {
 
 async function clearDraft() {
   clearTimeout(draftTimer);
-  await Promise.all([db.del(draftKey()), db.del(`${draftKey()}:photos`)]).catch(() => {});
+  await Promise.all([db.del(draftKey()), db.del(`${draftKey()}:photos`), db.del(`${draftKey()}:ticket`)]).catch(() => {});
 }
 
 // ---------- required answers --------------------------------------------------------------
@@ -1076,12 +1079,18 @@ function viewShipmentCheck(number, phase) {
       <div class="card" id="loadphotos"><h2>${photoTitle}</h2>
         ${photoItems.map((i) => `<p class="small" style="margin:0 0 8px"><strong>${esc(i.label)}</strong>${i.required ? ' <span class="muted">(required)</span>' : ''}</p>`).join('')}
         <div id="ph"></div></div>
+      ${pre ? '' : `<div class="card" id="ticketcard"><h2>${icon('clipboard')} Signed shipping ticket</h2>
+        <p class="small muted" style="margin:0 0 8px">Photograph the packing list / shipping ticket once it’s signed. It’s filed with the shipment for the office.</p>
+        <div id="tk"></div></div>`}
       <div class="card"><label for="n" style="margin-top:0">Notes</label><textarea id="n" maxlength="5000"></textarea></div>
       <p id="err" class="err" role="alert"></p>
       <div class="sticky-submit"><button class="btn primary" type="submit">${pre ? 'Submit Pre-Trip' : 'Submit Post-Trip'}</button></div>
     </form>`;
   const form = document.getElementById('f');
-  const pics = photoPicker(document.getElementById('ph'), 30);
+  // One submission carries at most 30 photos; a Post-Trip keeps 4 of them for the signed ticket.
+  const TICKET_MAX = 4;
+  const pics = photoPicker(document.getElementById('ph'), pre ? 30 : 30 - TICKET_MAX);
+  const ticket = pre ? null : photoPicker(document.getElementById('tk'), TICKET_MAX);
   const loadCard = document.getElementById('loadphotos');
 
   form.addEventListener('change', (e) => {
@@ -1111,10 +1120,16 @@ function viewShipmentCheck(number, phase) {
   });
   pics.onChange(check.recheck);
   bindDraft(form, pics);
+  if (ticket) bindPhotoDraft(form, ticket, 'ticket');
 
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
     if (!check.valid()) return;
+    if (ticket && !ticket.get().length
+      && !confirm('No photo of the signed shipping ticket. Submit the Post-Trip without it?')) {
+      document.getElementById('ticketcard').scrollIntoView({ behavior: 'smooth', block: 'center' });
+      return;
+    }
     const photos = pics.get();
     const answers = [];
     for (const i of items) {
@@ -1136,7 +1151,11 @@ function viewShipmentCheck(number, phase) {
       return go(card);
     }
     const kind = pre ? 'shipment_precheck' : 'shipment_inspection';
-    await enqueue(kind, sh.shipment_number, { items: answers, ...(notes && { notes }) }, photos);
+    // Ticket photos go after the load photos; their positions tell ForgeDesk which ones they are.
+    const ticketPhotos = ticket ? ticket.get() : [];
+    const ticketAt = ticketPhotos.map((_, n) => photos.length + n);
+    await enqueue(kind, sh.shipment_number, { items: answers, ...(notes && { notes }), ...(ticketAt.length && { ticket_photos: ticketAt }) },
+      [...photos, ...ticketPhotos]);
     await clearDraft();
     justSent = `${kind}:${sh.shipment_number}`;
     await sleep(150);

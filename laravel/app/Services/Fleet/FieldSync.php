@@ -561,6 +561,7 @@ class FieldSync
             'items.*.item_id' => 'required|integer', 'items.*.value' => 'nullable|string|max:255',
             'items.*.comment' => 'nullable|string|max:1000', 'items.*.photos' => 'nullable|array|max:30',
             'items.*.photos.*' => 'integer|min:0',
+            'ticket_photos' => 'nullable|array|max:30', 'ticket_photos.*' => 'integer|min:0',
         ]);
         if ($v->fails()) {
             return ['rejected', $v->errors()->first(), null];
@@ -579,6 +580,27 @@ class FieldSync
             $photos[] = ['bytes' => ($bytes !== false && strlen($bytes) <= $max) ? $bytes : '', 'name' => (string) $photo->filename];
         }
 
+        // Post-Trip: photos of the signed shipping ticket are filed as the shipment's ticket documents, not as
+        // inspection photos; the answers' photo positions are renumbered over what is left.
+        $ticketAt = $phase === 'post' ? array_map('intval', $p['ticket_photos'] ?? []) : [];
+        $tickets = [];
+        $kept = [];
+        $renumber = [];
+        foreach ($photos as $n => $photo) {
+            if (in_array($n, $ticketAt, true)) {
+                $tickets[] = $photo;
+            } else {
+                $renumber[$n] = count($kept);
+                $kept[] = $photo;
+            }
+        }
+        if ($tickets) {
+            foreach ($answers as &$a) {
+                $a['photos'] = array_values(array_filter(array_map(fn ($n) => $renumber[(int) $n] ?? null, $a['photos']), fn ($n) => $n !== null));
+            }
+            unset($a);
+        }
+
         try {
             $inspection = $this->shipments->record($shipment, $phase, $answers, $kept, [
                 'external' => $by, 'source' => 'field_app', 'at' => $at, 'notes' => $p['notes'] ?? null, 'uuid' => (string) $row->submission_uuid, 'lenient_photos' => true,
@@ -587,11 +609,34 @@ class FieldSync
             return ['rejected', collect($e->errors())->flatten()->first(), null];
         }
 
+        $this->saveTicketPhotos($shipment, $tickets, $row);
+
         if ($photos && config('fleet.sync.purge_ingested_photos')) {
             $remote->table('fa_photos')->where('submission_uuid', (string) $row->submission_uuid)->delete();
         }
 
         return ['ingested', null, ['shipment_inspection', $inspection->id]];
+    }
+
+    /** The signed shipping ticket photographed at Post-Trip, as the shipment's ticket documents (as if uploaded on the web). */
+    private function saveTicketPhotos(Shipment $shipment, array $tickets, object $row): void
+    {
+        $uploader = User::whereKey((int) ($row->submitted_by_user_id ?? 0))->value('id');
+        $room = max(0, 30 - $shipment->documents()->count());
+        foreach (array_slice($tickets, 0, $room) as $n => $photo) {
+            $mime = $photo['bytes'] !== '' ? ImageSanitizer::sniff($photo['bytes']) : null;
+            if (! $mime) {
+                continue;   // too large or not an image: the inspection is still recorded
+            }
+            $bytes = ImageSanitizer::reencode($photo['bytes'], $mime);
+            $ext = ImageSanitizer::MIMES[$mime];
+            $path = "shipments/{$shipment->id}/tickets/".Str::uuid().".{$ext}";
+            Storage::disk('local')->put($path, $bytes);
+            $shipment->documents()->create([
+                'kind' => 'signed_ticket', 'original_name' => 'Signed ticket '.($n + 1).' (field app).'.$ext, 'file_path' => $path,
+                'file_mime' => $mime, 'file_size' => strlen($bytes), 'uploaded_by' => $uploader,
+            ]);
+        }
     }
 
     /** Bug / feature / note from an administrator on the phone, into the development tracker (contract v7). */
@@ -802,6 +847,19 @@ class FieldSync
         if (! in_array($shipment->status, ['draft', 'pre_check_done'], true)) {
             return ['needs_review', "Shipment is {$shipment->status} and cannot be rescheduled.", null];
         }
+        // Same rule as on the shipping queue: without approval rights the move becomes a pending request.
+        if (ShipmentReschedule::needsApproval($user)) {
+            if ($p['ship_date'] === null) {
+                return ['rejected', 'Only a manager or admin can clear a ship date.', null];
+            }
+            try {
+                DB::transaction(fn () => app(ShipmentReschedule::class)->request(Shipment::whereKey($shipment->id)->lockForUpdate()->first(), $p['ship_date'], $user));
+            } catch (\Symfony\Component\HttpKernel\Exception\HttpException $e) {
+                return ['needs_review', $e->getMessage(), null];   // e.g. someone else's move is already pending
+            }
+
+            return ['ingested', null, ['shipment', $shipment->id]];
+        }
         $shipment->update(['ship_date' => $p['ship_date']]);
 
         return ['ingested', null, ['shipment', $shipment->id]];
@@ -847,19 +905,6 @@ class FieldSync
         return ['ingested', null, ['work_order', $wo->id]];
     }
 
-        // Same rule as on the shipping queue: without approval rights the move becomes a pending request.
-        if (ShipmentReschedule::needsApproval($user)) {
-            if ($p['ship_date'] === null) {
-                return ['rejected', 'Only a manager or admin can clear a ship date.', null];
-            }
-            try {
-                DB::transaction(fn () => app(ShipmentReschedule::class)->request(Shipment::whereKey($shipment->id)->lockForUpdate()->first(), $p['ship_date'], $user));
-            } catch (\Symfony\Component\HttpKernel\Exception\HttpException $e) {
-                return ['needs_review', $e->getMessage(), null];   // e.g. someone else's move is already pending
-            }
-
-            return ['ingested', null, ['shipment', $shipment->id]];
-        }
     private function ingestInspection(FieldAsset $asset, object $row, array $p, string $by, Carbon $at, Connection $remote): array
     {
         $v = Validator::make($p, [
