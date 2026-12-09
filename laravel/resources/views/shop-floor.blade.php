@@ -687,7 +687,8 @@ function elevBlock(e) {
 
   const allStages = e.stages || [];
   const stagesBtns = allStages.map(s => {
-    const who = s.completed_by_name || s.assigned_name || '';
+    // Only a completer is named as such; an assignee is labelled, not credited with the work.
+    const who = s.completed_by_name || (s.assigned_name ? `Assigned: ${s.assigned_name}` : '');
     const blocker = sfStageBlocker(s, allStages);
     const tip  = blocker
       ? `Blocked by “${blocker.name}” · hold for options`

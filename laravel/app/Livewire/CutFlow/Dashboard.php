@@ -1477,7 +1477,7 @@ class Dashboard extends Component
         $item->part()->decrement('qty_remaining');
 
         $part = $item->part()->first();
-        \App\Services\CutFlow\CutStepSync::afterPartCut($part);
+        \App\Services\CutFlow\CutStepSync::afterPartCut($part, $this->activeOperatorId());
 
         $entry = CutLogEntry::create([
             'uuid' => $item->pending_uuid ?? (string) Str::uuid(),

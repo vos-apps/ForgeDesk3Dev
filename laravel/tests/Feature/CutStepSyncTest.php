@@ -4,7 +4,9 @@ namespace Tests\Feature;
 
 use App\Models\BusinessJob;
 use App\Models\CutFlow\CutJob;
+use App\Models\CutFlow\CutLogEntry;
 use App\Models\CutFlow\Part;
+use App\Models\FdUser;
 use App\Models\FdWoElevation;
 use App\Models\FdWorkOrder;
 use App\Models\FdWoStage;
@@ -233,5 +235,30 @@ class CutStepSyncTest extends TestCase
         }
         $this->cut($p);
         $this->assertSame('complete', $this->cutStep($a)->status);
+    }
+
+    public function test_the_completed_cut_step_is_credited_to_whoever_cut_the_last_piece(): void
+    {
+        $sam = FdUser::create(['name' => 'Sam Saw', 'initials' => 'SS', 'role' => 'worker', 'active' => true]);
+        $pat = FdUser::create(['name' => 'Pat Cutter', 'initials' => 'PC', 'role' => 'worker', 'active' => true]);
+        $a = $this->elev('E1');
+        $b = $this->elev('E2');
+        $job = CutJob::create(['name' => 'wo', 'work_order_id' => $this->wo->id]);
+        $p = $this->part($job, 'E1');
+
+        $p->decrement('qty_remaining');
+        CutStepSync::afterPartCut($p->fresh(), $sam->id);
+        $this->assertNull($this->cutStep($a)->completed_by_id, 'not complete yet');
+        $p->decrement('qty_remaining');
+        CutStepSync::afterPartCut($p->fresh(), $pat->id);
+        $this->assertSame($pat->id, (int) $this->cutStep($a)->completed_by_id);
+
+        // A re-sync (no cut in hand, e.g. after linking) credits the operator on the latest cut-log entry.
+        $q = $this->part($job, 'E2', 1);
+        $q->update(['qty_remaining' => 0]);
+        CutLogEntry::create(['uuid' => (string) \Illuminate\Support\Str::uuid(), 'part_id' => $q->id, 'part_name' => $q->name, 'cut_job_id' => $job->id,
+            'operator_id' => $sam->id, 'operator_name' => $sam->name, 'phase' => 'E2', 'dimension_inches' => 10]);
+        CutStepSync::syncJob($job);
+        $this->assertSame($sam->id, (int) $this->cutStep($b)->completed_by_id);
     }
 }
