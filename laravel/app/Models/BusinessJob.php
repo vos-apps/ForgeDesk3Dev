@@ -148,7 +148,14 @@ class BusinessJob extends Model
     }
 
     /**
-     * Auto-sync job status based on open reservations and work orders
+     * Auto-sync job status from its reservations and work orders:
+     *  - completed once it has at least one of either, every reservation is fulfilled/cancelled and every
+     *    non-archived work order has been marked Complete (that status is gated on its elevations, steps
+     *    and stages all being done, so a work order with nothing on it yet still counts as open);
+     *  - back to active while anything is open again.
+     * Cancelled, on-hold and permanent jobs are never changed. Runs when a work order's status changes or
+     * it is archived, and when a reservation changes status or is deleted; `jobs:sync-status` re-runs it
+     * for every job.
      */
     public function syncAutoStatus(): void
     {
@@ -161,8 +168,7 @@ class BusinessJob extends Model
             ->whereNotIn('status', ['fulfilled', 'cancelled'])
             ->count();
 
-        $nonArchivedWOs = $this->workOrders()->where('archived', false)->with('elevations.stages')->get();
-        $openWorkOrders = $nonArchivedWOs->filter(fn ($wo) => ! $wo->isComplete())->count();
+        $openWorkOrders = $this->workOrders()->where('archived', false)->where('status', '!=', 'complete')->count();
 
         $totalItems = $this->jobReservations()->count() + $this->workOrders()->count();
 

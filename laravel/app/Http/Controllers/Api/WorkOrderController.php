@@ -357,6 +357,7 @@ class WorkOrderController extends Controller
             $wo->archived = true;
             $wo->save();
             $wo->syncConfigurationArchive();
+            $wo->businessJob?->syncAutoStatus();   // an archived WO no longer holds the job open
 
             return response()->json(['archived' => $id]);
         } catch (\Exception $e) {
