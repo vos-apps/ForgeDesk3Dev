@@ -1886,7 +1886,10 @@ async function fbLoadList() {
   const jobId = FB_SPLIT ? '' : document.getElementById('fb-list-job-filter').value;
   const qs = jobId ? `?business_job_id=${jobId}&archived=0` : '?archived=0';
   const data = await authenticatedFetch(`/door-frame-configurations${qs}`);
-  fbConfigs = data.configurations || [];
+  // Job number, then door tag, in natural order (D2 < D10, 1131A < 1131B); id breaks ties.
+  const nat = (x, y) => String(x || '').localeCompare(String(y || ''), undefined, { numeric: true, sensitivity: 'base' });
+  fbConfigs = (data.configurations || []).slice().sort((a, b) =>
+    nat(a.job_number, b.job_number) || nat(a.door_tags || a.scope_label, b.door_tags || b.scope_label) || (a.id - b.id));
   fbRenderList();
 }
 
