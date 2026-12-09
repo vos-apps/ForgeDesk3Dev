@@ -1014,6 +1014,8 @@ const API = (path, opts = {}) => fetch('/api/v1' + path, {
     ...opts,
     credentials: 'include',
     headers: {
+        // JSON, so a failed validation comes back as a 422 with errors, not a 302 to an HTML page
+        'Accept': 'application/json',
         'X-CSRF-TOKEN': document.querySelector('meta[name="csrf-token"]')?.content || '',
         ...(opts.headers || {}),
     },

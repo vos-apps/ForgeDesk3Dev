@@ -393,6 +393,7 @@ const API = (path, opts = {}) =>
     credentials: 'include',
     headers: {
       'Content-Type': 'application/json',
+      'Accept': 'application/json',
       'X-CSRF-TOKEN': document.querySelector('meta[name="csrf-token"]')?.content || '',
       // Proves the PIN sign-in happened on this device; the server only honours
       // a manager/admin gate override when this matches the fab_user_id sent.
