@@ -145,7 +145,6 @@ class PurchaseOrderController extends Controller
             ]);
 
             // Create PO items
-            $totalAmount = 0;
             foreach ($request->items as $itemData) {
                 $item = $po->items()->create([
                     'product_id' => $itemData['product_id'],
@@ -158,7 +157,6 @@ class PurchaseOrderController extends Controller
                     'cost_code' => $itemData['cost_code'] ?? null,
                 ]);
 
-                $totalAmount += $item->total_cost;
 
                 // Update product on_order_qty
                 $product = Product::find($itemData['product_id']);
@@ -166,9 +164,7 @@ class PurchaseOrderController extends Controller
                 $product->save();
             }
 
-            // Update PO total
-            $po->total_amount = $totalAmount;
-            $po->save();
+            $po->recalculateTotals();
 
             DB::commit();
 
@@ -233,6 +229,9 @@ class PurchaseOrderController extends Controller
             'contact_phone',
             'approver_id',
         ]));
+        if ($purchaseOrder->wasChanged('supplier_id')) {
+            $purchaseOrder->recalculateTotals();   // the new supplier's tax rate
+        }
 
         return response()->json([
             'message' => 'Purchase order updated successfully',
@@ -661,8 +660,7 @@ class PurchaseOrderController extends Controller
             $product->on_order_qty = ($product->on_order_qty ?? 0) + $request->quantity;
             $product->save();
 
-            $purchaseOrder->total_amount = $purchaseOrder->items()->sum('total_cost');
-            $purchaseOrder->save();
+            $purchaseOrder->recalculateTotals();
 
             DB::commit();
 
@@ -733,8 +731,7 @@ class PurchaseOrderController extends Controller
                 }
             }
 
-            $purchaseOrder->total_amount = $purchaseOrder->items()->sum('total_cost');
-            $purchaseOrder->save();
+            $purchaseOrder->recalculateTotals();
 
             DB::commit();
 
@@ -767,6 +764,8 @@ class PurchaseOrderController extends Controller
         $shipTo = $purchaseOrder->shipToLocation ?: $primary;
 
         $subtotal = $purchaseOrder->items->sum(fn ($i) => (float) $i->unit_cost * (int) $i->quantity_ordered);
+        $taxRate = (float) $purchaseOrder->tax_rate;
+        $tax = round($subtotal * $taxRate / 100, 2);
 
         // Embed the company logo as a data URI — dompdf can't reliably resolve
         // storage paths or remote URLs.
@@ -782,6 +781,8 @@ class PurchaseOrderController extends Controller
             'company' => $primary,
             'shipTo' => $shipTo,
             'subtotal' => $subtotal,
+            'taxRate' => $taxRate,
+            'tax' => $tax,
             'logo' => $logo,
         ]);
 
@@ -1175,8 +1176,7 @@ class PurchaseOrderController extends Controller
 
             $item->delete();
 
-            $purchaseOrder->total_amount = $purchaseOrder->items()->sum('total_cost');
-            $purchaseOrder->save();
+            $purchaseOrder->recalculateTotals();
 
             DB::commit();
 

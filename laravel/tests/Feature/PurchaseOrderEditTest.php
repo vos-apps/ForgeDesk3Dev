@@ -56,6 +56,36 @@ class PurchaseOrderEditTest extends TestCase
         return [$po, $item];
     }
 
+    public function test_the_suppliers_sales_tax_is_added_to_the_po_total(): void
+    {
+        $this->putJson("/api/v1/suppliers/{$this->supplier->id}", ['name' => 'Acme', 'tax_rate' => 6])->assertOk();
+        $this->assertEquals(6, $this->supplier->fresh()->tax_rate);
+
+        [$po, $item] = $this->poWithItem('draft', 4, 2.5);   // $10.00 of lines
+        $this->postJson("/api/v1/purchase-orders/{$po->id}/items", ['product_id' => $this->product->id, 'quantity' => 2, 'unit_cost' => 5])->assertCreated();
+        $po->refresh();
+        $this->assertEquals(6, $po->tax_rate);
+        $this->assertEquals(1.20, $po->tax_amount);
+        $this->assertEquals(21.20, $po->total_amount);
+
+        // Switching to a supplier without tax drops it.
+        $other = Supplier::create(['name' => 'No Tax Co']);
+        $this->putJson("/api/v1/purchase-orders/{$po->id}", ['supplier_id' => $other->id])->assertOk();
+        $this->assertEquals(20.00, $po->fresh()->total_amount);
+
+        // Once approved, a later change to the supplier's rate leaves the PO alone.
+        $po->refresh()->update(['supplier_id' => $this->supplier->id]);
+        $po->recalculateTotals();
+        $po->update(['status' => 'approved']);
+        $this->supplier->update(['tax_rate' => 8]);
+        $po->fresh()->recalculateTotals();
+        $this->assertEquals(21.20, $po->fresh()->total_amount);
+
+        // A blank rate means no tax.
+        $this->putJson("/api/v1/suppliers/{$this->supplier->id}", ['name' => 'Acme', 'tax_rate' => null])->assertOk();
+        $this->assertEquals(0, $this->supplier->fresh()->tax_rate);
+    }
+
     public function test_submitted_po_header_addresses_and_shipping_are_editable(): void
     {
         $ship = CompanyLocation::create(['name' => 'Dock 9', 'is_primary' => false]);

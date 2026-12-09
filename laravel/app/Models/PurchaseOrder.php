@@ -18,6 +18,8 @@ class PurchaseOrder extends Model
         'expected_date',
         'received_date',
         'total_amount',
+        'tax_rate',
+        'tax_amount',
         'notes',
         'ship_to',
         'ship_to_location_id',
@@ -37,6 +39,8 @@ class PurchaseOrder extends Model
         'expected_date' => 'date',
         'received_date' => 'date',
         'total_amount' => 'decimal:2',
+        'tax_rate' => 'decimal:3',
+        'tax_amount' => 'decimal:2',
         'approved_at' => 'datetime',
     ];
 
@@ -92,6 +96,21 @@ class PurchaseOrder extends Model
     public function getTotalOrderedAttribute()
     {
         return $this->items()->sum('quantity_ordered');
+    }
+
+    /**
+     * Lines + the supplier's sales tax. While the PO can still be edited it follows the supplier's current rate;
+     * once approved the rate it was approved at stays.
+     */
+    public function recalculateTotals(): void
+    {
+        if (in_array($this->status, ['draft', 'submitted'], true)) {
+            $this->tax_rate = (float) (Supplier::whereKey($this->supplier_id)->value('tax_rate') ?? 0);
+        }
+        $subtotal = round((float) $this->items()->sum('total_cost'), 2);
+        $this->tax_amount = round($subtotal * (float) $this->tax_rate / 100, 2);
+        $this->total_amount = $subtotal + (float) $this->tax_amount;
+        $this->save();
     }
 
     public function getReceiveProgressAttribute()

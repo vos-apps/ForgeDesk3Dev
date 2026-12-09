@@ -855,7 +855,12 @@ function updatePOTotal() {
     }
   });
 
-  document.getElementById('poTotalAmount').textContent = formatCurrency(total);
+  // The supplier's sales tax is added when the PO is saved; show it here too.
+  const supplier = allSuppliers.find(x => String(x.id) === document.getElementById('poSupplier').value);
+  const rate = parseFloat(supplier?.tax_rate) || 0;
+  const tax = Math.round(total * rate) / 100;
+  document.getElementById('poTotalAmount').innerHTML = formatCurrency(total + tax)
+    + (rate ? `<div class="small text-muted fw-normal">incl. ${formatCurrency(tax)} tax (${rate}%)</div>` : '');
 }
 
 // Save purchase order
@@ -930,6 +935,10 @@ async function viewPODetails(poId) {
     document.getElementById('viewPOExpectedDate').textContent = po.expected_date ? formatDate(po.expected_date) : '-';
     document.getElementById('viewPOStatus').innerHTML = getStatusBadge(po.status);
     document.getElementById('viewPOTotal').textContent = formatCurrency(po.total_amount);
+    if (parseFloat(po.tax_amount)) {
+      document.getElementById('viewPOTotal').insertAdjacentHTML('beforeend',
+        `<div class="small text-muted fw-normal">incl. ${formatCurrency(po.tax_amount)} tax (${parseFloat(po.tax_rate)}%)</div>`);
+    }
     document.getElementById('viewPOCreator').textContent = po.creator ? po.creator.name : '-';
     document.getElementById('viewPOApprover').textContent = po.approver ? po.approver.name : '-';
     document.getElementById('viewPOAssignedApprover').textContent = po.assigned_approver ? po.assigned_approver.name : '-';

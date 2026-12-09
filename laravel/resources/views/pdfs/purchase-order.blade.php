@@ -309,9 +309,15 @@ Buyer contact: {{ trim(($po->contact_name ?? '') . '  ' . ($po->contact_phone ??
                     <td class="label">Subtotal:</td>
                     <td class="val">{{ number_format($subtotal, 2) }}</td>
                 </tr>
+                @if ($taxRate > 0)
+                <tr>
+                    <td class="label">Sales Tax ({{ rtrim(rtrim(number_format($taxRate, 3), '0'), '.') }}%):</td>
+                    <td class="val">{{ number_format($tax, 2) }}</td>
+                </tr>
+                @endif
                 <tr class="grand">
                     <td class="label">Total Order</td>
-                    <td class="val">{{ number_format($subtotal, 2) }}</td>
+                    <td class="val">{{ number_format($subtotal + $tax, 2) }}</td>
                 </tr>
             </table>
         </td>
