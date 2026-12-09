@@ -401,7 +401,8 @@
         <button class="btn btn-sm" onclick="splitShipment()" ${rows.length ? '' : 'disabled'}><i class="ti ti-arrows-split me-1"></i>Split into another trip</button>` : ''}
         ${canFlagElevs() ? `<button class="btn btn-sm" onclick="previouslyDelivered()"><i class="ti ti-truck-delivery me-1"></i>Previously delivered…</button>` : ''}</div></div>
       <div class="table-responsive"><table class="table card-table table-vcenter"><thead><tr><th>Elevation</th><th>Type</th><th>Qty</th><th>Delivery</th><th></th></tr></thead><tbody>
-      ${rows.map(e => `<tr><td class="fw-bold">${esc(e.tag || '#' + e.id)}</td><td>${esc(e.type || '—')}</td><td>${e.quantity ?? ''}</td>
+      ${rows.map(e => `<tr><td class="fw-bold">${esc(e.tag || '#' + e.id)}</td><td>${esc(e.type || '—')}</td>
+        <td>${e.ship_quantity != null ? `<span class="fw-bold text-warning">${e.ship_quantity}</span> <span class="text-muted">of ${e.quantity}</span>` : (e.quantity ?? '')}</td>
         <td>${e.partial ? flBadge('Partial', 'warning') + `<div class="small text-muted">${esc(e.partial_note || '')}</div>` : '<span class="text-muted">Complete</span>'}
           ${(e.outstanding || []).map(o => `<div class="small text-warning"><i class="ti ti-corner-down-right me-1"></i>Delivered as part of ${esc(o.number)}${o.note ? ` <span class="text-muted">(${esc(o.note)})</span>` : ''}</div>`).join('')}</td>
         <td class="text-end">${canFlagElevs() ? `<button class="btn btn-sm" data-permission="shipments.manage" onclick="flagElevation(${e.id})">${e.partial ? 'Edit partial' : 'Mark partial'}</button>` : ''}</td></tr>`).join('')
@@ -471,12 +472,23 @@
 
   function flagElevation(id) {
     const e = S.elevations.find(x => x.id === id);
+    const total = Math.max(1, +e.quantity || 1);
+    const qtyField = total > 1
+      ? `<div class="col-sm-5"><label class="form-label">Quantity on this trip</label>
+          <div class="input-group"><input type="number" class="form-control" name="ship_quantity" min="1" max="${total}" step="1" value="${e.ship_quantity ?? total}">
+          <span class="input-group-text">of ${total}</span></div>
+          <div class="form-hint">Fewer than ${total} marks it partial; the rest goes on the next trip.</div></div>`
+      : '';
     flModal((e.tag || '#' + id) + ': partial delivery',
-      `<div class="col-12"><label class="form-check"><input type="checkbox" class="form-check-input" name="partial" ${e.partial ? 'checked' : ''}><span class="form-check-label">Partially delivered</span></label></div>` +
+      qtyField +
+      `<div class="col-12"><label class="form-check"><input type="checkbox" class="form-check-input" name="partial" ${e.partial ? 'checked' : ''}><span class="form-check-label">Partially delivered</span></label>
+        <div class="form-hint">Also for part of every unit, e.g. bottoms only. Say what is still outstanding below.</div></div>` +
       flText('partial_note', 'What was delivered, and what is still outstanding', e.partial_note || '', 3),
       async f => {
         const d = flFormData(f);
-        await flApi(`/shipments/${SHIPMENT_ID}/elevations/${id}`, 'PATCH', { partial: !!d.partial, partial_note: d.partial_note }); load();
+        const body = { partial: !!d.partial, partial_note: d.partial_note };
+        if (total > 1) body.quantity = Math.min(total, Math.max(1, parseInt(d.ship_quantity, 10) || total));
+        await flApi(`/shipments/${SHIPMENT_ID}/elevations/${id}`, 'PATCH', body); load();
       });
   }
 

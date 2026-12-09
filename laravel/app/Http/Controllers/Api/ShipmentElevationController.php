@@ -97,22 +97,40 @@ class ShipmentElevationController extends Controller
         return response()->json($this->payload($shipment->fresh()));
     }
 
-    /** Partial-delivery tag + note on one elevation of this shipment (editable until the delivery is verified). */
+    /**
+     * Quantity on this trip, partial-delivery tag and note for one elevation of this shipment (editable until the
+     * delivery is verified). Fewer units than the elevation has makes it partial: the rest is still owed.
+     */
     public function flag(Request $request, int $id, int $elevationId)
     {
         $shipment = Shipment::findOrFail($id);
         if (in_array($shipment->status, ['cancelled', 'delivered', 'delivered_issues'], true)) {
             return response()->json(['message' => 'This shipment is closed.'], 422);
         }
-        $data = $request->validate(['partial' => 'required|boolean', 'partial_note' => 'nullable|string|max:1000']);
-        if (! $shipment->elevations()->where('fd_wo_elevations.id', $elevationId)->exists()) {
+        $data = $request->validate(['partial' => 'required|boolean', 'partial_note' => 'nullable|string|max:1000', 'quantity' => 'sometimes|nullable|integer|min:1']);
+        $elevation = $shipment->elevations()->where('fd_wo_elevations.id', $elevationId)->first();
+        if (! $elevation) {
             return response()->json(['message' => 'That elevation is not on this shipment.'], 404);
         }
-        if ($data['partial'] && blank($data['partial_note'] ?? null)) {
+        $total = max(1, (int) $elevation->quantity);
+        $qty = array_key_exists('quantity', $data) ? $data['quantity'] : $elevation->pivot->quantity;
+        if ($qty !== null && $qty > $total) {
+            return response()->json(['message' => "This elevation has {$total} unit(s); at most {$total} can ship."], 422);
+        }
+        if ($qty === $total) {
+            $qty = null;   // all of them
+        }
+        $note = trim((string) ($data['partial_note'] ?? ''));
+        // Short on units: partial by definition, with a note saying how many unless one was given.
+        $partial = $data['partial'] || $qty !== null;
+        if ($qty !== null && $note === '') {
+            $note = "{$qty} of {$total} shipped";
+        }
+        if ($partial && $note === '') {
             return response()->json(['message' => 'Add a note saying what was delivered and what is still outstanding.'], 422);
         }
         $shipment->elevations()->updateExistingPivot($elevationId, [
-            'partial' => $data['partial'], 'partial_note' => $data['partial'] ? trim($data['partial_note']) : null,
+            'quantity' => $qty, 'partial' => $partial, 'partial_note' => $partial ? $note : null,
         ]);
         // Already received: the outstanding part needs a later trip, so queue it on one right away.
         if (in_array($shipment->status, [...Svc::RECEIVED, 'shipped'], true)) {
@@ -211,6 +229,7 @@ class ShipmentElevationController extends Controller
                         'quantity' => $e->quantity, 'state' => $st['state'], 'partial_history' => $st['partial_history'],
                         'outstanding' => collect($st['outstanding'])->reject(fn ($o) => $o['id'] === $shipment->id)->values()->all(), 'previously_delivered' => $st['previously_delivered'],
                         'on_this' => $onThis->has($e->id),
+                        'ship_quantity' => $onThis->get($e->id)?->pivot->quantity,
                         'partial' => (bool) $onThis->get($e->id)?->pivot->partial, 'partial_note' => $onThis->get($e->id)?->pivot->partial_note,
                         'other_shipments' => collect($st['shipments'])->reject(fn ($x) => $x['id'] === $shipment->id)->values(),
                     ];

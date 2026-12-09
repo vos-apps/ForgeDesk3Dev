@@ -516,6 +516,40 @@ class ShipmentFlowTest extends TestCase
         $this->assertSame(2, Shipment::where('work_order_id', $wo->id)->count(), 'no third trip was opened');
     }
 
+    public function test_shipping_some_units_of_an_elevation_makes_it_partial_and_the_rest_rides_next(): void
+    {
+        $this->admin();
+        $wo = $this->wo();
+        $e = $this->elev($wo, 'E1');
+        $e->update(['quantity' => 5]);
+        $s = Shipment::where('work_order_id', $wo->id)->first();
+        $svc = app(\App\Services\Shipping\WorkOrderShipmentService::class);
+        $url = "/api/v1/shipments/{$s->id}/elevations/{$e->id}";
+
+        $this->patchJson($url, ['partial' => false, 'quantity' => 6])->assertStatus(422);
+        // 3 of 5, no note: partial, with the count as the note
+        $this->patchJson($url, ['partial' => false, 'quantity' => 3])->assertOk();
+        $pivot = $s->elevations()->first()->pivot;
+        $this->assertSame(3, (int) $pivot->quantity);
+        $this->assertTrue((bool) $pivot->partial);
+        $this->assertSame('3 of 5 shipped', $pivot->partial_note);
+        $row = collect($this->getJson("/api/v1/shipments/{$s->id}")->json('elevations'))->firstWhere('id', $e->id);
+        $this->assertSame(3, $row['ship_quantity']);
+
+        // all units back: not partial unless ticked (e.g. bottoms only)
+        $this->patchJson($url, ['partial' => false, 'quantity' => 5])->assertOk();
+        $this->assertNull($s->elevations()->first()->pivot->quantity);
+        $this->assertFalse((bool) $s->elevations()->first()->pivot->partial);
+        $this->patchJson($url, ['partial' => true, 'partial_note' => 'Bottoms only'])->assertOk();
+        $this->assertNull($s->elevations()->first()->pivot->quantity);
+
+        // received with 3 of 5: the next trip is pre-filled with the 2 still owed
+        $this->patchJson($url, ['partial' => false, 'quantity' => 3, 'partial_note' => ''])->assertOk();
+        $s->update(['status' => 'awaiting_verification']);
+        $target = $svc->carryOverPartials($s->fresh());
+        $this->assertSame(2, (int) $target->elevations()->first()->pivot->quantity);
+    }
+
     public function test_partial_on_a_shipped_truck_can_be_added_to_another_shipment(): void
     {
         $this->admin();

@@ -61,7 +61,7 @@ class FdWoElevation extends Model
     public function shipments(): \Illuminate\Database\Eloquent\Relations\BelongsToMany
     {
         return $this->belongsToMany(Shipment::class, 'shipment_elevations', 'elevation_id', 'shipment_id')
-            ->withPivot(['partial', 'partial_note'])->withTimestamps();
+            ->withPivot(['quantity', 'partial', 'partial_note'])->withTimestamps();
     }
 
     /**

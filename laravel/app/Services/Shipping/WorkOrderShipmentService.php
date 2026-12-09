@@ -109,7 +109,7 @@ class WorkOrderShipmentService
             DB::table('shipment_elevations')->where('id', $r->id)->delete();
             DB::table('shipment_elevations')->updateOrInsert(
                 ['shipment_id' => $to->id, 'elevation_id' => $r->elevation_id],
-                ['partial' => false, 'partial_note' => null, 'created_at' => now(), 'updated_at' => now()],
+                ['quantity' => $r->quantity, 'partial' => false, 'partial_note' => null, 'created_at' => now(), 'updated_at' => now()],
             );
         }
     }
@@ -222,14 +222,40 @@ class WorkOrderShipmentService
             ? Shipment::where('work_order_id', $source->work_order_id)->whereIn('status', self::EDITABLE)->where('id', '!=', $source->id)->orderBy('id')->first()
             : null;
         $target ??= $this->split($source, [], $userId);
+        $owed = $this->unitsOwed($need->all());
         foreach ($need as $id) {
             DB::table('shipment_elevations')->updateOrInsert(
                 ['shipment_id' => $target->id, 'elevation_id' => $id],
-                ['partial' => false, 'partial_note' => null, 'created_at' => now(), 'updated_at' => now()],
+                ['quantity' => $owed[$id] ?? null, 'partial' => false, 'partial_note' => null, 'created_at' => now(), 'updated_at' => now()],
             );
         }
 
         return $target;
+    }
+
+    /**
+     * Units of each elevation not yet carried by a received (or on-the-road) trip, when every such trip recorded a
+     * quantity; null when unknown (a trip without one is taken to have carried them all, partially).
+     *
+     * @param  int[]  $elevationIds
+     * @return array<int, int|null>
+     */
+    public function unitsOwed(array $elevationIds): array
+    {
+        $totals = DB::table('fd_wo_elevations')->whereIn('id', $elevationIds)->pluck('quantity', 'id');
+        $trips = DB::table('shipment_elevations as se')->join('shipments as s', 's.id', '=', 'se.shipment_id')
+            ->whereIn('se.elevation_id', $elevationIds)->whereNull('s.deleted_at')->whereIn('s.status', ['shipped', ...self::RECEIVED])
+            ->get(['se.elevation_id', 'se.quantity'])->groupBy('elevation_id');
+        $out = [];
+        foreach ($elevationIds as $id) {
+            $rows = $trips->get($id, collect());
+            $total = max(1, (int) ($totals[$id] ?? 1));
+            $out[$id] = $rows->isEmpty() || $rows->contains(fn ($r) => $r->quantity === null)
+                ? null
+                : (($left = $total - (int) $rows->sum('quantity')) > 0 && $left < $total ? $left : null);
+        }
+
+        return $out;
     }
 
     /**

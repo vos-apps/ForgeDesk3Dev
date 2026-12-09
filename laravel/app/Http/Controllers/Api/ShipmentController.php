@@ -676,7 +676,7 @@ class ShipmentController extends Controller
         return $shipment->toArray() + [
             'trip' => $svc->tripLabels(collect([$shipment]))[$shipment->id] ?? null,
             'elevations' => $elevs->map(fn ($e) => ['id' => $e->id, 'tag' => $e->elevation_tag, 'type' => $e->elevationType?->name, 'quantity' => $e->quantity,
-                'partial' => (bool) $e->pivot->partial, 'partial_note' => $e->pivot->partial_note,
+                'ship_quantity' => $e->pivot->quantity, 'partial' => (bool) $e->pivot->partial, 'partial_note' => $e->pivot->partial_note,
                 // Earlier trips' "what's still outstanding" notes (excluding this shipment's own).
                 'outstanding' => collect($states[$e->id]['outstanding'])->reject(fn ($o) => $o['number'] === $shipment->shipment_number)->values()->all()])->values(),
             'pre_checklist' => $this->inspections->checklist($shipment, 'pre'),

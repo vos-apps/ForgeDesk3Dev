@@ -74,7 +74,7 @@ class Shipment extends Model
     public function elevations()
     {
         return $this->belongsToMany(FdWoElevation::class, 'shipment_elevations', 'shipment_id', 'elevation_id')
-            ->withPivot(['partial', 'partial_note'])->withTimestamps()->orderBy('fd_wo_elevations.id');
+            ->withPivot(['quantity', 'partial', 'partial_note'])->withTimestamps()->orderBy('fd_wo_elevations.id');
     }
 
     public function pickupLocation()
