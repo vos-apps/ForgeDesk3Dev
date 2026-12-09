@@ -1,6 +1,6 @@
 'use strict';
 // App-shell cache only. Data (assets, checklists, the outbox) lives in IndexedDB, managed by app.js.
-const CACHE = 'field-shell-v22';
+const CACHE = 'field-shell-v23';
 const SHELL = ['/', '/style.css', '/app.js', '/vendor/jsqr.js', '/manifest.webmanifest', '/icons/icon-192.png', '/icons/icon-512.png', '/icons/apple-touch-icon.png'];
 
 const withTimeout = (p, ms) => new Promise((resolve, reject) => {

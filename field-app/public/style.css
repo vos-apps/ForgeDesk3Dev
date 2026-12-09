@@ -59,7 +59,8 @@ svg.i { width: 1.35em; height: 1.35em; flex: none; fill: none; stroke: currentCo
 
 /* ---- forms ---- */
 label { display: block; font-weight: 600; font-size: .92rem; margin: 14px 0 5px; }
-input, select, textarea {
+/* Text-style fields only: appearance:none on a checkbox hides its tick, so a tapped box looked unselected. */
+input:where(:not([type=checkbox], [type=radio])), select, textarea {
   width: 100%; font: inherit; color: var(--text); background: var(--card-2);
   border: 1px solid var(--line); border-radius: var(--radius-sm); padding: 12px 14px; min-height: 50px;
   appearance: none; -webkit-appearance: none;
@@ -220,7 +221,7 @@ button:focus-visible, a:focus-visible { outline: 3px solid color-mix(in srgb, va
 .chips .chip button { all: unset; cursor: pointer; padding: 0 5px; font-size: 1.15rem; line-height: 1; }
 .list.pick { margin-top: 8px; max-height: 240px; overflow: auto; }
 .chk { display: flex; align-items: center; gap: 12px; font-weight: 500; margin: 0; padding: 8px 2px; min-height: 48px; }
-.chk input { width: 24px; height: 24px; min-height: 0; flex: none; accent-color: var(--brand); }
+.chk input { width: 24px; height: 24px; min-height: 0; margin: 0; flex: none; accent-color: var(--brand); }
 .loadrow { display: flex; align-items: center; gap: 10px; border-bottom: 1px solid var(--line); }
 .loadrow:last-child { border-bottom: 0; }
 .loadrow .chk { flex: 1; }
