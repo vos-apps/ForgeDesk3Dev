@@ -23,6 +23,10 @@
 .sq-card.st-delivered { border-left-color:var(--tblr-success); }
 .sq-card.st-delivered_issues { border-left-color:var(--tblr-danger); }
 .sq-card.late { background:var(--tblr-danger-lt); }
+/* Collected by the customer or another carrier: not our truck, so it reads differently at a glance. */
+.sq-card.pickup { border-style:dashed; border-left-style:solid; border-left-color:var(--tblr-teal); background:var(--tblr-teal-lt); }
+.sq-card.pickup .sq-pickup { color:var(--tblr-teal); font-weight:600; }
+.sq-card.late.pickup { background:var(--tblr-danger-lt); }
 .sq-card strong, .sq-card small { display:block; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 .sq-card small { color:var(--tblr-secondary-color); }
 .sq-card.req { border-style:dashed; border-left-style:dashed; border-left-color:var(--tblr-yellow); background:var(--tblr-yellow-lt); cursor:context-menu; }
@@ -115,13 +119,16 @@ function sqCard(r, late) {
   const inDay = r.ship_date && !late;
   const draggable = sqNeedsApproval() ? (r.movable && (!move || move.mine)) || (inDay && sqCanMove()) : (r.movable || inDay) && sqCanMove();
   // Only here when the requested date is off screen; otherwise the pending card on that date stands in for this one.
-  return `<a class="sq-card st-${r.status}${late ? ' late' : ''}${move ? ' req' : ''}" data-id="${r.id}" href="/shipments/${r.id}" ${draggable ? sqDragAttrs(r.id) : ''}${move ? ` oncontextmenu="sqReqMenu(event, ${move.id})"` : ''}
+  const pickup = r.pickup_by_others || r.status === 'picked_up';
+  return `<a class="sq-card st-${r.status}${pickup ? ' pickup' : ''}${late ? ' late' : ''}${move ? ' req' : ''}" data-id="${r.id}" href="/shipments/${r.id}" ${draggable ? sqDragAttrs(r.id) : ''}${move ? ` oncontextmenu="sqReqMenu(event, ${move.id})"` : ''}
       title="${esc(r.jobs.map(j => j.job_name).concat(r.custom_jobs || []).join(', '))} — ${esc(r.destination || '')}">
     <strong>${esc(r.shipment_number)}${r.trip ? ' · ' + esc(r.trip) : ''} <span class="float-end">${checks}</span></strong>
     <small>${esc((r.jobs.length || (r.custom_jobs||[]).length) ? r.jobs.map(j => j.job_name).concat(r.custom_jobs || []).join(', ') : 'No job')}</small>
     ${r.work_orders.length ? `<small title="${esc(r.work_orders.join(', '))}">${esc(r.work_orders.join(', '))}</small>` : ''}
     <small>${r.loads.map(l => esc(l.type.name)).join(', ')}${r.destination ? ' · ' + esc(r.destination) : ''}</small>
-    <small>${shStatusText(r.status)}</small>${move ? `<small class="fw-bold"><i class="ti ti-hourglass-high me-1"></i>Move to ${esc(sqShortDate(move.requested_date))} pending</small>` : ''}</a>`;
+    ${pickup
+      ? `<small class="sq-pickup"><i class="ti ti-building-store me-1"></i>${r.status === 'picked_up' ? 'Picked up' + (r.picked_up_by ? ' by ' + esc(r.picked_up_by) : ' by others') : 'Pickup by others' + (r.picked_up_by ? ': ' + esc(r.picked_up_by) : '')}</small>`
+      : `<small>${shStatusText(r.status)}</small>`}${move ? `<small class="fw-bold"><i class="ti ti-hourglass-high me-1"></i>Move to ${esc(sqShortDate(move.requested_date))} pending</small>` : ''}</a>`;
 }
 const sqDragAttrs = id => `draggable="true" ondragstart="sqDragStart(event, ${id})" ondragend="sqDragEnd(event)"`;
 const sqShortDate = d => d ? parseYmd(d).toLocaleDateString([], { month: 'short', day: 'numeric' }) : 'not scheduled';
