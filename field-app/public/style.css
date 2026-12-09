@@ -243,6 +243,17 @@ button:focus-visible, a:focus-visible { outline: 3px solid color-mix(in srgb, va
 /* Pre-Trip / Post-Trip steps on a shipment card */
 .steps .step + .step { margin-top: 14px; padding-top: 14px; border-top: 1px solid rgba(128, 128, 128, .25); }
 .steps .btn:disabled { opacity: .45; }
+/* A submitted Pre-Trip / Post-Trip: unmistakably done, with where its upload is. */
+.sent-box { display: flex; gap: 12px; align-items: flex-start; margin-top: 10px; padding: 14px; border-radius: var(--radius-sm);
+  background: var(--ok-bg); color: var(--text); border: 1.5px solid var(--ok); }
+.sent-box strong { color: var(--ok); font-size: 1.02rem; }
+.sent-box .small { margin-top: 3px; }
+.sent-check { flex: none; display: grid; place-items: center; width: 36px; height: 36px; border-radius: 50%; background: var(--ok); color: #fff; }
+.sent-check .i { width: 22px; height: 22px; }
+.sent-spin { display: inline-block; width: .8em; height: .8em; margin-right: 6px; vertical-align: -1px; border: 2px solid var(--ok); border-right-color: transparent; border-radius: 50%; animation: spin .8s linear infinite; }
+.sent-box.flash { animation: sentflash 1.2s ease-out; }
+@keyframes sentflash { 0% { transform: scale(.96); box-shadow: 0 0 0 0 color-mix(in srgb, var(--ok) 55%, transparent); } 60% { transform: scale(1); box-shadow: 0 0 0 12px transparent; } }
+@media (prefers-reduced-motion: reduce) { .sent-box.flash, .sent-spin { animation: none; } }
 
 /* Elevations on a shipment card, folded away until tapped */
 .elevs > summary { display: flex; align-items: center; gap: 10px; min-height: 52px; padding: 0 16px; cursor: pointer; list-style: none; }

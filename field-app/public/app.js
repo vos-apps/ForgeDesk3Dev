@@ -310,6 +310,11 @@ async function flush() {
           submitted_at: rec.submitted_at, payload: rec.payload, photos: rec.photos,
         } });
         await db.remove(rec.submission_uuid);
+        // Until the next refresh lists it, the phone would otherwise forget this was sent (it has left the
+        // outbox but isn't in `recent` yet), and the Pre-Trip / Post-Trip would offer itself again.
+        state.recent = [{ submission_uuid: rec.submission_uuid, kind: rec.kind, asset_number: rec.asset_number, submitted_at: rec.submitted_at, processed: false },
+          ...(state.recent || []).filter((r) => r.submission_uuid !== rec.submission_uuid)];
+        await saveSnapshot();
         state.online = true;
       } catch (e) {
         if (e instanceof ApiError && e.status === 401) { state.needLogin = true; break; }
@@ -545,7 +550,8 @@ function dueDeliveries() {
 }
 
 /** The only two badges under Deliveries: which inspection the trip is up to. */
-const tripChip = (s) => (s === 'shipped' ? '<span class="chip warn">Post-Trip</span>' : '<span class="chip">Pre-Trip</span>');
+const tripChip = (s, sh) => (s === 'shipped' ? '<span class="chip warn">Post-Trip</span>'
+  : sh && preTripState(sh) === 'waiting' ? `<span class="chip ok">${icon('check')} Pre-Trip sent</span>` : '<span class="chip">Pre-Trip</span>');
 
 /** Which list a shipment was opened from, so its card goes back there and keeps that list's badge. */
 const cameFromDeliveries = () => sessionStorage.getItem('shipList') === 'post';
@@ -574,6 +580,39 @@ function postTripState(sh) {
   return sh.status === 'shipped' ? 'todo' : 'locked';
 }
 
+/**
+ * Where this phone's latest send of `kind` for a shipment is: null if none, else
+ * { stage: 'queued' (still on the phone) | 'uploaded' (field server has it) | 'received' (ForgeDesk took it in), at }.
+ */
+function sendStatus(kind, number) {
+  const mine = [...state.outbox, ...state.recent].filter((r) => r.kind === kind && r.asset_number === number && r.status !== 'failed')
+    .sort((a, b) => new Date(b.submitted_at) - new Date(a.submitted_at));
+  const r = mine[0];
+  if (!r) return null;
+  const queued = state.outbox.some((o) => o.submission_uuid === r.submission_uuid);
+  return { stage: queued ? 'queued' : r.processed ? 'received' : 'uploaded', at: r.submitted_at };
+}
+
+/** Set by a just-submitted check so the card it returns to flashes its "submitted" panel once. */
+let justSent = null;
+
+/** The big green "submitted" panel shown in place of a step's button while its send works its way to the office. */
+function sentPanel(title, kind, number) {
+  const st = sendStatus(kind, number);
+  const when = st?.at ? new Date(st.at).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' }) : '';
+  const where = !st ? 'Sent.'
+    : st.stage === 'queued' ? (state.online ? 'Saved on this phone. Uploading now…' : 'Saved on this phone. It uploads by itself when you’re back online.')
+    : st.stage === 'uploaded' ? 'Uploaded. Waiting for the office system to confirm.'
+    : 'The office has it. This card updates on its own.';
+  const flash = justSent === `${kind}:${number}`;
+  if (flash) justSent = null;
+  return `<div class="sent-box${flash ? ' flash' : ''}" role="status">
+    <span class="sent-check">${icon('check')}</span>
+    <div class="grow"><strong>${esc(title)} submitted${when ? ` at ${esc(when)}` : ''}</strong>
+      <div class="small">${st?.stage === 'queued' && state.online ? '<span class="sent-spin" aria-hidden="true"></span>' : ''}${esc(where)}</div>
+      <div class="small muted">No need to do it again.</div></div></div>`;
+}
+
 /** "by Sam · Dec 1, 7:42 AM" for the recorded pre-trip, or ''. */
 const preTripBy = (sh) => (sh.pre_trip ? [sh.pre_trip.by ? `by ${sh.pre_trip.by}` : '', sh.pre_trip.at
   ? new Date(sh.pre_trip.at).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : ''].filter(Boolean).join(' · ') : '');
@@ -595,7 +634,7 @@ function tripStepsHtml(sh) {
     preHtml = step('Pre-Trip', chip('Complete', 'ok'), [preTripBy(sh), ready && shipSent ? 'Marked shipped. Waiting for the office system to confirm.' : ''].filter(Boolean).join('. '),
       ready && !shipSent && canManage() ? '<button class="btn primary" type="button" style="margin-top:10px" id="ship">Mark shipped</button>' : '');
   } else if (pre === 'waiting') {
-    preHtml = step('Pre-Trip', chip('Sent', 'warn'), 'Waiting for the office system to confirm. This card updates on its own.', '');
+    preHtml = step('Pre-Trip', chip('Submitted', 'ok'), '', sentPanel('Pre-Trip', 'shipment_precheck', sh.shipment_number));
   } else if (!sh.pre_checklist?.length) {
     preHtml = step('Pre-Trip', chip('Not set up', 'warn'), 'No Pre-Trip questions apply to this shipment. Contact the office.', '');
   } else {
@@ -606,7 +645,10 @@ function tripStepsHtml(sh) {
 
   let postHtml;
   if (post === 'done') {
-    postHtml = step('Post-Trip', chip('Complete', 'ok'), 'Sent. The office will verify the delivery.', '');
+    const st = sendStatus('shipment_inspection', sh.shipment_number);
+    postHtml = st && st.stage !== 'received'
+      ? step('Post-Trip', chip('Submitted', 'ok'), '', sentPanel('Post-Trip', 'shipment_inspection', sh.shipment_number))
+      : step('Post-Trip', chip('Complete', 'ok'), 'Sent. The office will verify the delivery.', '');
   } else if (post === 'locked') {
     postHtml = step('Post-Trip', chip('Locked'), pre === 'done' ? 'Available once the shipment is marked shipped.' : 'Available after the Pre-Trip is complete.',
       button('Start Post-Trip', '', false));
@@ -714,7 +756,7 @@ function viewDeliveries() {
   const list = dueDeliveries();             // already oldest ship date first
   const late = list.filter((sh) => sh.ship_date && sh.ship_date < today);
   const current = list.filter((sh) => !late.includes(sh));
-  const section = (title, rows, cls = '') => (rows.length ? `<div class="card flush"><h2 class="${cls}" style="padding-top:12px;margin:0">${title}</h2><ul class="list">${rows.map((sh) => shipRow(sh, tripChip(sh.status))).join('')}</ul></div>` : '');
+  const section = (title, rows, cls = '') => (rows.length ? `<div class="card flush"><h2 class="${cls}" style="padding-top:12px;margin:0">${title}</h2><ul class="list">${rows.map((sh) => shipRow(sh, tripChip(sh.status, sh))).join('')}</ul></div>` : '');
   $app.innerHTML = `
     ${topbar('Deliveries', '', newShipmentButton(), list.length ? `${list.length} open` : '')}${statusBanner()}
     ${section('Past due', late, 'late')}
@@ -1086,8 +1128,17 @@ function viewShipmentCheck(number, phase) {
     const notes = document.getElementById('n').value.trim();
     const failed = answers.some((a) => a.value === 'fail');
     document.querySelectorAll('button[type=submit]').forEach((b) => { b.disabled = true; });
-    await enqueue(pre ? 'shipment_precheck' : 'shipment_inspection', sh.shipment_number, { items: answers, ...(notes && { notes }) }, photos);
+    // This form may have been open a while (or in another tab): if the step was submitted since, don't send it twice.
+    const now = findShipment(sh.shipment_number) || sh;
+    if (pre ? !['todo', 'failed'].includes(preTripState(now)) : postTripState(now) !== 'todo') {
+      await clearDraft();
+      toast(`This ${pre ? 'Pre-Trip' : 'Post-Trip'} was already submitted. Nothing was sent twice.`);
+      return go(card);
+    }
+    const kind = pre ? 'shipment_precheck' : 'shipment_inspection';
+    await enqueue(kind, sh.shipment_number, { items: answers, ...(notes && { notes }) }, photos);
     await clearDraft();
+    justSent = `${kind}:${sh.shipment_number}`;
     await sleep(150);
     toast(`${pre ? 'Pre-Trip' : 'Post-Trip'} saved${failed ? ' with problems. The office will be notified.' : '.'}${state.online ? '' : ' It will send when you’re online.'}`);
     go(card);
@@ -1099,7 +1150,7 @@ function viewShipmentCheck(number, phase) {
 function viewShipment(number) {
   const sh = findShipment(number);
   if (!sh) { toast('That shipment is no longer open.'); return go(listHash()); }
-  const chip = cameFromDeliveries() ? tripChip(sh.status) : shipChip(sh.status);
+  const chip = cameFromDeliveries() ? tripChip(sh.status, sh) : shipChip(sh.status);
   const enc = encodeURIComponent(sh.shipment_number);
   const movable = ['draft', 'pre_check_done'].includes(sh.status);
   $app.innerHTML = `
