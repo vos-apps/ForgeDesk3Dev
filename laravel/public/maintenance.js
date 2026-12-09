@@ -482,15 +482,30 @@ async function loadTasks() {
   }
 }
 
-function populateTaskDropdowns() {
+/**
+ * Related Task options for the service record form: the selected machine's tasks only (all machines' tasks
+ * until one is picked). Retired tasks are left out unless already selected. Keeps the current choice when it
+ * still fits the machine.
+ */
+function populateTaskDropdowns(selectedTaskId = null) {
   const taskSelect = document.getElementById('recordTaskId');
+  const machineSelect = document.getElementById('recordMachineId');
+  const machineId = parseInt(machineSelect.value, 10) || null;
+  const keep = String(selectedTaskId ?? taskSelect.value ?? '');
+  const list = tasks.filter(t => (!machineId || t.machine_id === machineId) && (t.status !== 'retired' || String(t.id) === keep));
   taskSelect.innerHTML = '<option value="">Unplanned Maintenance</option>' +
-    tasks.map(t => `<option value="${t.id}">${escapeHtml(t.title)} (${escapeHtml(t.machine?.name || '')})</option>`).join('');
-  // Picking a task picks its machine.
+    list.map(t => `<option value="${t.id}">${escapeHtml(t.title)}${machineId ? '' : ` (${escapeHtml(t.machine?.name || '')})`}${t.status !== 'active' ? ` [${t.status}]` : ''}</option>`).join('');
+  taskSelect.value = list.some(t => String(t.id) === keep) ? keep : '';
+
+  // Picking a task picks its machine (then narrows the list to it); changing the machine narrows the list.
   taskSelect.onchange = () => {
     const t = tasks.find(x => String(x.id) === taskSelect.value);
-    if (t) document.getElementById('recordMachineId').value = t.machine_id;
+    if (t && machineSelect.value !== String(t.machine_id)) {
+      machineSelect.value = t.machine_id;
+      populateTaskDropdowns(t.id);
+    }
   };
+  machineSelect.onchange = () => populateTaskDropdowns();
 }
 
 async function loadTasksTable(page = 1) {
@@ -614,8 +629,8 @@ function logServiceForTask(id) {
   const task = tasksTableRows.find(t => t.id === id) || tasks.find(t => t.id === id);
   if (!task) return;
   openRecordModal();
-  document.getElementById('recordTaskId').value = task.id;
   document.getElementById('recordMachineId').value = task.machine_id;
+  populateTaskDropdowns(task.id);
   if (currentUser?.id) document.getElementById('recordPerformedBy').value = currentUser.id;
   showModal(document.getElementById('recordModal'));
 }
@@ -744,14 +759,14 @@ function openRecordModal(id = null) {
 
   document.getElementById('recordPerformedBy').innerHTML = userOptionsHtml(null, 'Unspecified');
 
-  populateTaskDropdowns();
+  populateTaskDropdowns('');
 
   if (id) {
     const record = records.find(r => r.id === id);
     document.getElementById('recordModalTitle').textContent = 'Edit Service Record';
     document.getElementById('recordId').value = record.id;
     document.getElementById('recordMachineId').value = record.machine_id;
-    document.getElementById('recordTaskId').value = record.task_id || '';
+    populateTaskDropdowns(record.task_id || '');
     document.getElementById('recordAssetId').value = record.asset_id || '';
     document.getElementById('recordPerformedBy').value = record.performed_by || '';
     document.getElementById('recordPerformedAt').value = record.performed_at || '';
