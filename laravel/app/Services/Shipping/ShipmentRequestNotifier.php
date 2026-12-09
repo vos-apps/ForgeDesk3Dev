@@ -2,6 +2,7 @@
 
 namespace App\Services\Shipping;
 
+use App\Jobs\SendShipmentRequestNotice;
 use App\Mail\ShipmentRequestMail;
 use App\Models\CompanySetting;
 use App\Models\Shipment;
@@ -10,14 +11,30 @@ use App\Models\ShipmentType;
 use App\Models\User;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Mail;
+use Illuminate\Support\Str;
 
 /**
- * Email for shipping requests. A new or revised request goes to the people chosen in Admin → Shipping Settings;
- * an approval goes to them and the requester.
+ * Email for shipping requests. A new or revised request goes to the people chosen in Admin → Shipping Settings
+ * once it has stopped changing for QUIET_SECONDS; an approval goes to them and the requester straight away.
  */
 class ShipmentRequestNotifier
 {
+    /** Seconds a new or revised request waits, unchanged, before it is emailed. */
+    public const QUIET_SECONDS = 120;
+
+    /**
+     * Holds the email for QUIET_SECONDS: a request moved again (Wednesday, then Thursday) or withdrawn in
+     * that time sends only its latest state, or nothing. Queued after the caller's transaction commits.
+     */
     public function requested(ShipmentRequest $r): void
+    {
+        $token = (string) Str::uuid();
+        $r->forceFill(['mail_token' => $token])->saveQuietly();
+        SendShipmentRequestNotice::dispatch($r->id, $token)->delay(now()->addSeconds(self::QUIET_SECONDS))->afterCommit();
+    }
+
+    /** Sends the held email now; called by SendShipmentRequestNotice once the request has gone quiet. */
+    public function sendRequested(ShipmentRequest $r): void
     {
         $this->send($r, $this->recipients(), false);
     }

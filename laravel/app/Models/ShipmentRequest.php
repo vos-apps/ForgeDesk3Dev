@@ -10,6 +10,8 @@ class ShipmentRequest extends Model
         'requested_by', 'decided_by', 'decided_at', 'decision_note', 'shipment_id', 'kind', 'previous_date',
         'source', 'job_ids', 'carrier', 'load_counts'];
 
+    protected $hidden = ['mail_token'];
+
     protected $casts = ['requested_date' => 'date:Y-m-d', 'previous_date' => 'date:Y-m-d', 'shipment_type_ids' => 'array', 'decided_at' => 'datetime',
         'job_ids' => 'array', 'load_counts' => 'array'];
 

@@ -115,7 +115,7 @@ class ShipmentRequestController extends Controller
                 'message' => $user->name.' asked to move '.$s->shipment_number.($s->jobLabel() ? ' ('.$s->jobLabel().')' : '')
                     .' from '.$from.' to '.Carbon::parse($date)->format('M j').'.',
                 'data' => ['shipment_request_id' => $r->id]]);
-            $this->notifier->requested($r);   // the mail is held until this transaction commits
+            $this->notifier->requested($r);   // emailed once it has been quiet for a couple of minutes
 
             return response()->json($r->fresh(), $pending ? 200 : 201);
         });

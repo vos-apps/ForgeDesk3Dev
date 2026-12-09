@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Jobs\SendShipmentRequestNotice;
 use App\Mail\ShipmentRequestMail;
 use App\Models\BusinessJob;
 use App\Models\Permission;
@@ -12,6 +13,7 @@ use App\Models\ShipmentType;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Mail;
+use Illuminate\Support\Facades\Queue;
 use Laravel\Sanctum\Sanctum;
 use Tests\TestCase;
 
@@ -166,5 +168,34 @@ class ShipmentRequestTest extends TestCase
         $this->postJson("/api/v1/shipment-requests/$id/reject", ['decision_note' => 'no'])->assertOk();
         $this->assertSame('rejected', ShipmentRequest::find($id)->status);
         $this->getJson('/api/v1/shipment-requests')->assertOk()->assertJsonCount(0);
+    }
+
+    public function test_a_move_changed_within_the_quiet_period_emails_only_its_final_date(): void
+    {
+        Mail::fake();
+        Queue::fake();
+        $jon = User::factory()->create(['email' => 'jon@example.com', 'is_active' => true]);
+        $this->as('admin');
+        $this->putJson('/api/v1/company-settings/shipment-notifications', ['user_ids' => [$jon->id]])->assertOk();
+        $s = Shipment::create(['shipment_number' => 'SHP-00001', 'ship_date' => '2026-12-07', 'status' => 'draft']);
+        $other = Shipment::create(['shipment_number' => 'SHP-00002', 'ship_date' => '2026-12-07', 'status' => 'draft']);
+
+        $this->as('office_staff');
+        $this->postJson('/api/v1/shipment-requests/reschedule', ['shipment_id' => $s->id, 'requested_date' => '2026-12-09'])->assertCreated();   // Wednesday
+        $this->postJson('/api/v1/shipment-requests/reschedule', ['shipment_id' => $s->id, 'requested_date' => '2026-12-10'])->assertOk();        // then Thursday
+        $this->postJson('/api/v1/shipment-requests/reschedule', ['shipment_id' => $other->id, 'requested_date' => '2026-12-09'])->assertCreated();
+        $this->postJson('/api/v1/shipment-requests/reschedule', ['shipment_id' => $other->id, 'requested_date' => '2026-12-07'])->assertOk();     // dragged back: withdrawn
+
+        Queue::assertPushed(SendShipmentRequestNotice::class, 3);
+        Queue::assertPushed(SendShipmentRequestNotice::class, fn ($job) => $job->delay !== null);
+        Mail::assertNothingQueued();   // held, not sent
+
+        foreach (Queue::pushed(SendShipmentRequestNotice::class) as $job) {
+            app()->call([$job, 'handle']);
+        }
+        Mail::assertQueued(ShipmentRequestMail::class, 1);
+        $mail = Mail::queued(ShipmentRequestMail::class)->first();
+        $this->assertSame('SHP-00001', $mail->details['Shipment']);
+        $this->assertSame('Thu, Dec 10, 2026', $mail->details['Moving to']);
     }
 }
