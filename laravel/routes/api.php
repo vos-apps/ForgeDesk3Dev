@@ -517,6 +517,7 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::get('/cycle-counts/{cycleCountSession}/variance-report', [CycleCountController::class, 'varianceReport'])->middleware('permission:cycle-count.view');
         Route::get('/cycle-counts/{cycleCountSession}/pdf', [CycleCountController::class, 'generatePdf'])->middleware('permission:cycle-count.export');
         Route::get('/cycle-counts-active', [CycleCountController::class, 'active'])->middleware('permission:cycle-count.view');
+        Route::get('/cycle-counts-coverage', [CycleCountController::class, 'coverage'])->middleware('permission:cycle-count.view');
         Route::get('/cycle-counts-statistics', [CycleCountController::class, 'statistics'])->middleware('permission:cycle-count.view');
 
         // Orders

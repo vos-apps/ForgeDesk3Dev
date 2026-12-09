@@ -145,6 +145,65 @@
         </div>
       </div>
     </div>
+
+    <!-- Last counted (ABC) -->
+    <div class="row mt-3">
+      <div class="col-12">
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <h3 class="card-title">Last Counted</h3>
+              <div class="card-subtitle text-muted small" id="covSummary">When each active item was last counted, with its ABC class.</div>
+            </div>
+            <div class="card-actions btn-list">
+              <button class="btn btn-outline-secondary btn-sm" onclick="downloadCoverageCsv()" data-permission="cycle-count.export">
+                <i class="ti ti-download me-1"></i>Export CSV
+              </button>
+            </div>
+          </div>
+          <div class="card-body border-bottom py-2">
+            <div class="row g-2 align-items-end">
+              <div class="col-md-3">
+                <label class="form-label">Show</label>
+                <select class="form-select form-select-sm" id="covDue" onchange="loadCoverage()">
+                  <option value="overdue">Not counted in the last…</option>
+                  <option value="never">Never counted</option>
+                  <option value="">All items</option>
+                </select>
+              </div>
+              <div class="col-md-2" id="covDaysWrap">
+                <label class="form-label">Days</label>
+                <select class="form-select form-select-sm" id="covDays" onchange="loadCoverage()">
+                  <option value="30">30</option><option value="60">60</option><option value="90" selected>90</option>
+                  <option value="180">180</option><option value="365">365</option>
+                </select>
+              </div>
+              <div class="col-md-2">
+                <label class="form-label">ABC class</label>
+                <select class="form-select form-select-sm" id="covAbc" onchange="loadCoverage()">
+                  <option value="">All</option><option value="A">A: top 80% of usage value</option>
+                  <option value="B">B: next 15%</option><option value="C">C: the rest</option>
+                </select>
+              </div>
+              <div class="col-md-3">
+                <label class="form-label">Search</label>
+                <input type="text" class="form-control form-control-sm" id="covSearch" placeholder="SKU, description, category…" oninput="clearTimeout(window.covT); window.covT = setTimeout(loadCoverage, 300)">
+              </div>
+            </div>
+            <div class="form-hint mt-1">ABC ranks items by annual usage value (average daily use × 365 × cost per each). Items with no usage or cost are C.</div>
+          </div>
+          <div class="table-responsive" style="max-height: 32rem; overflow: auto;">
+            <table class="table table-vcenter card-table table-sm">
+              <thead class="sticky-top bg-body"><tr>
+                <th>SKU</th><th>Description</th><th>ABC</th><th class="text-end">Usage value / yr</th><th class="text-end">On hand</th>
+                <th>Last counted</th><th class="text-end">Days</th><th>Counted by</th><th class="text-end">Counts</th>
+              </tr></thead>
+              <tbody id="covBody"><tr><td colspan="9" class="text-center text-muted py-4">Loading…</td></tr></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </div>
   </div>
 </div>
 
@@ -780,9 +839,60 @@ function safeHideModal(modalId) {
   if (backdrop) backdrop.remove();
 }
 
+
+// ---- Last counted / ABC ---------------------------------------------------------------
+function coverageQuery(format) {
+  const due = document.getElementById('covDue').value;
+  document.getElementById('covDaysWrap').classList.toggle('d-none', due !== 'overdue');
+  const p = new URLSearchParams();
+  if (due) p.set('due', due);
+  p.set('days', document.getElementById('covDays').value);
+  const abc = document.getElementById('covAbc').value; if (abc) p.set('abc', abc);
+  const q = document.getElementById('covSearch').value.trim(); if (q) p.set('search', q);
+  if (format) p.set('format', format);
+  return '/cycle-counts-coverage?' + p.toString();
+}
+
+async function loadCoverage() {
+  const body = document.getElementById('covBody');
+  try {
+    const d = await authenticatedFetch(coverageQuery());
+    const s = d.summary;
+    document.getElementById('covSummary').textContent =
+      `${s.active_items} active items · ${s.never_counted} never counted · ${s.overdue} not counted in ${s.days} days · A ${s.by_class.A} / B ${s.by_class.B} / C ${s.by_class.C}`;
+    const tone = { A: 'red', B: 'yellow', C: 'secondary' };
+    const money = v => v > 0 ? '$' + Number(v).toLocaleString(undefined, { maximumFractionDigits: 0 }) : '—';
+    body.innerHTML = d.items.length ? d.items.map(r => `<tr>
+        <td class="text-nowrap"><strong>${escapeHtml(r.sku || '')}</strong></td>
+        <td class="text-truncate" style="max-width: 22rem" title="${escapeHtml(r.description || '')}">${escapeHtml(r.description || '')}${r.category ? ` <span class="text-muted small">· ${escapeHtml(r.category)}</span>` : ''}</td>
+        <td><span class="badge bg-${tone[r.abc]}-lt">${r.abc}</span></td>
+        <td class="text-end">${money(r.annual_usage_value)}</td>
+        <td class="text-end">${r.quantity_on_hand}</td>
+        <td class="text-nowrap">${r.last_counted_at ? new Date(r.last_counted_at).toLocaleDateString() : '<span class="badge bg-orange-lt">Never</span>'}</td>
+        <td class="text-end">${r.days_since_count ?? '—'}</td>
+        <td>${escapeHtml(r.last_counted_by || '')}</td>
+        <td class="text-end">${r.times_counted}</td></tr>`).join('')
+      : '<tr><td colspan="9" class="text-center text-muted py-4">Nothing matches. Every item in this view has been counted recently.</td></tr>';
+  } catch (e) {
+    body.innerHTML = `<tr><td colspan="9" class="text-center text-danger py-4">${escapeHtml(e.message || 'Could not load the report')}</td></tr>`;
+  }
+}
+
+async function downloadCoverageCsv() {
+  try {
+    const res = await fetch('/api/v1' + coverageQuery('csv'), { credentials: 'include', headers: { 'Accept': 'text/csv',
+      'X-CSRF-TOKEN': document.querySelector('meta[name="csrf-token"]')?.content || '' } });
+    if (!res.ok) throw new Error('Export failed (' + res.status + ')');
+    const url = URL.createObjectURL(await res.blob());
+    const a = Object.assign(document.createElement('a'), { href: url, download: `last-counted-${new Date().toISOString().slice(0, 10)}.csv` });
+    document.body.appendChild(a); a.click(); a.remove(); URL.revokeObjectURL(url);
+  } catch (e) { showNotification(e.message, 'danger'); }
+}
+
 // Initialize
 document.addEventListener('DOMContentLoaded', () => {
   loadCategories();
+  loadCoverage();
   loadProducts();
   loadUsers();
   loadCycleCounts();

@@ -2,11 +2,11 @@
 
 namespace App\Http\Controllers\Api;
 
-use App\Support\Search;
 use App\Http\Controllers\Controller;
 use App\Models\CycleCountItem;
 use App\Models\CycleCountSession;
 use App\Models\Product;
+use App\Support\Search;
 use Barryvdh\DomPDF\Facade\Pdf;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -520,6 +520,52 @@ class CycleCountController extends Controller
     /**
      * Get statistics
      */
+    /**
+     * Last-counted report: every active item with when it was last counted, by whom, and its ABC class.
+     * Query: due = never|overdue (with days, default 90), abc = A|B|C, search, format = csv.
+     */
+    public function coverage(Request $request, \App\Services\CycleCountCoverage $coverage)
+    {
+        $data = $request->validate([
+            'due' => 'nullable|in:never,overdue', 'days' => 'nullable|integer|min:1|max:3650',
+            'abc' => 'nullable|in:A,B,C', 'search' => 'nullable|string|max:100', 'format' => 'nullable|in:json,csv',
+        ]);
+        $days = (int) ($data['days'] ?? 90);
+        $all = $coverage->rows();
+        $rows = $all
+            ->when(($data['due'] ?? null) === 'never', fn ($c) => $c->whereNull('last_counted_at'))
+            ->when(($data['due'] ?? null) === 'overdue', fn ($c) => $c->filter(fn ($r) => $r['days_since_count'] === null || $r['days_since_count'] > $days))
+            ->when($data['abc'] ?? null, fn ($c, $abc) => $c->where('abc', $abc))
+            ->when($data['search'] ?? null, fn ($c, $q) => $c->filter(fn ($r) => Search::matches($q, $r['sku'], $r['description'], $r['category'])))
+            ->values();
+
+        if (($data['format'] ?? null) === 'csv') {
+            $out = fopen('php://temp', 'r+');
+            fputcsv($out, ['SKU', 'Description', 'Category', 'ABC', 'Annual usage value', 'On hand', 'Last counted', 'Days since', 'Counted by', 'Times counted']);
+            foreach ($rows as $r) {
+                fputcsv($out, [$r['sku'], $r['description'], $r['category'], $r['abc'], number_format($r['annual_usage_value'], 2, '.', ''), $r['quantity_on_hand'],
+                    $r['last_counted_at'] ? substr($r['last_counted_at'], 0, 10) : 'Never', $r['days_since_count'] ?? '', $r['last_counted_by'] ?? '', $r['times_counted']]);
+            }
+            rewind($out);
+
+            return response(stream_get_contents($out), 200, [
+                'Content-Type' => 'text/csv',
+                'Content-Disposition' => 'attachment; filename="last-counted-'.now()->format('Y-m-d').'.csv"',
+            ]);
+        }
+
+        return response()->json([
+            'items' => $rows,
+            'summary' => [
+                'active_items' => $all->count(),
+                'never_counted' => $all->whereNull('last_counted_at')->count(),
+                'overdue' => $all->filter(fn ($r) => $r['days_since_count'] === null || $r['days_since_count'] > $days)->count(),
+                'days' => $days,
+                'by_class' => collect(['A', 'B', 'C'])->mapWithKeys(fn ($k) => [$k => $all->where('abc', $k)->count()]),
+            ],
+        ]);
+    }
+
     public function statistics()
     {
         try {

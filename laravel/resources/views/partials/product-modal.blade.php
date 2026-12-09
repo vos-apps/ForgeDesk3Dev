@@ -922,6 +922,12 @@
                       <div>${product.average_daily_use || '-'}</div>
                     </div>
                     <div class="col-6 mt-2">
+                      <div class="text-muted small">Last Counted</div>
+                      <div>${product.last_count
+                        ? `${new Date(product.last_count.at).toLocaleDateString()} <span class="text-muted small">${escapeHtml([product.last_count.by, product.last_count.session].filter(Boolean).join(' · '))}</span>`
+                        : '<span class="badge bg-orange-lt">Never</span>'}</div>
+                    </div>
+                    <div class="col-6 mt-2">
                       <div class="text-muted small">Type</div>
                       <div>${product.nonsof ? '<span class="badge text-bg-secondary">Boneyard</span>' : '<span class="badge text-bg-success">Stock</span>'}</div>
                     </div>

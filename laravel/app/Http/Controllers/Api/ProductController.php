@@ -268,7 +268,8 @@ class ProductController extends Controller
             // Silently continue if these relationships don't exist
         }
 
-        return response()->json($product);
+        // When it was last cycle counted (date, who, session), or null if never.
+        return response()->json($product->toArray() + ['last_count' => app(\App\Services\CycleCountCoverage::class)->forProduct($product->id)]);
     }
 
     public function update(Request $request, Product $product)
