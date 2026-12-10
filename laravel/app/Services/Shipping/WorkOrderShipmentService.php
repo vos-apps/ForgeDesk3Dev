@@ -8,6 +8,7 @@ use App\Models\FdWorkOrder;
 use App\Models\Shipment;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 
 /**
  * Ties shipments to work orders: the auto-created draft, attaching elevations, splitting a work order
@@ -99,6 +100,66 @@ class WorkOrderShipmentService
 
             return $new;
         });
+    }
+
+    /**
+     * The crew found the load won't fit on one truck: a new draft trip with the same details on the same day, placed
+     * right after this one, so each load gets its own Pre-Trip and Post-Trip. Nobody knows yet what goes on which
+     * truck, so every elevation is tagged partial here and also put on the new trip; when this one is delivered
+     * the rest is already scheduled, and the office can take off the new trip whatever went on this one.
+     */
+    public function addPartialTrip(Shipment $source, ?int $userId, ?string $note = null): Shipment
+    {
+        return DB::transaction(function () use ($source, $userId, $note) {
+            $date = $source->ship_date?->toDateString() ?? now()->toDateString();
+            $new = $this->split($source, [], $userId);
+            $new->update(['ship_date' => $date, 'notes' => $source->notes, 'pickup_by_others' => $source->pickup_by_others]);
+            foreach ($source->loads as $l) {
+                $new->loads()->where('shipment_type_id', $l->shipment_type_id)->update(['description' => $l->description]);
+            }
+
+            $partialNote = trim(($note ? trim($note).' — ' : '').'Load split on the field app; the rest is on '.$new->shipment_number.'.');
+            foreach (DB::table('shipment_elevations')->where('shipment_id', $source->id)->get() as $r) {
+                DB::table('shipment_elevations')->insert(['shipment_id' => $new->id, 'elevation_id' => $r->elevation_id, 'quantity' => null,
+                    'partial' => false, 'partial_note' => null, 'created_at' => now(), 'updated_at' => now()]);
+                if (! $r->partial) {
+                    DB::table('shipment_elevations')->where('id', $r->id)->update(['partial' => true, 'partial_note' => Str::limit($partialNote, 1000, ''), 'updated_at' => now()]);
+                }
+            }
+
+            // Right after the trip it came from in that day's order.
+            $ids = Shipment::whereDate('ship_date', $date)->where('status', '!=', 'cancelled')->where('id', '!=', $new->id)
+                ->queueOrder()->lockForUpdate()->pluck('id')->all();
+            $at = array_search($source->id, $ids, true);
+            array_splice($ids, $at === false ? count($ids) : $at + 1, 0, [$new->id]);
+            foreach ($ids as $i => $id) {
+                DB::table('shipments')->where('id', $id)->update(['queue_position' => $i + 1]);
+            }
+
+            return $new->fresh();
+        });
+    }
+
+    /** Partial note for an elevation that left before the work order had it complete. */
+    public const INCOMPLETE_NOTE = 'Not complete on the work order when it shipped.';
+
+    /**
+     * Elevations on this shipment that the work order doesn't have complete (and that weren't delivered some other
+     * way) only partly went on the truck: tag them partial so the rest is carried over. Already-partial rows keep
+     * their own note. `$only` limits it to those elevations. Returns how many were tagged.
+     *
+     * @param  int[]|null  $only
+     */
+    public function tagIncomplete(Shipment $shipment, string $note = self::INCOMPLETE_NOTE, ?array $only = null): int
+    {
+        $ids = DB::table('shipment_elevations as se')->join('fd_wo_elevations as e', 'e.id', '=', 'se.elevation_id')
+            ->where('se.shipment_id', $shipment->id)->where('se.partial', false)
+            ->whereNull('e.date_completed')->whereNull('e.previously_delivered_marked_at')
+            ->when($only !== null, fn ($q) => $q->whereIn('se.elevation_id', $only))
+            ->pluck('se.id');
+
+        return $ids->isEmpty() ? 0 : DB::table('shipment_elevations')->whereIn('id', $ids)
+            ->update(['partial' => true, 'partial_note' => $note, 'updated_at' => now()]);
     }
 
     /** @param int[] $elevationIds */

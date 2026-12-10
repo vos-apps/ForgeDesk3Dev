@@ -46,7 +46,12 @@ class Shipment extends Model
             if ($s->wasChanged('status') && in_array($s->status, ['shipped', 'picked_up'], true)
                 && in_array($s->getOriginal('status'), \App\Services\Shipping\WorkOrderShipmentService::EDITABLE, true)) {
                 try {
-                    app(\App\Services\Shipping\WorkOrderShipmentService::class)->scheduleRemaining($s, auth()->id());
+                    $svc = app(\App\Services\Shipping\WorkOrderShipmentService::class);
+                    // What the work order doesn't have complete only partly left: the rest goes on the next trip.
+                    if ($svc->tagIncomplete($s)) {
+                        $svc->carryOverPartials($s, auth()->id());
+                    }
+                    $svc->scheduleRemaining($s, auth()->id());
                 } catch (\Throwable $e) {
                     \Illuminate\Support\Facades\Log::error('Failed to create follow-up shipment', ['shipment_id' => $s->id, 'message' => $e->getMessage()]);
                 }

@@ -529,8 +529,19 @@ class ShipmentController extends Controller
         if ($shipment->status !== 'awaiting_verification') {
             return response()->json(['message' => 'Only a received delivery that is awaiting verification can be verified.'], 422);
         }
-        $data = $request->validate(['notes' => 'nullable|string|max:2000']);
-        $this->inspections->verify($shipment, $request->user()->id, $data['notes'] ?? null);
+        $data = $request->validate([
+            'notes' => 'nullable|string|max:2000',
+            // Not complete on the work order and not tagged yet: the ones the office ticked as not fully delivered.
+            'partial_elevation_ids' => 'nullable|array|max:2000', 'partial_elevation_ids.*' => 'integer|distinct',
+        ]);
+        $svc = app(\App\Services\Shipping\WorkOrderShipmentService::class);
+        DB::transaction(function () use ($shipment, $data, $request, $svc) {
+            if (! empty($data['partial_elevation_ids'])) {
+                $svc->tagIncomplete($shipment, 'Not complete on the work order when the delivery was verified.', $data['partial_elevation_ids']);
+            }
+            $this->inspections->verify($shipment, $request->user()->id, $data['notes'] ?? null);
+            $svc->carryOverPartials($shipment->fresh(), $request->user()->id);
+        });
 
         return response()->json($this->detail($shipment->fresh()));
     }
@@ -670,13 +681,20 @@ class ShipmentController extends Controller
             'inspections.items.photos', 'inspections.photos', 'inspections.performer:id,name', 'documents.uploader:id,name', 'verifier:id,name']);
 
         $svc = app(\App\Services\Shipping\WorkOrderShipmentService::class);
-        $elevs = $shipment->elevations()->with('elevationType:id,name')->get();
+        $elevs = $shipment->elevations()->with(['elevationType:id,name', 'workOrder:id,release_token'])->get();
         $states = $svc->states($elevs->pluck('id'));
 
         return $shipment->toArray() + [
             'trip' => $svc->tripLabels(collect([$shipment]))[$shipment->id] ?? null,
+            // Same as the queue: the work order the shipment was made for, plus any others with elevations on the load.
+            'work_orders' => collect([$shipment->workOrder])->concat($elevs->pluck('workOrder'))
+                ->filter()->unique('id')->pluck('release_token')->unique()->values(),
             'elevations' => $elevs->map(fn ($e) => ['id' => $e->id, 'tag' => $e->elevation_tag, 'type' => $e->elevationType?->name, 'quantity' => $e->quantity,
                 'ship_quantity' => $e->pivot->quantity, 'partial' => (bool) $e->pivot->partial, 'partial_note' => $e->pivot->partial_note,
+                'complete' => $e->date_completed !== null || $e->previously_delivered_marked_at !== null,
+                // Where the rest of it goes: the other open shipments it is on.
+                'continues_on' => collect($states[$e->id]['shipments'])->filter(fn ($x) => $x['id'] !== $shipment->id && in_array($x['status'], \App\Services\Shipping\WorkOrderShipmentService::OPEN, true))
+                    ->map(fn ($x) => ['id' => $x['id'], 'number' => $x['number']])->values()->all(),
                 // Earlier trips' "what's still outstanding" notes (excluding this shipment's own).
                 'outstanding' => collect($states[$e->id]['outstanding'])->reject(fn ($o) => $o['number'] === $shipment->shipment_number)->values()->all()])->values(),
             'pre_checklist' => $this->inspections->checklist($shipment, 'pre'),

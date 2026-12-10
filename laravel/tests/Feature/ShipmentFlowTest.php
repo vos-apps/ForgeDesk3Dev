@@ -38,7 +38,8 @@ class ShipmentFlowTest extends TestCase
 
     private function elev(FdWorkOrder $wo, string $tag, ?FdElevationType $type = null): FdWoElevation
     {
-        return FdWoElevation::create(['work_order_id' => $wo->id, 'elevation_tag' => $tag, 'quantity' => 2, 'elevation_type_id' => $type?->id]);
+        // Finished in the shop: an elevation the work order doesn't have complete leaves partial (see the shipping tests).
+        return FdWoElevation::create(['work_order_id' => $wo->id, 'elevation_tag' => $tag, 'quantity' => 2, 'elevation_type_id' => $type?->id, 'date_completed' => '2026-12-01']);
     }
 
     // ---- tagged criteria ----

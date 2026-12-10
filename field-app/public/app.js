@@ -263,7 +263,8 @@ const can = (perm) => (state.user?.permissions || []).includes(perm);
 const canInspect = () => can('shipments.inspect');
 const canManage = () => can('shipments.manage');
 const canReportDev = () => can('dev.report');
-const canBoxes = () => can('box.labels');
+const canBoxes = () => can('box.labels');      // make and print boxes (admin, manager, office staff, fabricator)
+const canBoxTab = () => can('box.tab');         // the Boxes tab: administrators only
 const canSeeQueue = () => can('shipments.view') || canManage() || canInspect();
 
 /** Pull fresh assets/checklists. Returns false when offline; throws ApiError(401) if signed out. */
@@ -422,7 +423,7 @@ function tabs(active) {
   const items = [['fleet', '#/', 'Fleet', 'truck', 0]];
   items.push(['post', '#/post', 'Deliveries', 'box', dueDeliveries().length]);
   if (canSeeQueue()) items.push(['shipping', '#/shipping', 'Shipping', 'calendar', 0]);
-  if (canBoxes()) items.push(['boxes', '#/boxes', 'Boxes', 'tag', 0]);
+  if (canBoxTab()) items.push(['boxes', '#/boxes', 'Boxes', 'tag', 0]);
   items.push(['me', '#/me', 'Me', 'user', pendingCount() + failedCount()]);
   return `<nav class="tabs" aria-label="Sections">${items.map(([k, h, label, ico, n]) => `
     <a href="${h}" data-go="${h}" class="${k === active ? 'on' : ''}" ${k === active ? 'aria-current="page"' : ''}>
@@ -1186,6 +1187,8 @@ function viewShipment(number) {
     </div>
     ${workOrdersHtml(sh)}
     ${tripStepsHtml(sh)}
+    ${partialLoadHtml(sh)}
+    ${shipmentBoxesHtml(sh)}
     ${movable && canManage() ? `<form id="resched" class="card" style="margin-top:12px"><h2>Reschedule</h2>
       <label for="d" style="margin-top:0">Ship date</label><input id="d" type="date" value="${esc(sh.ship_date || '')}">
       <button class="btn" style="margin-top:10px" type="submit">Save date</button></form>` : ''}`;
@@ -1199,6 +1202,20 @@ function viewShipment(number) {
     toast(`Marked shipped.${state.online ? '' : ' It will send when you’re online.'}`);
     render();
   });
+  // Boxes opened from here come back here; "New box" starts on this shipment.
+  $app.querySelectorAll('[data-shipbox]').forEach((a) => a.addEventListener('click', () => {
+    boxReturn = `#/shipment/${enc}`;
+    boxFor = a.dataset.shipbox === 'new' ? sh.shipment_number : null;
+  }));
+  document.getElementById('partial')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    if (!(await confirmSheet('Is this load a partial?', 'The office adds another trip for the rest, on the same day with the same details, with its own Pre-Trip and Post-Trip.', 'Add another trip'))) return;
+    e.target.querySelector('button').disabled = true;
+    const note = document.getElementById('pn').value.trim();
+    await enqueue('shipment_partial', sh.shipment_number, note ? { note } : {}, []);
+    toast(`Another trip will be added.${state.online ? ' It shows up on the list after the next sync.' : ' It will send when you’re online.'}`);
+    render();
+  });
   document.getElementById('resched')?.addEventListener('submit', async (e) => {
     e.preventDefault();
     const date = document.getElementById('d').value || null;
@@ -1209,6 +1226,43 @@ function viewShipment(number) {
     toast(`Date saved.${state.online ? '' : ' It will send when you’re online.'}`);
     go(listHash());
   });
+}
+
+/**
+ * "This load is a partial": when the work order won't fit on one truck, the crew asks for another trip for the rest.
+ * Hidden once sent, or once ForgeDesk has tagged every elevation on this load partial (e.g. from another phone).
+ */
+function partialLoadHtml(sh) {
+  if (!['draft', 'pre_check_done', 'shipped'].includes(sh.status) || !(canInspect() || canManage())) return '';
+  const elevations = (sh.work_orders || []).flatMap((w) => w.elevations || []);
+  if (sentFor('shipment_partial').has(sh.shipment_number)) {
+    return `<div class="card"><h2>Partial load</h2>${sentPanel('Partial load', 'shipment_partial', sh.shipment_number)}</div>`;
+  }
+  if (elevations.length && elevations.every((e) => e.partial)) {
+    return '<div class="card"><h2>Partial load</h2><p class="small muted" style="margin:0">This load is marked partial. The rest is on another trip.</p></div>';
+  }
+  return `<form id="partial" class="card"><h2>Partial load</h2>
+    <p class="small muted" style="margin:0 0 8px">Not everything fits on this truck? Add another trip for the rest. It gets the same details and date, and its own Pre-Trip and Post-Trip.</p>
+    <label for="pn" style="margin-top:0">What’s left (optional)</label><input id="pn" maxlength="500" autocomplete="off" placeholder="e.g. 2 frames and the glass">
+    <button class="btn" style="margin-top:10px" type="submit">${icon('truck')} This load is partial: add another trip</button></form>`;
+}
+
+/** Boxes tied to this shipment, for everyone; the box-label roles also get a button to make another one for it. */
+function shipmentBoxesHtml(sh) {
+  const boxes = state.boxes.filter((b) => b.shipment_number === sh.shipment_number);
+  const unsent = state.outbox.filter((r) => r.kind === 'box_label_save' && r.asset_number.startsWith('NEW-') && !r.direct && r.payload?.shipment_number === sh.shipment_number);
+  const lineCount = (n) => `${n} line${n === 1 ? '' : 's'}`;
+  const rows = boxes.map((b) => {
+    const href = `#/box/${encodeURIComponent(b.box_number)}`;
+    return `<li><a href="${href}" data-go="${href}" data-shipbox="open"><span class="avatar">${icon('tag')}</span><div class="grow">
+      <div><span class="num">${esc(b.name || b.box_number)}</span></div>
+      <div class="small muted">${esc([b.name ? b.box_number : '', lineCount((b.items || []).length), b.location_label].filter(Boolean).join(' · '))}</div></div></a></li>`;
+  }).concat(unsent.map((r) => `<li><div class="item"><div class="grow"><strong>${esc(r.payload.name || 'New box')}</strong>
+      <div class="small muted">${lineCount(r.payload.items.length)}</div></div><span class="chip warn">Waiting</span></div></li>`));
+  if (!rows.length && !canBoxes()) return '';
+  return `<div class="card${rows.length ? ' flush' : ''}" style="margin-top:12px"><div class="row" style="${rows.length ? 'padding:12px 12px 0' : ''}"><h2 class="grow" style="margin:0">Boxes${rows.length ? ` (${rows.length})` : ''}</h2>
+      ${canBoxes() ? `<button class="btn small" type="button" data-go="#/boxedit" data-shipbox="new">${icon('plus')} New box</button>` : ''}</div>
+    ${rows.length ? `<ul class="list">${rows.join('')}</ul>` : '<p class="small muted" style="margin:8px 0 0">No boxes on this shipment yet.</p>'}</div>`;
 }
 
 // ----- new shipment
@@ -1292,9 +1346,17 @@ async function finish(kind, asset, payload, photos, message) {
   go(`#/asset/${encodeURIComponent(asset.asset_number)}`);
 }
 
-// ---------- box labels (administrators only, contract v10) ------------------------------
+// ---------- box labels: Boxes tab for administrators; make/print for admin, manager, office staff, fabricator;
+// boxes on open shipments for everyone (contract v10, v13) ----
 
 const findBox = (n) => state.boxes.find((b) => b.box_number === n);
+/** Set from a shipment page: where a box's back button goes, and the shipment a new box starts on. */
+let boxReturn = null, boxFor = null;
+/** A box's shipment as the crew knows it (job name and date), not its number. */
+const boxShipmentLabel = (number) => {
+  const sh = findShipment(number);
+  return sh ? [sh.job_label || 'No job', sh.ship_date ? prettyDate(sh.ship_date) : ''].filter(Boolean).join(' · ') : number;
+};
 const qtyText = (n) => String(Number(n)).replace(/\.0+$/, '');
 const boxLines = (b) => (b.items || []).map((i) => `${i.sku ? `<strong>${esc(i.sku)}</strong> ` : ''}<span class="muted">${esc(i.description || '')}</span>`);
 const printButtons = (id) => `<div class="row" style="gap:8px;margin-top:12px">
@@ -1302,7 +1364,7 @@ const printButtons = (id) => `<div class="row" style="gap:8px;margin-top:12px">
   <button class="btn grow" type="button" data-print="shop">${icon('printer')} Shop printer</button></div>`;
 
 /**
- * Direct box labels (contract v11). On the shop wifi an administrator's phone can usually reach ForgeDesk itself: check
+ * Direct box labels (contract v11). On the shop wifi a box-label user's phone can usually reach ForgeDesk itself: check
  * with a quick ping, then hand it the submission so the label prints now. The same submission stays in the outbox and
  * goes through the sync as usual; ForgeDesk recognises the repeat and skips it. Returns ForgeDesk's answer, or null
  * when ForgeDesk can't be reached (then the sync delivers it).
@@ -1349,7 +1411,8 @@ async function sendBox(kind, number, payload, printer, what) {
 }
 
 function viewBoxes() {
-  if (!canBoxes()) return go('#/');
+  if (!canBoxTab()) return go('#/');
+  boxReturn = null; boxFor = null;
   const unsent = state.outbox.filter((r) => r.kind === 'box_label_save' && r.asset_number.startsWith('NEW-') && !r.direct);
   $app.innerHTML = `
     ${topbar('Boxes', '', `<button class="btn small primary" data-go="#/boxedit">${icon('plus')} New</button>`, `${state.boxes.length} recent`)}${statusBanner()}
@@ -1373,21 +1436,21 @@ function viewBoxes() {
 }
 
 function viewBox(number) {
-  if (!canBoxes()) return go('#/');
   const b = findBox(number);
-  if (!b) { toast('That box is no longer listed.'); return go('#/boxes'); }
+  const home = canBoxTab() ? '#/boxes' : (b?.shipment_number && findShipment(b.shipment_number) ? `#/shipment/${encodeURIComponent(b.shipment_number)}` : '#/shipping');
+  if (!b) { toast('That box is no longer listed.'); return go(boxReturn || home); }
   const pending = state.outbox.some((r) => r.asset_number === b.box_number && r.status !== 'failed');
   $app.innerHTML = `
-    ${topbar(b.name || b.box_number, '#/boxes', `<button class="btn small" data-go="#/boxedit/${encodeURIComponent(b.box_number)}">Edit</button>`, b.name ? b.box_number : '')}${statusBanner()}
+    ${topbar(b.name || b.box_number, boxReturn || home, canBoxes() ? `<button class="btn small" data-go="#/boxedit/${encodeURIComponent(b.box_number)}">Edit</button>` : '', b.name ? b.box_number : '')}${statusBanner()}
     <div class="card">
       ${b.location_label ? `<p class="small" style="margin:0 0 6px">Stored at: <strong>${esc(b.location_label)}</strong></p>` : ''}
-      ${b.shipment_number ? `<p class="small" style="margin:0 0 6px">Shipment: <strong>${esc(b.shipment_number)}</strong></p>` : ''}
+      ${b.shipment_number ? `<p class="small" style="margin:0 0 6px">Shipment: <strong>${esc(boxShipmentLabel(b.shipment_number))}</strong></p>` : ''}
       ${b.notes ? `<div class="small"><strong>Notes:</strong><div class="notes">${esc(b.notes)}</div></div>` : ''}
       ${pending ? '<div class="banner warn" style="margin-top:8px">A change to this box is waiting to send.</div>' : ''}
       <h2 style="margin-top:12px">Contents</h2>
       <ul class="list">${(b.items || []).map((i, n) => `<li><div class="item"><div class="grow">${boxLines(b)[n]}</div>
         <div style="text-align:right"><strong>${esc(qtyText(i.quantity))}${i.pack ? ' EA' : ''}</strong>${i.pack ? `<div class="small muted">(${esc(i.pack)})</div>` : ''}</div></div></li>`).join('') || emptyState('tag', 'No lines.')}</ul>
-      ${printButtons('printOffice')}
+      ${canBoxes() ? printButtons('printOffice') : ''}
     </div>`;
   $app.querySelectorAll('[data-print]').forEach((btn) => btn.addEventListener('click', async () => {
     $app.querySelectorAll('[data-print]').forEach((x) => { x.disabled = true; });
@@ -1399,11 +1462,13 @@ function viewBox(number) {
 function viewBoxEdit(number) {
   if (!canBoxes()) return go('#/');
   const box = number ? findBox(number) : null;
-  if (number && !box) { toast('That box is no longer listed.'); return go('#/boxes'); }
+  if (number && !box) { toast('That box is no longer listed.'); return go(boxReturn || (canBoxTab() ? '#/boxes' : '#/shipping')); }
+  const preset = box ? box.shipment_number : boxFor;   // a new box started from a shipment page
+  const back = box ? `#/box/${encodeURIComponent(box.box_number)}` : (boxReturn || (canBoxTab() ? '#/boxes' : '#/shipping'));
   const lines = (box?.items || []).map((i) => ({ sku: i.sku || '', description: i.description || '', quantity: i.quantity }));
   let loc = box?.location_id ? state.locations.find((l) => l.location_id === box.location_id) || null : null;
   $app.innerHTML = `
-    ${topbar(box ? `Edit ${box.box_number}` : 'New box', box ? `#/box/${encodeURIComponent(box.box_number)}` : '#/boxes')}${statusBanner()}
+    ${topbar(box ? `Edit ${box.box_number}` : 'New box', back)}${statusBanner()}
     <form id="f" novalidate>
       <div class="card"><h2>Contents</h2><p class="small muted" style="margin:0 0 6px">Quantities are eaches, not packs.</p>
         <ul class="list" id="lines"></ul>
@@ -1414,7 +1479,7 @@ function viewBoxEdit(number) {
         <label for="nm" style="margin-top:0">Name</label><input id="nm" maxlength="255" autocomplete="off" value="${esc(box?.name || '')}" placeholder="Box number is used if blank">
         <label for="ls">Stored at</label><div id="locChip" class="chips"></div>
         <input id="ls" type="search" placeholder="Search location" autocomplete="off"><ul class="list pick" id="ll"></ul>
-        <label for="sh">Shipment</label><select id="sh"><option value="">None</option>${state.shipments.map((s) => `<option value="${esc(s.shipment_number)}" ${box?.shipment_number === s.shipment_number ? 'selected' : ''}>${esc([s.job_label || 'No job', s.ship_date ? prettyDate(s.ship_date) : ''].filter(Boolean).join(' · '))}</option>`).join('')}
+        <label for="sh">Shipment</label><select id="sh"><option value="">None</option>${state.shipments.map((s) => `<option value="${esc(s.shipment_number)}" ${preset === s.shipment_number ? 'selected' : ''}>${esc([s.job_label || 'No job', s.ship_date ? prettyDate(s.ship_date) : ''].filter(Boolean).join(' · '))}</option>`).join('')}
           ${box?.shipment_number && !findShipment(box.shipment_number) ? `<option value="${esc(box.shipment_number)}" selected>${esc(box.shipment_number)}</option>` : ''}</select>
         <label for="no">Notes</label><textarea id="no" maxlength="5000">${esc(box?.notes || '')}</textarea></div>
       <p id="err" class="err" role="alert"></p>
@@ -1496,7 +1561,8 @@ function viewBoxEdit(number) {
     }
     await sleep(150);
     const shown = saved || box;
-    go(shown ? `#/box/${encodeURIComponent(shown.box_number)}` : '#/boxes');
+    boxFor = null;
+    go(shown ? `#/box/${encodeURIComponent(shown.box_number)}` : (boxReturn || (canBoxTab() ? '#/boxes' : '#/shipping')));
   });
 }
 
@@ -1583,7 +1649,7 @@ function loadScript(src) {
 
 // ----- queue / history
 
-const KIND = { inspection: 'Inspection', meter: 'Meter reading', defect: 'Problem report', shipment_inspection: 'Post-Trip', shipment_precheck: 'Pre-Trip', shipment_create: 'New shipment', shipment_reschedule: 'Reschedule', shipment_ship: 'Marked shipped', dev_report: 'Dev report', box_label_save: 'Box label', box_label_print: 'Label reprint' };
+const KIND = { inspection: 'Inspection', meter: 'Meter reading', defect: 'Problem report', shipment_inspection: 'Post-Trip', shipment_precheck: 'Pre-Trip', shipment_create: 'New shipment', shipment_reschedule: 'Reschedule', shipment_ship: 'Marked shipped', shipment_partial: 'Partial load', dev_report: 'Dev report', box_label_save: 'Box label', box_label_print: 'Label reprint' };
 
 /** What a sent item was about, for the activity lists: the asset number, or the shipment's job (never its number). */
 function sentAbout(r) {
@@ -1672,7 +1738,7 @@ setInterval(() => { if (document.visibilityState === 'visible' && state.user && 
 
 // ---------- development tracker (admins only) ---------------------------------------------
 // A floating button on every screen opens a form that queues a `dev_report` like any other
-// submission (works offline). ForgeDesk re-checks that the sender is an administrator.
+// submission (works offline). ForgeDesk re-checks that the sender may make box labels.
 
 const devLog = [];
 (function captureConsole() {

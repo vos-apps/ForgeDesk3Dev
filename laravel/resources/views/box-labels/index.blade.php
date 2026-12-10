@@ -13,7 +13,7 @@
           <div class="text-muted small">List what's in a box and print a label. Nothing here moves inventory; a storage location and shipment are optional.</div>
         </div>
         <div class="col-auto ms-auto d-print-none">
-          <button class="btn btn-primary" id="newBoxBtn" data-permission="inventory.edit"><i class="ti ti-plus me-1"></i>New box</button>
+          <button class="btn btn-primary" id="newBoxBtn" data-permission-any="inventory.edit,box_labels.manage"><i class="ti ti-plus me-1"></i>New box</button>
         </div>
       </div>
     </div>

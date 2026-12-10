@@ -7,7 +7,7 @@
  */
 
 const UUID_V4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
-const KINDS = ['inspection', 'meter', 'defect', 'shipment_inspection', 'shipment_precheck', 'shipment_create', 'shipment_reschedule', 'shipment_ship', 'dev_report', 'box_label_save', 'box_label_print'];
+const KINDS = ['inspection', 'meter', 'defect', 'shipment_inspection', 'shipment_precheck', 'shipment_create', 'shipment_reschedule', 'shipment_ship', 'shipment_partial', 'dev_report', 'box_label_save', 'box_label_print'];
 const SHIPMENT_CHECKS = ['shipment_inspection', 'shipment_precheck'];
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 const RESULTS = ['pass', 'fail', 'na'];
@@ -118,6 +118,11 @@ function validatePayload(kind, p) {
 
   if (kind === 'shipment_ship') return { ok: true, value: {} };
 
+  if (kind === 'shipment_partial') {
+    const note = str(p.note, 500);
+    return { ok: true, value: note ? { note } : {} };
+  }
+
   if (kind === 'shipment_reschedule') {
     if (p.ship_date == null || p.ship_date === '') return { ok: true, value: { ship_date: null } };
     if (!DATE.test(p.ship_date)) return fail('Ship date is not a valid date.');
@@ -181,7 +186,7 @@ function validateSubmission(body, knownAsset) {
   if (!UUID_V4.test(String(body.submission_uuid || ''))) return fail('submission_uuid must be a UUID v4.');
   if (!KINDS.includes(body.kind)) return fail('Unknown submission kind.');
   if (!knownAsset) return fail(body.kind === 'shipment_inspection' ? 'That delivery is no longer open. Refresh your list.'
-    : (['shipment_precheck', 'shipment_reschedule', 'shipment_ship'].includes(body.kind)) ? 'That shipment has shipped or is no longer open. Refresh your list.'
+    : (['shipment_precheck', 'shipment_reschedule', 'shipment_ship', 'shipment_partial'].includes(body.kind)) ? 'That shipment has shipped or is no longer open. Refresh your list.'
     : (['box_label_save', 'box_label_print'].includes(body.kind)) ? 'That box is no longer listed. Refresh your list.' : 'That asset is not available. Refresh your asset list.');
 
   const payload = validatePayload(body.kind, body.payload);

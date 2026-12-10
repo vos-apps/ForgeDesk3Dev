@@ -96,6 +96,20 @@ class BoxLabelTest extends TestCase
         $this->postJson('/api/v1/box-labels', ['items' => [['description' => 'x', 'quantity' => 1]]])->assertForbidden();
     }
 
+    public function test_managers_and_office_staff_can_make_edit_and_delete_boxes(): void
+    {
+        // (Fabricator is granted it too, but that role is retired unless someone is assigned to it.)
+        foreach (['manager', 'office_staff'] as $role) {
+            $u = User::factory()->create(['role' => $role, 'is_active' => true]);
+            $this->assertTrue($u->hasPermission('box_labels.manage'), $role);
+            Sanctum::actingAs($u, ['*']);
+            $id = $this->postJson('/api/v1/box-labels', ['items' => [['description' => 'Shims', 'quantity' => 4]]])->assertCreated()->json('id');
+            $this->putJson("/api/v1/box-labels/{$id}", ['items' => [['description' => 'Shims', 'quantity' => 6]]])->assertOk();
+            $this->postJson("/api/v1/box-labels/{$id}/print", [])->assertOk();
+            $this->deleteJson("/api/v1/box-labels/{$id}")->assertOk();
+        }
+    }
+
     public function test_box_is_no_longer_a_storage_location_type(): void
     {
         $this->admin();

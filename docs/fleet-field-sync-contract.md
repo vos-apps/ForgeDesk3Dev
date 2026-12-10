@@ -298,3 +298,23 @@ ForgeDesk endpoints (outside the web/api middleware: no session, cookies or CSRF
 - `POST /field-direct/submissions` with headers `X-Field-User` (ForgeDesk user id) and `X-Field-Token`, and body `{submission_uuid, kind, asset_number, submitted_at, payload}`. Only `box_label_save` and `box_label_print` are accepted, from active, mobile-enabled administrators (otherwise 403). Answer: `{"status": "ingested|rejected|needs_review", "duplicate": bool, "error": "...", "box": {fa_box_labels row, items as an array} | null}`.
 
 The phone still puts the same submission (same `submission_uuid`) in its outbox and sends it through the field app. Both paths are recorded in `field_sync_log` by `submission_uuid`, so whichever arrives second is skipped: no second box and no second label. A bad token is refused before logging, so the sync copy is still processed. If ForgeDesk can't be reached or doesn't answer, nothing changes: the sync delivers it.
+
+## Partial loads (v12, no schema change)
+
+When a work order won't fit on one truck, the crew marks the load partial from the phone's shipment page, and ForgeDesk adds another trip for the rest so each load gets its own Pre-Trip and Post-Trip.
+
+| kind | `asset_number` | payload | permission |
+|---|---|---|---|
+| `shipment_partial` | shipment number | `{"note":"what's left"}` (`note` optional, ≤ 500 chars) | `shipments.inspect` or `shipments.manage` |
+
+The field server accepts it only for shipments published as `draft`, `pre_check_done` or `shipped`. ForgeDesk makes a new `draft` shipment with the same work order, jobs, custom job names, destination, pickup/drop-off, carrier, notes, pickup-by-others flag and load categories (with their descriptions; piece counts are not copied). It goes on the same ship date (today if the shipment had none) and directly after the original in that day's queue order. Every elevation on the original is tagged partial there (note: the crew's note plus "the rest is on SHP-…") and also put on the new trip, so delivery tracking keeps it owed until the later trip arrives; the office takes off the new trip whatever went entirely on the first. A shipment that is no longer open, or whose elevations are all already partial (a second phone marking the same load), => `needs_review` and nothing is created. The new trip reaches the phone on the next publish.
+
+## Box labels for more roles, and boxes on the shipment page (v13, no schema change)
+
+Two pseudo-permissions in `fa_users.permissions` now split what v10 gave administrators:
+- `box.tab`: the Boxes tab (every box, search, new box from the tab). Administrators only, like `dev.report`.
+- `box.labels`: making, editing and printing boxes, and the v11 direct token. Users whose ForgeDesk role is `admin`, `manager`, `office_staff` or `fabricator` (`User::BOX_LABEL_ROLES`). ForgeDesk re-checks the role on ingest and on direct sends.
+
+`/bootstrap` now always returns `boxes`: every active box plus `products` and `locations` for `box.labels` holders; for everyone else only the boxes on active shipments, with empty `products` and `locations`.
+
+On a shipment's page every user sees the boxes tied to it (from `fa_box_labels.shipment_number`, plus new boxes still waiting to send) and can open one read-only. `box.labels` holders also get **New box** (it starts on that shipment), Edit and Print. Box pages show the shipment by job name and date instead of its number.

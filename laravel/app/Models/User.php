@@ -225,6 +225,14 @@ class User extends Authenticatable
         return $this->role === 'admin';
     }
 
+    /** Roles that make and print box labels from the field app (and see boxes there). */
+    public const BOX_LABEL_ROLES = ['admin', 'manager', 'office_staff', 'fabricator'];
+
+    public function canMakeBoxLabels(): bool
+    {
+        return in_array($this->role, self::BOX_LABEL_ROLES, true);
+    }
+
     /**
      * Update last login timestamp
      */

@@ -63,9 +63,11 @@
   }
 
   function render() {
-    document.getElementById('hdrNumber').textContent = S.shipment_number + (S.trip ? ' · ' + S.trip : '');
+    // Like the queue's cards: "WO# - Job name" as the title, the SHP number underneath.
+    const names = S.jobs.map(j => j.job_name).concat(S.custom_jobs || []).join(', ');
+    document.getElementById('hdrNumber').textContent = [(S.work_orders || []).join(', '), names].filter(Boolean).join(' - ') || S.shipment_number;
     document.getElementById('hdrStatus').innerHTML = shStatus(S.status, S.pickup_by_others);
-    document.getElementById('hdrJob').textContent = S.jobs.map(j => `${j.job_name} (${j.job_number})`).concat(S.custom_jobs || []).join(', ');
+    document.getElementById('hdrJob').textContent = [S.shipment_number, S.trip, S.jobs.length ? 'Job ' + S.jobs.map(j => j.job_number).join(', ') : ''].filter(Boolean).join(' · ');
     renderDetails();
     renderElevations();
     renderVerifyBanner();
@@ -246,14 +248,29 @@
 
   function verifyDelivery() {
     const none = !(S.documents || []).length;
+    const elevs = S.elevations || [];
+    const name = e => esc(e.tag || '#' + e.id) + (e.type ? ` <span class="text-muted">${esc(e.type)}</span>` : '');
+    // Partial ones carry over; incomplete-but-untagged ones are the office's call (ticked = not fully delivered).
+    const partial = elevs.filter(e => e.partial);
+    const unsure = elevs.filter(e => !e.partial && !e.complete);
+    const going = e => (e.continues_on || []).length ? `<span class="text-muted">→ ${e.continues_on.map(x => esc(x.number)).join(', ')}</span>` : '<span class="text-muted">→ new delivery card</span>';
+    const partialHtml = partial.length ? `<div class="col-12"><div class="alert alert-warning mb-0">
+        <div class="fw-bold mb-1">These elevations are incomplete and will be added to a new delivery card:</div>
+        <ul class="mb-0 ps-3">${partial.map(e => `<li>${name(e)} ${going(e)}${e.partial_note ? `<div class="small text-muted">${esc(e.partial_note)}</div>` : ''}</li>`).join('')}</ul></div></div>` : '';
+    const unsureHtml = unsure.length ? `<div class="col-12"><div class="fw-bold">Not complete on the work order</div>
+        <div class="form-hint mb-1">Ticked ones are tagged partial and added to a new delivery card. Untick any that were fully delivered.</div>
+        ${unsure.map(e => `<label class="form-check mb-1"><input type="checkbox" class="form-check-input" data-incomplete="${e.id}" checked><span class="form-check-label">${name(e)}</span></label>`).join('')}</div>` : '';
     flModal('Verify ' + S.shipment_number,
       `<div class="col-12"><p class="mb-0">Confirm the delivery has been reviewed. The shipment will be closed out as ${byPhase('post')[0] && byPhase('post')[0].result !== 'pass' ? '<b>delivered with issues</b>' : '<b>delivered</b>'}.</p></div>` +
       (none ? `<div class="col-12"><div class="alert alert-warning mb-0">No signed shipping ticket has been uploaded for this shipment.</div></div>` : '') +
+      partialHtml + unsureHtml +
       flText('notes', 'Verification notes (optional)', '', 3),
       async f => {
-        await flApi(`/shipments/${SHIPMENT_ID}/verify`, 'POST', { notes: (f.querySelector('[name=notes]').value || '').trim() || null });
-        showNotification('Delivery verified.', 'success');
+        const ids = [...f.querySelectorAll('[data-incomplete]:checked')].map(c => +c.dataset.incomplete);
+        await flApi(`/shipments/${SHIPMENT_ID}/verify`, 'POST', { notes: (f.querySelector('[name=notes]').value || '').trim() || null, partial_elevation_ids: ids });
         await load();
+        const cards = [...new Set((S.elevations || []).filter(e => e.partial).flatMap(e => (e.continues_on || []).map(x => x.number)))];
+        showNotification('Delivery verified.' + (cards.length ? ` Incomplete elevations are on ${cards.join(', ')}.` : ''), 'success');
       }, 'Verify delivery');
   }
 
@@ -404,6 +421,8 @@
       ${rows.map(e => `<tr><td class="fw-bold">${esc(e.tag || '#' + e.id)}</td><td>${esc(e.type || '—')}</td>
         <td>${e.ship_quantity != null ? `<span class="fw-bold text-warning">${e.ship_quantity}</span> <span class="text-muted">of ${e.quantity}</span>` : (e.quantity ?? '')}</td>
         <td>${e.partial ? flBadge('Partial', 'warning') + `<div class="small text-muted">${esc(e.partial_note || '')}</div>` : '<span class="text-muted">Complete</span>'}
+          ${!e.partial && !e.complete ? '<div class="small text-warning"><i class="ti ti-alert-triangle me-1"></i>Not complete on the work order</div>' : ''}
+          ${e.partial && (e.continues_on || []).length ? `<div class="small"><i class="ti ti-truck me-1"></i>Rest on ${e.continues_on.map(x => `<a href="/shipments/${x.id}">${esc(x.number)}</a>`).join(', ')}</div>` : ''}
           ${(e.outstanding || []).map(o => `<div class="small text-warning"><i class="ti ti-corner-down-right me-1"></i>Delivered as part of ${esc(o.number)}${o.note ? ` <span class="text-muted">(${esc(o.note)})</span>` : ''}</div>`).join('')}</td>
         <td class="text-end">${canFlagElevs() ? `<button class="btn btn-sm" data-permission="shipments.manage" onclick="flagElevation(${e.id})">${e.partial ? 'Edit partial' : 'Mark partial'}</button>` : ''}</td></tr>`).join('')
         || '<tr><td colspan="5" class="text-center text-muted py-4">No elevations on this shipment yet.</td></tr>'}

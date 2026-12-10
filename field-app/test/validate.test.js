@@ -121,6 +121,14 @@ test('shipment_reschedule takes a date or clears it; precheck reuses the deliver
   assert.equal(validateSubmission(base({ kind: 'shipment_precheck', asset_number: 'SHP-1', payload: { items: [] } }), true).ok, false);
 });
 
+test('shipment_partial: optional note, trimmed and capped; refused for a shipment no longer open', () => {
+  const r = (payload, known = true) => validateSubmission(base({ kind: 'shipment_partial', asset_number: 'SHP-1', payload }), known);
+  assert.deepEqual(r({}).value.payload, {});
+  assert.deepEqual(r({ note: '  2 frames  ', extra: 1 }).value.payload, { note: '2 frames' });
+  assert.equal(r({ note: 'x'.repeat(900) }).value.payload.note.length, 500);
+  assert.equal(r({}, false).ok, false);
+});
+
 test('dev_report: needs a valid type and title, rebuilds payload, caps console output', () => {
   const dev = (payload) => validateSubmission(base({ kind: 'dev_report', asset_number: 'DEV', payload }), true);
   assert.equal(dev({ type: 'hack', title: 'x' }).ok, false);

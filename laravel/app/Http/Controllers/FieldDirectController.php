@@ -10,13 +10,13 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Str;
 
 /**
- * Direct box labels from an administrator's phone (sync contract v11). When the phone can reach ForgeDesk (usually on the
+ * Direct box labels from a phone of a box-label role (User::BOX_LABEL_ROLES) (sync contract v11). When the phone can reach ForgeDesk (usually on the
  * shop wifi) it sends a box-label submission here and the label prints at once, instead of waiting for the 2-minute sync.
  * The same submission also travels through the field app as usual; both paths share field_sync_log by submission_uuid,
  * so whichever arrives second is skipped.
  *
  * No session or cookie: the phone's page is on the field app's domain. It sends its ForgeDesk user id and the per-user
- * token that sync-out published (FieldSync::directToken). Only box-label kinds are accepted, and only from administrators.
+ * token that sync-out published (FieldSync::directToken). Only box-label kinds are accepted, and only from the box-label roles.
  */
 class FieldDirectController extends Controller
 {
@@ -42,7 +42,7 @@ class FieldDirectController extends Controller
         $user = $id ? User::find($id) : null;
         $token = (string) $request->header('X-Field-Token');
         if (! $user || $token === '' || ! hash_equals(FieldSync::directToken($user), $token)
-            || ! $user->is_active || $user->is_disabled || ! $user->mobile_app_access || ! $user->isAdmin()) {
+            || ! $user->is_active || $user->is_disabled || ! $user->mobile_app_access || ! $user->canMakeBoxLabels()) {
             return $this->cors(response()->json(['error' => 'Not allowed.'], 403));
         }
 

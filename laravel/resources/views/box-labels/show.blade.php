@@ -24,8 +24,8 @@
               <button class="dropdown-item" id="boxPdf"><i class="ti ti-file-type-pdf me-1"></i>Download PDF</button>
             </div>
           </div>
-          <button class="btn" id="boxEdit" data-permission="inventory.edit"><i class="ti ti-edit me-1"></i>Edit</button>
-          <button class="btn btn-outline-danger" id="boxDelete" data-permission="inventory.edit"><i class="ti ti-trash"></i></button>
+          <button class="btn" id="boxEdit" data-permission-any="inventory.edit,box_labels.manage"><i class="ti ti-edit me-1"></i>Edit</button>
+          <button class="btn btn-outline-danger" id="boxDelete" data-permission-any="inventory.edit,box_labels.manage"><i class="ti ti-trash"></i></button>
         </div>
       </div>
     </div>

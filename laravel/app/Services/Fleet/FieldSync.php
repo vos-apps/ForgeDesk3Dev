@@ -49,8 +49,11 @@ class FieldSync
 
     private const SHIPMENT_PERMISSIONS = ['shipments.view', 'shipments.manage', 'shipments.inspect'];
 
-    /** Pseudo-permissions published to administrators only: phone bug reports and box labels (contract v6, v10). */
-    private const ADMIN_FLAGS = ['dev.report', 'box.labels'];
+    /**
+     * Pseudo-permissions, not ForgeDesk permissions: the bug button and the Boxes tab (administrators), and making and
+     * printing boxes (User::BOX_LABEL_ROLES). Contract v6, v10, v13.
+     */
+    private const ADMIN_FLAGS = ['dev.report', 'box.tab', 'box.labels'];
 
     private const PHOTO_MIMES = ['image/jpeg' => 'jpg', 'image/png' => 'png', 'image/webp' => 'webp'];
 
@@ -374,16 +377,20 @@ class FieldSync
                 'password_hash' => $canSignIn ? $u->password : '',
                 // Only the shipment permissions are published, to hide buttons on the phone. ForgeDesk re-checks them on ingest.
                 'permissions' => json_encode($canSignIn ? array_values(array_filter(
-                    // `dev.report` and `box.labels` are pseudo-permissions: administrators only (bug button, Boxes tab).
+                    // `dev.report` (bug button) and `box.tab` (Boxes tab) are for administrators; `box.labels` goes by role.
                     [...self::SHIPMENT_PERMISSIONS, ...self::ADMIN_FLAGS],
-                    fn ($p) => in_array($p, self::ADMIN_FLAGS, true) ? $u->isAdmin() : $u->hasPermission($p)
+                    fn ($p) => match ($p) {
+                        'dev.report', 'box.tab' => $u->isAdmin(),
+                        'box.labels' => $u->canMakeBoxLabels(),
+                        default => $u->hasPermission($p),
+                    }
                 )) : []),
                 'is_active' => (bool) $canSignIn,
                 'synced_at' => $now,
             ];
         })->all();
 
-        // Direct box-label token (contract v11): administrators only, and only while direct sends are on and the
+        // Direct box-label token (contract v11): box-label roles only, and only while direct sends are on and the
         // field DB has the column.
         $withDirect = $remote->getSchemaBuilder()->hasColumn('fa_users', 'direct_token');
         $direct = $withDirect && config('fleet.direct.enabled');
@@ -392,7 +399,7 @@ class FieldSync
             $updated[] = 'direct_token';
             foreach ($rows as $i => $row) {
                 $u = $users->firstWhere('id', $row['forgedesk_user_id']);
-                $rows[$i]['direct_token'] = $direct && $row['is_active'] && $u->isAdmin() ? self::directToken($u) : null;
+                $rows[$i]['direct_token'] = $direct && $row['is_active'] && $u->canMakeBoxLabels() ? self::directToken($u) : null;
             }
         }
 
@@ -410,7 +417,7 @@ class FieldSync
 
     /**
      * A user's direct box-label token: an HMAC of their id and password hash under the app key, so it changes when the
-     * password does and can't be forged without the key. Only ever accepted for box labels from administrators.
+     * password does and can't be forged without the key. Only ever accepted for box labels from the box-label roles.
      */
     public static function directToken(User $u): string
     {
@@ -490,7 +497,7 @@ class FieldSync
         if (! is_array($payload)) {
             return ['rejected', 'Payload is not valid JSON.', null];
         }
-        if (! in_array($row->kind, ['inspection', 'meter', 'defect', 'shipment_inspection', 'shipment_precheck', 'shipment_create', 'shipment_reschedule', 'shipment_ship', 'dev_report', 'box_label_save', 'box_label_print'], true)) {
+        if (! in_array($row->kind, ['inspection', 'meter', 'defect', 'shipment_inspection', 'shipment_precheck', 'shipment_create', 'shipment_reschedule', 'shipment_ship', 'shipment_partial', 'dev_report', 'box_label_save', 'box_label_print'], true)) {
             return ['rejected', 'Unknown submission kind.', null];
         }
         $by = Str::limit(trim((string) ($row->submitted_by ?? '')), 100, '') ?: 'field app';
@@ -506,6 +513,15 @@ class FieldSync
         }
         if ($row->kind === 'shipment_inspection') {
             return $this->ingestShipmentInspection($row, $payload, $by, $this->deviceTime($row->submitted_at ?? null), $remote);
+        }
+        if ($row->kind === 'shipment_partial') {
+            // The crew loading the truck says it; inspecting is enough, like the Pre-Trip it comes with.
+            $user = $this->submitter($row, 'shipments.inspect') ?? $this->submitter($row, 'shipments.manage');
+            if (! $user) {
+                return ['rejected', 'The submitting user does not have permission for this.', null];
+            }
+
+            return $this->ingestShipmentPartial($row, $payload, $user);
         }
         if (in_array($row->kind, ['shipment_precheck', 'shipment_create', 'shipment_reschedule', 'shipment_ship'], true)) {
             // These change shipments, so the submitting person must hold the matching ForgeDesk permission.
@@ -676,25 +692,25 @@ class FieldSync
         return ['ingested', null, ['dev_item', $item->id]];
     }
 
-    /** An active, mobile-enabled administrator, or null. */
-    private function adminSubmitter(object $row): ?User
+    /** An active, mobile-enabled administrator (or whoever `$allowed` accepts), or null. */
+    private function adminSubmitter(object $row, ?\Closure $allowed = null): ?User
     {
         $id = (int) ($row->submitted_by_user_id ?? 0);
         $user = $id ? User::find($id) : null;
 
-        return $user && $user->is_active && ! $user->is_disabled && $user->mobile_app_access && $user->isAdmin() ? $user : null;
+        return $user && $user->is_active && ! $user->is_disabled && $user->mobile_app_access && ($allowed ? $allowed($user) : $user->isAdmin()) ? $user : null;
     }
 
     /**
      * A box made or edited on the phone (`box_label_save`, asset_number = box number or NEW-xxxxxx), or a reprint
-     * (`box_label_print`, asset_number = box number). Administrators only (contract v10). Part numbers that no longer
+     * (`box_label_print`, asset_number = box number). Box-label roles only (contract v10, v13). Part numbers that no longer
      * match a product are kept as free-text lines; an unknown location or shipment is left off, not guessed.
      */
     private function ingestBoxLabel(object $row, array $p): array
     {
-        $user = $this->adminSubmitter($row);
+        $user = $this->adminSubmitter($row, fn (User $u) => $u->canMakeBoxLabels());
         if (! $user) {
-            return ['rejected', 'Only administrators can make box labels from the phone.', null];
+            return ['rejected', 'This user cannot make box labels from the phone.', null];
         }
         $printer = in_array($p['print'] ?? $p['printer'] ?? null, \App\Models\CompanySetting::LABEL_PRINTERS, true) ? ($p['print'] ?? $p['printer']) : null;
         $number = (string) $row->asset_number;
@@ -832,6 +848,38 @@ class FieldSync
         $shipment->update(['status' => 'shipped', 'shipped_at' => now(), 'ship_date' => $shipment->ship_date ?? now()->toDateString()]);
 
         return ['ingested', null, ['shipment', $shipment->id]];
+    }
+
+    /** "This load is a partial": another trip with the same details on the same day, so each load is inspected. */
+    private function ingestShipmentPartial(object $row, array $p, User $user): array
+    {
+        $v = Validator::make($p, ['note' => 'nullable|string|max:500']);
+        if ($v->fails()) {
+            return ['rejected', $v->errors()->first(), null];
+        }
+
+        return DB::transaction(function () use ($row, $p, $user) {
+            $shipment = Shipment::where('shipment_number', (string) $row->asset_number)->lockForUpdate()->first();
+            if (! $shipment) {
+                return ['rejected', 'Unknown shipment number.', null];
+            }
+            if (! in_array($shipment->status, ['draft', 'pre_check_done', 'shipped'], true)) {
+                return ['needs_review', "Shipment is {$shipment->status}; no trip was added.", null];
+            }
+            // Two phones (or a resend after a reinstall) marking the same load: the first one already split it.
+            $rows = DB::table('shipment_elevations')->where('shipment_id', $shipment->id);
+            if ((clone $rows)->exists() && ! (clone $rows)->where('partial', false)->exists()) {
+                return ['needs_review', 'This load was already marked partial; no second trip was added.', null];
+            }
+            $new = app(\App\Services\Shipping\WorkOrderShipmentService::class)->addPartialTrip($shipment, $user->id, $p['note'] ?? null);
+            SystemNotification::create(['type' => 'shipment_partial', 'level' => 'info',
+                'title' => 'Load split into another trip',
+                'message' => "{$user->name} marked {$shipment->shipment_number} as a partial load on the field app; {$new->shipment_number} was added"
+                    .($new->ship_date ? ' on '.$new->ship_date->format('M j') : '').'.',
+                'data' => ['shipment_id' => $new->id]]);
+
+            return ['ingested', null, ['shipment', $new->id]];
+        });
     }
 
     private function ingestShipmentReschedule(object $row, array $p, ?User $user = null): array

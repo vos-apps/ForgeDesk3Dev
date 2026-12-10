@@ -410,12 +410,12 @@ Route::middleware('auth:sanctum')->group(function () {
         // Box labels: parts packed in a box, not tied to a storage location (shipment / location optional).
         $bl = \App\Http\Controllers\Api\BoxLabelController::class;
         Route::get('/box-labels', [$bl, 'index'])->middleware('permission:inventory.view');
-        Route::post('/box-labels', [$bl, 'store'])->middleware('permission:inventory.edit');
+        Route::post('/box-labels', [$bl, 'store'])->middleware('permission:inventory.edit,box_labels.manage');
         Route::get('/box-labels/{id}/pdf', [$bl, 'pdf'])->middleware('permission:inventory.view');
         Route::post('/box-labels/{id}/print', [$bl, 'print'])->middleware('permission:inventory.view');
         Route::get('/box-labels/{id}', [$bl, 'show'])->middleware('permission:inventory.view');
-        Route::put('/box-labels/{id}', [$bl, 'update'])->middleware('permission:inventory.edit');
-        Route::delete('/box-labels/{id}', [$bl, 'destroy'])->middleware('permission:inventory.edit');
+        Route::put('/box-labels/{id}', [$bl, 'update'])->middleware('permission:inventory.edit,box_labels.manage');
+        Route::delete('/box-labels/{id}', [$bl, 'destroy'])->middleware('permission:inventory.edit,box_labels.manage');
 
         // Storage Locations (Master Location Management)
         Route::get('/storage-locations-tree', [App\Http\Controllers\Api\StorageLocationController::class, 'tree'])->middleware('permission:inventory.view');

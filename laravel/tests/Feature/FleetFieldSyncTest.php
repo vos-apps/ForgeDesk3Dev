@@ -473,7 +473,7 @@ class FleetFieldSyncTest extends TestCase
     {
         $this->boxTables();
         $admin = $this->mobileUser(['role' => 'admin', 'email' => 'boss@example.com']);
-        $crew = $this->mobileUser(['role' => 'manager', 'email' => 'crew@example.com']);
+        $crew = $this->mobileUser(['role' => 'viewer', 'email' => 'crew@example.com']);
         $p = $this->boxProduct('HNG-1');
         $loc = \App\Models\StorageLocation::create(['name' => 'Shelf 4', 'code' => 'FAB-E-2-4', 'type' => 'shelf', 'is_active' => true]);
         app(\App\Services\BoxLabelService::class)->save(null, ['name' => 'Hinges', 'storage_location_id' => $loc->id,
@@ -492,6 +492,16 @@ class FleetFieldSyncTest extends TestCase
         $users = $this->remoteUsers();
         $this->assertContains('box.labels', json_decode($users[$admin->id]->permissions, true));
         $this->assertNotContains('box.labels', json_decode($users[$crew->id]->permissions, true));
+        $this->assertContains('box.tab', json_decode($users[$admin->id]->permissions, true));
+        // Managers, office staff and fabricators make and print boxes, but the Boxes tab and bug button are admin-only.
+        foreach (['manager', 'office_staff', 'fabricator'] as $role) {
+            $u = $this->mobileUser(['role' => $role, 'email' => "{$role}@example.com"]);
+            $this->artisan('fleet:sync-out')->assertSuccessful();
+            $perms = json_decode($this->remoteUsers()[$u->id]->permissions, true);
+            $this->assertContains('box.labels', $perms, $role);
+            $this->assertNotContains('box.tab', $perms, $role);
+            $this->assertNotContains('dev.report', $perms, $role);
+        }
 
         // A product that goes inactive drops off the phone's part list.
         $p->update(['is_active' => false]);
@@ -503,7 +513,7 @@ class FleetFieldSyncTest extends TestCase
     {
         config(['services.label_printer.fake' => true]);
         $admin = $this->mobileUser(['role' => 'admin', 'email' => 'boss@example.com']);
-        $crew = $this->mobileUser(['role' => 'manager', 'email' => 'crew@example.com']);
+        $crew = $this->mobileUser(['role' => 'viewer', 'email' => 'crew@example.com']);
         $p = $this->boxProduct('HNG-1');
         $loc = \App\Models\StorageLocation::create(['name' => 'Shelf 4', 'code' => 'S4', 'type' => 'shelf', 'is_active' => true]);
         $as = fn (string $uuid, User $u) => DB::connection('fieldsync')->table('fa_submissions')->where('submission_uuid', $uuid)->update(['submitted_by_user_id' => $u->id]);
@@ -527,6 +537,14 @@ class FleetFieldSyncTest extends TestCase
         $this->assertNotNull($box->last_printed_at);
         $this->assertStringContainsString('SHP-99999', FieldSyncLog::where('submission_uuid', $ok)->value('error'));
         $this->assertSame('rejected', FieldSyncLog::where('submission_uuid', $bad)->value('status'));
+
+        // A fabricator can make and print boxes from the phone too.
+        $fab = $this->mobileUser(['role' => 'fabricator', 'email' => 'fab@example.com']);
+        $fabBox = $this->submit('box_label_save', 'NEW-FA12FA34', ['items' => [['description' => 'Screws', 'quantity' => 5]]]);
+        $as($fabBox, $fab);
+        $this->artisan('fleet:sync-in')->assertSuccessful();
+        $this->assertSame('ingested', FieldSyncLog::where('submission_uuid', $fabBox)->value('status'));
+        $this->assertSame($fab->id, \App\Models\BoxLabel::where('created_by', $fab->id)->sole()->created_by);
 
         $edit = $this->submit('box_label_save', $box->box_number, ['items' => [['description' => 'Only this now', 'quantity' => 1]]]);
         $reprint = $this->submit('box_label_print', $box->box_number, ['printer' => 'office']);
@@ -555,10 +573,10 @@ class FleetFieldSyncTest extends TestCase
         $this->boxTables();
         Schema::connection('fieldsync')->table('fa_users', fn ($t) => $t->text('direct_token')->nullable());
         $admin = $this->mobileUser(['role' => 'admin', 'email' => 'boss@example.com']);
-        $crew = $this->mobileUser(['role' => 'manager', 'email' => 'crew@example.com']);
+        $crew = $this->mobileUser(['role' => 'viewer', 'email' => 'crew@example.com']);
         $this->boxProduct('HNG-1');
 
-        // Only administrators get a token, and it is the one ForgeDesk accepts.
+        // Only the box-label roles get a token, and it is the one ForgeDesk accepts.
         $this->artisan('fleet:sync-out')->assertSuccessful();
         $remote = $this->remoteUsers();
         $this->assertSame(\App\Services\Fleet\FieldSync::directToken($admin), $remote[$admin->id]->direct_token);
