@@ -748,6 +748,21 @@
       });
   }
 
+  // ---- Quantity inputs (.hw-qty) ----
+  // The arrows (and the spinner) step by whole numbers; a decimal can still be typed. A step of 1 is only set
+  // while stepping, so a typed 1.5 never trips the browser's step check when a form is submitted.
+  (() => {
+    const isQty = el => el?.matches?.('input.hw-qty');
+    const settle = el => { el.step = el.value === '' || Number.isInteger(Number(el.value)) ? '1' : 'any'; };
+    document.addEventListener('pointerdown', e => { if (isQty(e.target)) e.target.step = '1'; }, true);
+    document.addEventListener('keydown', e => {
+      if (!isQty(e.target)) return;
+      if (e.key === 'ArrowUp' || e.key === 'ArrowDown') e.target.step = '1';
+      else settle(e.target); // e.g. Enter submitting the form right after a click into a 1.5
+    }, true);
+    ['input', 'focusout'].forEach(type => document.addEventListener(type, e => { if (isQty(e.target)) settle(e.target); }, true));
+  })();
+
   // ---- Items & Backers workspace ----
   // The stored data is one row per (item, side, series, backer). The grid works one duty at a time: pick the
   // manufacturer and the duty, then list as many backers as that duty takes, each with a door and a frame quantity
@@ -756,6 +771,8 @@
   const HW_SERIES = @json(array_keys(\App\Services\Configurator\BackerSelection::DUTIES));
   const HW_DUTY_LABELS = @json(\App\Services\Configurator\BackerSelection::DUTIES);
   const HW_MAKERS = @json(\App\Services\Configurator\BackerSelection::MANUFACTURERS);
+  // Handed backers (shims): a line can be limited to LH / RHR or RH / LHR doors; blank = any hand.
+  const HW_HANDS = @json(\App\Services\Configurator\BackerSelection::HANDS);
   const hwDuty = series => HW_DUTY_LABELS[series] || series;
   const hwWs = { itemId: null, maker: HW_MAKERS[0], series: HW_SERIES[0], groups: [], extra: [], original: '', saving: false, addAfterCreate: null };
 
@@ -781,23 +798,23 @@
   }
 
   // One line of the grid: a backer in one manufacturer's duty, with a { qty, notes } cell per side.
-  function hwWsNewGroup(maker, series, backerId, pn, description) {
+  function hwWsNewGroup(maker, series, backerId, pn, description, hand) {
     const lines = {};
     HW_SIDES.forEach(([side]) => { lines[side] = null; });
-    return { manufacturer: maker, series, backer_id: backerId || null, pn: pn || null, description: description || null, lines };
+    return { manufacturer: maker, series, backer_id: backerId || null, pn: pn || null, description: description || null, hand: hand || null, lines };
   }
 
   function hwWsBuild(rows) {
     const groups = [], extra = [];
     (rows || []).slice().sort((a, b) => (a.sort_order - b.sort_order) || (a.id - b.id)).forEach(row => {
-      const data = { manufacturer: hwWsMakerOf(row), backer_id: row.backer_id || null, pn: row.pn || null, description: row.description || null, qty: String(parseFloat(row.qty)), notes: row.notes || null };
+      const data = { manufacturer: hwWsMakerOf(row), backer_id: row.backer_id || null, pn: row.pn || null, description: row.description || null, hand: row.hand || null, qty: String(parseFloat(row.qty)), notes: row.notes || null };
       if (!HW_SIDES.some(([side]) => side === row.side) || !HW_SERIES.includes(row.series)) {
         extra.push({ ...data, side: row.side, series: row.series, qty: parseFloat(row.qty) });
         return;
       }
       // A repeated (backer, side, series) row gets its own line so nothing is merged away.
-      let group = groups.find(g => g.manufacturer === data.manufacturer && g.series === row.series && g.backer_id == data.backer_id && g.pn === data.pn && g.description === data.description && !g.lines[row.side]);
-      if (!group) { group = hwWsNewGroup(data.manufacturer, row.series, data.backer_id, data.pn, data.description); groups.push(group); }
+      let group = groups.find(g => g.manufacturer === data.manufacturer && g.series === row.series && g.backer_id == data.backer_id && g.pn === data.pn && g.description === data.description && g.hand === data.hand && !g.lines[row.side]);
+      if (!group) { group = hwWsNewGroup(data.manufacturer, row.series, data.backer_id, data.pn, data.description, data.hand); groups.push(group); }
       group.lines[row.side] = { qty: data.qty, notes: data.notes };
     });
     return { groups, extra };
@@ -811,7 +828,7 @@
     HW_SERIES.forEach(series => hwWs.groups.filter(g => g.series === series).forEach(g => HW_SIDES.forEach(([side]) => {
       const cell = g.lines[side];
       if (!hwWsFilled(cell)) return;
-      rows.push({ side, series, manufacturer: g.manufacturer, backer_id: g.backer_id, pn: g.pn, description: g.description, qty: parseFloat(cell.qty), notes: cell.notes });
+      rows.push({ side, series, manufacturer: g.manufacturer, backer_id: g.backer_id, pn: g.pn, description: g.description, hand: g.hand, qty: parseFloat(cell.qty), notes: cell.notes });
     })));
     return rows.concat(hwWs.extra);
   }
@@ -875,12 +892,15 @@
             <select class="form-select form-select-sm" aria-label="Backer" onchange="hwWsChangeBacker(${gi}, this.value)" ${disabled}>
               <option value="">${g.pn ? 'No library backer' : '— select a backer —'}</option>${options}
             </select>
+            <select class="form-select form-select-sm w-auto" aria-label="Hand" title="Which doors get this backer" onchange="hwWsSetHand(${gi}, this.value)" ${disabled}>
+              <option value="">Any hand</option>${Object.entries(HW_HANDS).map(([v, l]) => `<option value="${v}" ${g.hand === v ? 'selected' : ''}>${esc(l)}</option>`).join('')}
+            </select>
             ${backer && manage ? `<button type="button" class="btn btn-sm btn-icon" title="Edit backer" aria-label="Edit backer ${esc(backer.pn)}" onclick="hwWsEditBacker(${backer.id})"><i class="ti ti-pencil"></i></button>` : ''}
           </div>
           ${details ? `<div class="small mt-1">${details}</div>` : ''}
           ${extra ? `<div class="hwws-line-extra">${extra}</div>` : ''}
         </td>
-        ${HW_SIDES.map(([side, label]) => `<td><input type="number" step="0.001" min="0" class="form-control form-control-sm" aria-label="${label} quantity" placeholder="–"
+        ${HW_SIDES.map(([side, label]) => `<td><input type="number" step="any" min="0" class="form-control form-control-sm hw-qty" aria-label="${label} quantity" placeholder="–"
             value="${esc(g.lines[side]?.qty ?? '')}" oninput="hwWsSetQty(this, ${gi}, '${side}')" onchange="hwWsRender()" ${disabled}></td>`).join('')}
         <td><input type="text" class="form-control form-control-sm" aria-label="Notes" value="${esc(mixed ? '' : (notes[0] || ''))}"
             placeholder="${mixed ? 'differs by side' : 'notes'}" title="${mixed ? esc(HW_SIDES.filter(([s]) => g.lines[s]?.notes).map(([s, l]) => `${l}: ${g.lines[s].notes}`).join('\n')) : ''}"
@@ -989,7 +1009,7 @@
   // Start an empty duty from another duty's backers, to adjust from there.
   function hwWsCopyFrom(series) {
     hwWs.groups.filter(g => g.manufacturer === hwWs.maker && g.series === series).forEach(g => {
-      const copy = hwWsNewGroup(g.manufacturer, hwWs.series, g.backer_id, g.pn, g.description);
+      const copy = hwWsNewGroup(g.manufacturer, hwWs.series, g.backer_id, g.pn, g.description, g.hand);
       HW_SIDES.forEach(([side]) => { copy.lines[side] = g.lines[side] ? { ...g.lines[side] } : null; });
       hwWs.groups.push(copy);
     });
@@ -999,6 +1019,11 @@
   function hwWsChangeBacker(gi, backerId) {
     // Picking a different backer drops any custom PN/description that belonged to the old one.
     Object.assign(hwWs.groups[gi], { backer_id: backerId ? Number(backerId) : null, pn: null, description: null });
+    hwWsRender();
+  }
+
+  function hwWsSetHand(gi, hand) {
+    hwWs.groups[gi].hand = hand || null;
     hwWsRender();
   }
 
@@ -1161,8 +1186,10 @@
     document.getElementById('hwlib-item-handed').checked = !!i?.handed;
     document.getElementById('hwlib-item-pushpull').value = i?.push_pull || '';
 
-    const itemOptions = (excludeId) => hwItems.filter(x => x.id != excludeId).map(x => `<option value="${x.id}">${esc(x.name)}</option>`).join('');
-    document.getElementById('hwlib-item-strike').innerHTML = '<option value="">— none —</option>' + itemOptions(id);
+    const itemOptions = (excludeId, keep = x => true) => hwItems.filter(x => x.id != excludeId && keep(x)).map(x => `<option value="${x.id}">${esc(x.name)}</option>`).join('');
+    // Only items in the Strike category can be a default strike.
+    const isStrike = x => hwFindCategory(x.category_id)?.name === 'Strike';
+    document.getElementById('hwlib-item-strike').innerHTML = '<option value="">— none —</option>' + itemOptions(id, isStrike);
     document.getElementById('hwlib-item-strike').value = i?.default_strike_item_id || '';
     document.getElementById('hwlib-item-cover').innerHTML = '<option value="">— none —</option>' + itemOptions(id);
     document.getElementById('hwlib-item-cover').value = i?.default_cover_item_id || '';
@@ -1322,7 +1349,7 @@
           const f = hwFindFastener(row.fastener_id);
           return `<tr>
             <td><strong>${esc(f?.pn || '?')}</strong><div class="text-muted small">${esc(f?.description || '')}</div></td>
-            <td><input type="number" step="0.001" min="0" class="form-control form-control-sm" aria-label="${esc(f?.pn || '')} quantity" value="${esc(row.qty)}" oninput="hwBkSet(${i}, 'qty', this.value)" ${disabled}></td>
+            <td><input type="number" step="any" min="0" class="form-control form-control-sm hw-qty" aria-label="${esc(f?.pn || '')} quantity" value="${esc(row.qty)}" oninput="hwBkSet(${i}, 'qty', this.value)" ${disabled}></td>
             <td><input type="text" class="form-control form-control-sm" aria-label="${esc(f?.pn || '')} notes" placeholder="notes" value="${esc(row.notes || '')}" oninput="hwBkSet(${i}, 'notes', this.value || null)" ${disabled}></td>
             <td class="w-1">${manage ? `<button type="button" class="btn btn-sm btn-icon text-danger" title="Remove from this backer" aria-label="Remove ${esc(f?.pn || '')} from this backer" onclick="hwBkRemove(${i})"><i class="ti ti-trash"></i></button>` : ''}</td>
           </tr>`;
@@ -1399,7 +1426,7 @@
     return `
       <div class="row g-2 align-items-center mb-2 hwlib-backer-fastener-row">
         <div class="col-md-6"><select class="form-select form-select-sm hwlib-bf-fastener"><option value="">— select —</option>${fastenerOptions}</select></div>
-        <div class="col-md-3"><input type="number" step="0.001" class="form-control form-control-sm hwlib-bf-qty" placeholder="qty" value="${row?.qty ?? 1}"></div>
+        <div class="col-md-3"><input type="number" step="any" min="0" class="form-control form-control-sm hwlib-bf-qty hw-qty" placeholder="qty" value="${row?.qty ?? 1}"></div>
         <div class="col-md-2"><input type="text" class="form-control form-control-sm hwlib-bf-notes" placeholder="notes" value="${esc(row?.notes || '')}"></div>
         <div class="col-md-1"><button type="button" class="btn btn-sm btn-icon text-danger" onclick="this.closest('.hwlib-backer-fastener-row').remove()"><i class="ti ti-x"></i></button></div>
       </div>`;

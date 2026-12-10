@@ -410,7 +410,7 @@ class PackageReportService
 
         $links = $this->pageLinks($config, $kind, $leaf, $variables);
         $data['hwlib_hardware'] = $this->hardwareSchedule($config, $kind, $this->scheduleLinks($config, $kind, $leaf, $links), $variables, $leaf);
-        $data['hwlib_backers'] = $this->backerRows($config, $kind, $links);
+        $data['hwlib_backers'] = $this->backerRows($config, $kind, $links, $leaf);
         $data['hwlib_variables'] = $this->variableRows($links, $variables, $kind);
         $data['hwlib_inspection'] = $this->inspectionRows($links, $variables, $kind);
 
@@ -599,13 +599,14 @@ class PackageReportService
         return $rows;
     }
 
-    /** Backers/fasteners keyed to this sheet's side, for the links on this sheet. */
-    private function backerRows(DoorFrameConfiguration $config, string $kind, Collection $links): array
+    /** Backers/fasteners keyed to this sheet's side, for the links on this sheet (and, on a pair's door sheet, its leaf's hand). */
+    private function backerRows(DoorFrameConfiguration $config, string $kind, Collection $links, ?array $leaf = null): array
     {
         $backers = [];
         $fasteners = [];
+        $sheetLeaf = $kind === 'door' && $leaf && $leaf['role'] !== 'single' ? ($leaf['active'] ? 'active' : 'inactive') : null;
         foreach ($links as $link) {
-            $itemBackers = (new BackerSelection)->rows($config, $link, $kind)->whereNotNull('backer_id');
+            $itemBackers = (new BackerSelection)->rows($config, $link, $kind, $sheetLeaf)->whereNotNull('backer_id');
             foreach ($itemBackers as $b) {
                 $qty = (float) $b->qty * $this->sheetLinkQty($link, $kind, $config);
                 if (! $qty) {

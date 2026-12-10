@@ -475,6 +475,8 @@ class ConfiguratorHwlibAdminController extends Controller
                 function ($attribute, $value, $fail) use ($ignoreId) {
                     if ($ignoreId && $value == $ignoreId) {
                         $fail('An item cannot be its own default strike item.');
+                    } elseif ($value && ConfiguratorHwlibItem::with('category')->find($value)?->category?->name !== 'Strike') {
+                        $fail('The default strike item must be in the Strike category.');
                     }
                 },
             ],
@@ -551,6 +553,7 @@ class ConfiguratorHwlibAdminController extends Controller
             'backers.*.description' => 'nullable|string|max:255',
             'backers.*.qty' => 'required|numeric',
             'backers.*.notes' => 'nullable|string',
+            'backers.*.hand' => 'nullable|in:'.implode(',', array_keys(BackerSelection::HANDS)),
         ]);
 
         DB::transaction(function () use ($item, $data) {
@@ -564,6 +567,7 @@ class ConfiguratorHwlibAdminController extends Controller
                 'description' => $row['description'] ?? null,
                 'qty' => $row['qty'],
                 'notes' => $row['notes'] ?? null,
+                'hand' => $row['hand'] ?? null,
                 'sort_order' => $i,
             ], array_values($data['backers']), array_keys(array_values($data['backers']))));
         });
