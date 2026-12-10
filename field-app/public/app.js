@@ -533,6 +533,9 @@ const pad2 = (n) => String(n).padStart(2, '0');
 const todayStr = () => { const d = new Date(); return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`; };
 const prettyDate = (iso) => new Date(`${iso}T12:00:00`).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' });
 const findShipment = (n) => state.shipments.find((x) => x.shipment_number === n);
+/** What a shipment is called on the phone: its job names, else where it's going (the drop-off), else "No job". */
+const shipName = (sh) => sh?.job_label || sh?.dropoff_name || '';
+const shipLabel = (sh) => shipName(sh) || 'No job';
 
 /** What this phone has already sent for a kind (still queued, or recently accepted), by shipment number. */
 const SENT_GRACE_MS = 2 * 3600 * 1000;
@@ -692,7 +695,7 @@ function viewTrip(number) {
   $app.innerHTML = `
     ${topbar('Trip details', `#/shipment/${encodeURIComponent(sh.shipment_number)}`)}${statusBanner()}
     <div class="card">
-      <div class="row"><div class="grow"><strong>${esc(sh.job_label || 'No job')}</strong>
+      <div class="row"><div class="grow"><strong>${esc(shipLabel(sh))}</strong>
         <div class="muted small">${esc([sh.ship_date ? prettyDate(sh.ship_date) : 'No date', sh.loads].filter(Boolean).join(' · '))}</div></div>${shipChip(sh.status)}</div>
       ${sh.carrier ? `<p class="small" style="margin:8px 0 0">Carrier / driver: ${esc(sh.carrier)}</p>` : ''}
     </div>
@@ -742,7 +745,7 @@ function shipRow(sh, chipHtml) {
   return `<li><a href="${href}" data-go="${href}">
     <span class="avatar ${tone}">${icon(sh.status === 'shipped' ? 'truck' : sh.status === 'pre_check_done' ? 'check' : 'box')}</span>
     <div class="grow">
-    <div><span class="num">${esc(sh.job_label || 'No job')}</span></div>
+    <div><span class="num">${esc(shipLabel(sh))}</span></div>
     <div class="small muted">${esc([sh.ship_date ? prettyDate(sh.ship_date) : 'No date', sh.destination, sh.loads].filter(Boolean).join(' · '))}</div>
     ${woTags(sh) ? `<div class="small"><strong>${esc(woTags(sh))}</strong></div>` : ''}</div>
     ${chipHtml ?? shipChip(sh.status)}</a></li>`;
@@ -1070,7 +1073,7 @@ function viewShipmentCheck(number, phase) {
   const photoItems = items.filter((i) => i.input_type === 'photo');
   const photoTitle = pre ? 'Photos of the load' : 'Photos of the delivery';
   $app.innerHTML = `
-    ${topbar(pre ? 'Pre-Trip' : 'Post-Trip', card, '', sh.job_label || '')}${statusBanner()}
+    ${topbar(pre ? 'Pre-Trip' : 'Post-Trip', card, '', shipName(sh))}${statusBanner()}
     ${sh.destination ? `<p class="muted small" style="margin-top:0">${esc(sh.destination)}</p>` : ''}
     ${workOrdersHtml(sh)}
     <form id="f" novalidate>
@@ -1176,7 +1179,7 @@ function viewShipment(number) {
   $app.innerHTML = `
     ${topbar('Shipment', listHash())}${statusBanner()}
     <div class="card">
-      <div class="row"><div class="grow"><strong>${esc(sh.job_label || 'No job')}</strong><div class="muted">${esc(sh.loads || '')}</div></div>${chip}</div>
+      <div class="row"><div class="grow"><strong>${esc(shipLabel(sh))}</strong><div class="muted">${esc(sh.loads || '')}</div></div>${chip}</div>
       <p class="small" style="margin:10px 0 0">Ship date: <strong>${sh.ship_date ? esc(prettyDate(sh.ship_date)) : 'not scheduled'}</strong></p>
       ${sh.destination ? `<p class="small" style="margin:6px 0 0">Destination: ${esc(sh.destination)}</p>` : ''}
       ${stopHtml('Pickup', sh.pickup_name, sh.pickup_address)}
@@ -1355,7 +1358,7 @@ let boxReturn = null, boxFor = null;
 /** A box's shipment as the crew knows it (job name and date), not its number. */
 const boxShipmentLabel = (number) => {
   const sh = findShipment(number);
-  return sh ? [sh.job_label || 'No job', sh.ship_date ? prettyDate(sh.ship_date) : ''].filter(Boolean).join(' · ') : number;
+  return sh ? [shipLabel(sh), sh.ship_date ? prettyDate(sh.ship_date) : ''].filter(Boolean).join(' · ') : number;
 };
 const qtyText = (n) => String(Number(n)).replace(/\.0+$/, '');
 const boxLines = (b) => (b.items || []).map((i) => `${i.sku ? `<strong>${esc(i.sku)}</strong> ` : ''}<span class="muted">${esc(i.description || '')}</span>`);
@@ -1479,7 +1482,7 @@ function viewBoxEdit(number) {
         <label for="nm" style="margin-top:0">Name</label><input id="nm" maxlength="255" autocomplete="off" value="${esc(box?.name || '')}" placeholder="Box number is used if blank">
         <label for="ls">Stored at</label><div id="locChip" class="chips"></div>
         <input id="ls" type="search" placeholder="Search location" autocomplete="off"><ul class="list pick" id="ll"></ul>
-        <label for="sh">Shipment</label><select id="sh"><option value="">None</option>${state.shipments.map((s) => `<option value="${esc(s.shipment_number)}" ${preset === s.shipment_number ? 'selected' : ''}>${esc([s.job_label || 'No job', s.ship_date ? prettyDate(s.ship_date) : ''].filter(Boolean).join(' · '))}</option>`).join('')}
+        <label for="sh">Shipment</label><select id="sh"><option value="">None</option>${state.shipments.map((s) => `<option value="${esc(s.shipment_number)}" ${preset === s.shipment_number ? 'selected' : ''}>${esc([shipLabel(s), s.ship_date ? prettyDate(s.ship_date) : ''].filter(Boolean).join(' · '))}</option>`).join('')}
           ${box?.shipment_number && !findShipment(box.shipment_number) ? `<option value="${esc(box.shipment_number)}" selected>${esc(box.shipment_number)}</option>` : ''}</select>
         <label for="no">Notes</label><textarea id="no" maxlength="5000">${esc(box?.notes || '')}</textarea></div>
       <p id="err" class="err" role="alert"></p>
@@ -1658,7 +1661,7 @@ function sentAbout(r) {
     const about = ref.startsWith('NEW-') ? (r.payload?.name || '') : (findBox(ref)?.name || ref);
     return about ? ` · ${esc(about)}` : '';
   }
-  const about = /^(SHP|NEW)-/.test(ref) ? findShipment(ref)?.job_label : (ref === 'DEV' ? '' : ref);
+  const about = /^(SHP|NEW)-/.test(ref) ? shipName(findShipment(ref)) : (ref === 'DEV' ? '' : ref);
   return about ? ` · ${esc(about)}` : '';
 }
 

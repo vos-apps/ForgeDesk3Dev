@@ -570,6 +570,32 @@ class ShipmentInspectionTest extends TestCase
         $this->assertSame(2, Shipment::where('work_order_id', $s->work_order_id)->count());
     }
 
+    public function test_partial_loads_without_a_work_order_are_numbered_as_trips(): void
+    {
+        $u = $this->mobileUser('office_staff');
+        $s = $this->shipment('draft', ['Glass']);
+        $s->update(['ship_date' => '2026-12-15']);
+        $this->phoneSubmit('shipment_partial', $s->shipment_number, [], $u->id);
+        $this->artisan('fleet:sync-in')->assertSuccessful();
+        $second = Shipment::where('id', '!=', $s->id)->sole();
+        // The second card can be split again: still one group, numbered from the first.
+        $this->phoneSubmit('shipment_partial', $second->shipment_number, [], $u->id);
+        $this->artisan('fleet:sync-in')->assertSuccessful();
+        $third = Shipment::whereNotIn('id', [$s->id, $second->id])->sole();
+
+        $this->assertSame([$s->id, $s->id, $s->id], [$s->fresh()->trip_group_id, $second->fresh()->trip_group_id, $third->trip_group_id]);
+        $this->assertSame('Trip 2 of 3', $this->getJson("/api/v1/shipments/{$second->id}")->assertOk()->json('trip'));
+        $queue = collect($this->getJson('/api/v1/shipments/queue?from=2026-12-14')->assertOk()->json('shipments'))->pluck('trip', 'id');
+        $this->assertSame(['Trip 1 of 3', 'Trip 2 of 3', 'Trip 3 of 3'], [$queue[$s->id], $queue[$second->id], $queue[$third->id]]);
+
+        // A cancelled trip drops out of the count; an unrelated shipment has no trip label.
+        $third->update(['status' => 'cancelled']);
+        $other = $this->shipment('draft', ['Glass']);
+        $labels = app(\App\Services\Shipping\WorkOrderShipmentService::class)->tripLabels(collect([$s->fresh(), $other]));
+        $this->assertSame('Trip 1 of 2', $labels[$s->id]);
+        $this->assertArrayNotHasKey($other->id, $labels);
+    }
+
     public function test_marking_a_load_partial_needs_access_and_an_open_shipment(): void
     {
         $viewer = $this->mobileUser('viewer');
@@ -603,6 +629,7 @@ class ShipmentInspectionTest extends TestCase
         $this->assertSame('draft', $next->status);
         $this->assertSame([$open->id], $next->elevations()->pluck('fd_wo_elevations.id')->all());
 
+        $this->assertSame(['WO 1A'], $this->getJson("/api/v1/shipments/{$s->id}")->assertOk()->json('work_orders'));
         $detail = $this->getJson("/api/v1/shipments/{$s->id}")->assertOk()->json('elevations');
         $row = collect($detail)->firstWhere('id', $open->id);
         $this->assertFalse($row['complete']);
@@ -803,6 +830,18 @@ class ShipmentInspectionTest extends TestCase
         $numbers = collect($res->json('shipments'))->pluck('shipment_number');
         $this->assertEqualsCanonicalizing([$in->shipment_number, $late->shipment_number, $none->shipment_number], $numbers->all());
         $this->assertFalse(collect($res->json('shipments'))->firstWhere('shipment_number', $in->shipment_number)['jobs'] === []);
+    }
+
+    public function test_queue_and_shipment_carry_the_drop_off_name_for_cards_without_a_job(): void
+    {
+        $this->as('admin');
+        $s = Shipment::create(['shipment_number' => Shipment::nextNumber(), 'status' => 'draft', 'dropoff_location_id' => $this->places()['dropoff_location_id']]);
+
+        $row = collect($this->getJson('/api/v1/shipments/queue?from='.now()->startOfWeek()->toDateString())->assertOk()->json('shipments'))
+            ->firstWhere('id', $s->id);
+        $this->assertSame([], $row['jobs']);
+        $this->assertSame('Vos - Lansing', $row['dropoff_name']);
+        $this->assertSame('Vos - Lansing', $this->getJson("/api/v1/shipments/{$s->id}")->assertOk()->json('dropoff_location.name'));
     }
 
     public function test_dragging_reschedules_only_shipments_that_have_not_left(): void

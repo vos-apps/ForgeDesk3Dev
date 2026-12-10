@@ -84,7 +84,7 @@ class ShipmentController extends Controller
         $open = ['draft', 'pre_check_done'];
 
         $rows = Shipment::with(['jobs:id,job_number,job_name,site_address', 'loads.type:id,name', 'inspections:id,shipment_id,phase,result',
-            'workOrder', 'elevations.workOrder'])
+            'workOrder', 'elevations.workOrder', 'dropoffLocation:id,name'])
             ->where('status', '!=', 'cancelled')
             ->where(fn ($w) => $w->whereBetween('ship_date', [$from, $to])
                 ->orWhere(fn ($x) => $x->whereNull('ship_date')->whereIn('status', $open))
@@ -97,6 +97,7 @@ class ShipmentController extends Controller
             'trip' => $trips[$r->id] ?? null, 'id' => $r->id, 'shipment_number' => $r->shipment_number, 'status' => $r->status,
             'ship_date' => $r->ship_date?->format('Y-m-d'), 'destination' => $r->destination, 'carrier' => $r->carrier,
             'pickup_by_others' => (bool) $r->pickup_by_others, 'picked_up_by' => $r->picked_up_by,
+            'dropoff_name' => $r->dropoffLocation?->name,
             // The work order that created the card, plus any others with elevations on the load.
             'work_orders' => collect([$r->workOrder])->concat($r->elevations->pluck('workOrder'))
                 ->filter()->unique('id')->pluck('release_token')->unique()->values(),
@@ -681,7 +682,7 @@ class ShipmentController extends Controller
             'inspections.items.photos', 'inspections.photos', 'inspections.performer:id,name', 'documents.uploader:id,name', 'verifier:id,name']);
 
         $svc = app(\App\Services\Shipping\WorkOrderShipmentService::class);
-        $elevs = $shipment->elevations()->with(['elevationType:id,name', 'workOrder:id,release_token'])->get();
+        $elevs = $shipment->elevations()->with(['elevationType:id,name', 'workOrder:id,release_code,release_number'])->get();
         $states = $svc->states($elevs->pluck('id'));
 
         return $shipment->toArray() + [

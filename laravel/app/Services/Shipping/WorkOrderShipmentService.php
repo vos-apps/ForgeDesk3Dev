@@ -113,7 +113,12 @@ class WorkOrderShipmentService
         return DB::transaction(function () use ($source, $userId, $note) {
             $date = $source->ship_date?->toDateString() ?? now()->toDateString();
             $new = $this->split($source, [], $userId);
-            $new->update(['ship_date' => $date, 'notes' => $source->notes, 'pickup_by_others' => $source->pickup_by_others]);
+            // One group for every trip split off this load, numbered from the first.
+            $group = $source->trip_group_id ?: $source->id;
+            if (! $source->trip_group_id) {
+                Shipment::whereKey($source->id)->update(['trip_group_id' => $group]);
+            }
+            $new->update(['ship_date' => $date, 'notes' => $source->notes, 'pickup_by_others' => $source->pickup_by_others, 'trip_group_id' => $group]);
             foreach ($source->loads as $l) {
                 $new->loads()->where('shipment_type_id', $l->shipment_type_id)->update(['description' => $l->description]);
             }
@@ -358,14 +363,23 @@ class WorkOrderShipmentService
         });
     }
 
-    /** "Trip n of m" for shipments of the same work order (cancelled ones don't count). */
+    /** Which trips count together: the work order's, else those split off one load by the partial-load button. */
+    private static function tripKey(Shipment $s): ?string
+    {
+        return $s->work_order_id ? 'wo:'.$s->work_order_id : ($s->trip_group_id ? 'group:'.$s->trip_group_id : null);
+    }
+
+    /** "Trip n of m" for shipments of the same work order or partial-load group (cancelled ones don't count). */
     public function tripLabels(Collection $shipments): array
     {
         $woIds = $shipments->pluck('work_order_id')->filter()->unique();
-        if ($woIds->isEmpty()) {
+        $groupIds = $shipments->whereNull('work_order_id')->pluck('trip_group_id')->filter()->unique();
+        if ($woIds->isEmpty() && $groupIds->isEmpty()) {
             return [];
         }
-        $all = Shipment::whereIn('work_order_id', $woIds)->where('status', '!=', 'cancelled')->orderBy('id')->get(['id', 'work_order_id'])->groupBy('work_order_id');
+        $all = Shipment::where('status', '!=', 'cancelled')
+            ->where(fn ($q) => $q->whereIn('work_order_id', $woIds)->orWhere(fn ($g) => $g->whereNull('work_order_id')->whereIn('trip_group_id', $groupIds)))
+            ->orderBy('id')->get(['id', 'work_order_id', 'trip_group_id'])->groupBy(fn (Shipment $s) => self::tripKey($s));
         $labels = [];
         foreach ($all as $group) {
             if ($group->count() < 2) {

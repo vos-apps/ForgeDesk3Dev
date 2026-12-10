@@ -108,7 +108,7 @@ async function sqLoad(fromPoll) {
 
 function sqVisible(r) {
   const q = document.getElementById('sq-search').value.trim();
-  return fdSearch.match(q, r.shipment_number, r.jobs.map(j => j.job_name + ' ' + j.job_number).concat(r.custom_jobs || []), r.work_orders, r.destination, r.loads.map(l => l.type.name));
+  return fdSearch.match(q, r.shipment_number, r.jobs.map(j => j.job_name + ' ' + j.job_number).concat(r.custom_jobs || []), r.work_orders, r.destination, r.dropoff_name, r.loads.map(l => l.type.name));
 }
 
 function sqCard(r, late) {
@@ -121,16 +121,17 @@ function sqCard(r, late) {
   // Only here when the requested date is off screen; otherwise the pending card on that date stands in for this one.
   const pickup = r.pickup_by_others || r.status === 'picked_up';
   return `<a class="sq-card st-${r.status}${pickup ? ' pickup' : ''}${late ? ' late' : ''}${move ? ' req' : ''}" data-id="${r.id}" href="/shipments/${r.id}" ${draggable ? sqDragAttrs(r.id) : ''}${move ? ` oncontextmenu="sqReqMenu(event, ${move.id})"` : ''}
-      title="${esc(r.shipment_number)} — ${esc(sqNames(r).join(', ') || 'No job')}${r.destination ? ' — ' + esc(r.destination) : ''}">
+      title="${esc(r.shipment_number)} — ${esc(sqName(r) || 'No job')}${r.destination ? ' — ' + esc(r.destination) : ''}">
     <strong>${esc(sqTitle(r))}${r.trip ? ' · ' + esc(r.trip) : ''} <span class="float-end">${checks}</span></strong>
     <small>${r.loads.map(l => esc(l.type.name)).join(', ')}${r.destination ? ' · ' + esc(r.destination) : ''}</small>
     ${pickup
       ? `<small class="sq-pickup"><i class="ti ti-building-store me-1"></i>${r.status === 'picked_up' ? 'Picked up' + (r.picked_up_by ? ' by ' + esc(r.picked_up_by) : ' by others') : 'Pickup by others' + (r.picked_up_by ? ': ' + esc(r.picked_up_by) : '')}</small>`
       : `<small>${shStatusText(r.status)}</small>`}${move ? `<small class="fw-bold"><i class="ti ti-hourglass-high me-1"></i>Move to ${esc(sqShortDate(move.requested_date))} pending</small>` : ''}</a>`;
 }
-// Card title: "WO# - Job name" (job names, or the custom delivery name); the SHP # only when there's neither.
+// Card title: "WO# - Job name" (job names, or the custom delivery name, else the drop-off); the SHP # only when there's nothing.
 const sqNames = r => (r.jobs || []).map(j => j.job_name).concat(r.custom_jobs || []);
-const sqTitle = r => [(r.work_orders || []).join(', '), sqNames(r).join(', ')].filter(Boolean).join(' - ') || r.shipment_number;
+const sqName = r => sqNames(r).join(', ') || r.dropoff_name || '';
+const sqTitle = r => [(r.work_orders || []).join(', '), sqName(r)].filter(Boolean).join(' - ') || r.shipment_number;
 const sqDragAttrs = id => `draggable="true" ondragstart="sqDragStart(event, ${id})" ondragend="sqDragEnd(event)"`;
 const sqShortDate = d => d ? parseYmd(d).toLocaleDateString([], { month: 'short', day: 'numeric' }) : 'not scheduled';
 const shStatusText = s => (SH.STATUS[s] || [s])[0];

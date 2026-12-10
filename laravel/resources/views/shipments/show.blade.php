@@ -64,10 +64,10 @@
 
   function render() {
     // Like the queue's cards: "WO# - Job name" as the title, the SHP number underneath.
-    const names = S.jobs.map(j => j.job_name).concat(S.custom_jobs || []).join(', ');
+    const names = S.jobs.map(j => j.job_name).concat(S.custom_jobs || []).join(', ') || S.dropoff_location?.name || '';
     document.getElementById('hdrNumber').textContent = [(S.work_orders || []).join(', '), names].filter(Boolean).join(' - ') || S.shipment_number;
     document.getElementById('hdrStatus').innerHTML = shStatus(S.status, S.pickup_by_others);
-    document.getElementById('hdrJob').textContent = [S.shipment_number, S.trip, S.jobs.length ? 'Job ' + S.jobs.map(j => j.job_number).join(', ') : ''].filter(Boolean).join(' · ');
+    document.getElementById('hdrJob').textContent = [S.shipment_number, S.trip, S.jobs.length ? 'Job ' + S.jobs.map(j => j.job_number).join(', ') : ''].filter(Boolean).join(' - ');
     renderDetails();
     renderElevations();
     renderVerifyBanner();

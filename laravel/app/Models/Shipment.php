@@ -16,7 +16,7 @@ class Shipment extends Model
 
     protected $fillable = [
         'shipment_number', 'status', 'ship_date', 'destination', 'custom_jobs', 'carrier', 'notes',
-        'created_by', 'work_order_id', 'shipped_at', 'cancel_reason', 'cancelled_at', 'cancelled_by', 'verified_at', 'verified_by', 'verification_notes',
+        'created_by', 'work_order_id', 'trip_group_id', 'shipped_at', 'cancel_reason', 'cancelled_at', 'cancelled_by', 'verified_at', 'verified_by', 'verification_notes',
         'pickup_location_id', 'pickup_address', 'pickup_lat', 'pickup_lng',
         'dropoff_location_id', 'dropoff_address', 'dropoff_lat', 'dropoff_lng',
         'pickup_by_others', 'picked_up_by', 'picked_up_at',
