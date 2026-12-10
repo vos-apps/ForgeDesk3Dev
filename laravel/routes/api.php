@@ -915,7 +915,8 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::post('/config/hwlib-sets', [ConfiguratorHwlibAdminController::class, 'storeSet'])->middleware('permission:configurator.catalog.manage');
         Route::put('/config/hwlib-sets/{id}', [ConfiguratorHwlibAdminController::class, 'updateSet'])->middleware('permission:configurator.catalog.manage');
         Route::delete('/config/hwlib-sets/{id}', [ConfiguratorHwlibAdminController::class, 'destroySet'])->middleware('permission:configurator.catalog.manage');
-        Route::put('/config/hwlib-sets/{id}/items', [ConfiguratorHwlibAdminController::class, 'setSetItems'])->middleware('permission:configurator.catalog.manage');
+        Route::post('/config/hwlib-sets/{id}/duplicate', [ConfiguratorHwlibAdminController::class, 'duplicateSet'])->middleware('permission:configurator.catalog.manage');
+        Route::put('/config/hwlib-sets/{id}/items',[ConfiguratorHwlibAdminController::class, 'setSetItems'])->middleware('permission:configurator.catalog.manage');
         Route::post('/config/hwlib-sets/{id}/apply', [ConfiguratorHwlibAdminController::class, 'applySet'])->middleware('permission:configurator.edit');
         Route::delete('/config/hwlib-sets/{id}/apply/{configurationId}', [ConfiguratorHwlibAdminController::class, 'unapplySet'])->middleware('permission:configurator.edit');
 

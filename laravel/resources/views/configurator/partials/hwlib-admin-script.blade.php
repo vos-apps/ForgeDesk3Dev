@@ -749,14 +749,15 @@
   }
 
   // ---- Items & Backers workspace ----
-  // The stored data is one row per (item, side, series, backer). The grid shows one group per backer,
-  // with a line per side and a quantity cell per series; a blank cell means no row.
+  // The stored data is one row per (item, side, series, backer). The grid works one duty at a time: pick the
+  // manufacturer and the duty, then list as many backers as that duty takes, each with a door and a frame quantity
+  // (a blank quantity means no row on that side).
   const HW_SIDES = [['door', 'Door'], ['frame', 'Frame']];
   const HW_SERIES = @json(array_keys(\App\Services\Configurator\BackerSelection::DUTIES));
   const HW_DUTY_LABELS = @json(\App\Services\Configurator\BackerSelection::DUTIES);
   const HW_MAKERS = @json(\App\Services\Configurator\BackerSelection::MANUFACTURERS);
   const hwDuty = series => HW_DUTY_LABELS[series] || series;
-  const hwWs = { itemId: null, maker: HW_MAKERS[0], groups: [], extra: [], original: '', saving: false, addAfterCreate: null };
+  const hwWs = { itemId: null, maker: HW_MAKERS[0], series: HW_SERIES[0], groups: [], extra: [], original: '', saving: false, addAfterCreate: null };
 
   // A page can show more in the workspace: hwWsItemExtra(item) under the item's name, hwWsGroupExtra(item, group) under a backer.
 
@@ -779,10 +780,11 @@
       .filter(g => g.missing.length);
   }
 
-  function hwWsNewGroup(maker, backerId, pn, description) {
+  // One line of the grid: a backer in one manufacturer's duty, with a { qty, notes } cell per side.
+  function hwWsNewGroup(maker, series, backerId, pn, description) {
     const lines = {};
-    HW_SIDES.forEach(([side]) => { lines[side] = {}; });
-    return { manufacturer: maker, backer_id: backerId || null, pn: pn || null, description: description || null, lines };
+    HW_SIDES.forEach(([side]) => { lines[side] = null; });
+    return { manufacturer: maker, series, backer_id: backerId || null, pn: pn || null, description: description || null, lines };
   }
 
   function hwWsBuild(rows) {
@@ -793,19 +795,22 @@
         extra.push({ ...data, side: row.side, series: row.series, qty: parseFloat(row.qty) });
         return;
       }
-      // A repeated (backer, side, series) row gets its own group so nothing is merged away.
-      let group = groups.find(g => g.manufacturer === data.manufacturer && g.backer_id == data.backer_id && g.pn === data.pn && g.description === data.description && !g.lines[row.side][row.series]);
-      if (!group) { group = hwWsNewGroup(data.manufacturer, data.backer_id, data.pn, data.description); groups.push(group); }
-      group.lines[row.side][row.series] = { qty: data.qty, notes: data.notes };
+      // A repeated (backer, side, series) row gets its own line so nothing is merged away.
+      let group = groups.find(g => g.manufacturer === data.manufacturer && g.series === row.series && g.backer_id == data.backer_id && g.pn === data.pn && g.description === data.description && !g.lines[row.side]);
+      if (!group) { group = hwWsNewGroup(data.manufacturer, row.series, data.backer_id, data.pn, data.description); groups.push(group); }
+      group.lines[row.side] = { qty: data.qty, notes: data.notes };
     });
     return { groups, extra };
   }
 
+  function hwWsFilled(cell) { return !!cell && cell.qty !== ''; }
+
   function hwWsCollect() {
     const rows = [];
-    hwWs.groups.forEach(g => HW_SIDES.forEach(([side]) => HW_SERIES.forEach(series => {
-      const cell = g.lines[side][series];
-      if (!cell || cell.qty === '') return;
+    // Saved duty by duty so the parts list keeps the order the backers were listed in.
+    HW_SERIES.forEach(series => hwWs.groups.filter(g => g.series === series).forEach(g => HW_SIDES.forEach(([side]) => {
+      const cell = g.lines[side];
+      if (!hwWsFilled(cell)) return;
       rows.push({ side, series, manufacturer: g.manufacturer, backer_id: g.backer_id, pn: g.pn, description: g.description, qty: parseFloat(cell.qty), notes: cell.notes });
     })));
     return rows.concat(hwWs.extra);
@@ -818,7 +823,7 @@
     const item = itemId ? hwFindItem(itemId) : null;
     hwWs.itemId = item ? item.id : null;
     Object.assign(hwWs, hwWsBuild(item?.backers));
-    // Stay on the chosen manufacturer while working through items.
+    // Stay on the chosen manufacturer and duty while working through items.
     hwWs.original = hwWsSnapshot();
     hwWsRender();
   }
@@ -854,42 +859,34 @@
     const options = hwWsSortedBackers(g.manufacturer).map(b => `<option value="${b.id}" ${g.backer_id == b.id ? 'selected' : ''}>${esc(b.pn)} — ${esc(b.description || '')}${b.manufacturer !== g.manufacturer ? ` (${esc(b.manufacturer)})` : ''}</option>`).join('');
     const usedBy = backer ? hwWsItemsUsing(backer.id).length : 0;
     const fasteners = backer ? hwWsFastenerSummary(backer.id) : '';
-    const lines = HW_SIDES.map(([side, label]) => {
-      const cells = g.lines[side];
-      const filled = HW_SERIES.map(series => cells[series]).filter(c => c && c.qty !== '');
-      const notes = [...new Set(filled.map(c => c.notes || ''))];
-      const mixed = notes.length > 1;
-      return `
-        <tr>
-          <th class="text-muted fw-normal">${label}</th>
-          ${HW_SERIES.map(series => `<td><input type="number" step="0.001" min="0" class="form-control form-control-sm" aria-label="${label} ${hwDuty(series)} quantity" placeholder="–"
-              value="${esc(cells[series]?.qty ?? '')}" oninput="hwWsSetQty(this, ${gi}, '${side}', '${series}')" onchange="hwWsRender()" ${disabled}></td>`).join('')}
-          <td><input type="text" class="form-control form-control-sm" aria-label="${label} notes" value="${esc(mixed ? '' : (notes[0] || ''))}"
-              placeholder="${mixed ? 'differs by series' : 'notes'}" title="${mixed ? esc(HW_SERIES.filter(x => cells[x]?.notes).map(x => `${hwDuty(x)}: ${cells[x].notes}`).join('\n')) : ''}"
-              onchange="hwWsSetNotes(${gi}, '${side}', this.value)" ${disabled || (filled.length ? '' : 'disabled')}></td>
-          <td class="w-1">${manage ? `<button type="button" class="btn btn-sm btn-icon" title="Copy the Standard quantity to Heavy Duty and Thermal" aria-label="Copy ${label} Standard quantity to the other duties"
-              onclick="hwWsCopyStandard(${gi}, '${side}')" ${cells.Standard && cells.Standard.qty !== '' ? '' : 'disabled'}><i class="ti ti-arrow-bar-to-right"></i></button>` : ''}</td>
-        </tr>`;
-    }).join('');
+    const filled = HW_SIDES.map(([side]) => g.lines[side]).filter(hwWsFilled);
+    const notes = [...new Set(filled.map(c => c.notes || ''))];
+    const mixed = notes.length > 1;
+    const details = [
+      g.pn || g.description ? `<span class="badge bg-azure-lt">override</span> ${esc([g.pn, g.description].filter(Boolean).join(' — '))}` : '',
+      backer ? `<span class="text-muted"><i class="ti ti-corner-down-right me-1"></i>Fasteners per backer: ${fasteners || 'none'} · used by ${usedBy} item${usedBy === 1 ? '' : 's'}</span>` : '',
+    ].filter(Boolean).join('<br>');
+    const extra = window.hwWsGroupExtra?.(hwFindItem(hwWs.itemId), g) || '';
 
     return `
-      <div class="border rounded mb-3">
-        <div class="d-flex gap-2 align-items-center p-2 border-bottom">
-          <select class="form-select form-select-sm" aria-label="Backer" onchange="hwWsChangeBacker(${gi}, this.value)" ${disabled}>
-            <option value="">${g.pn ? 'No library backer' : '— select a backer —'}</option>${options}
-          </select>
-          ${backer && manage ? `<button type="button" class="btn btn-sm btn-outline-secondary text-nowrap" onclick="hwWsEditBacker(${backer.id})"><i class="ti ti-pencil me-1"></i>Edit backer</button>` : ''}
-          ${manage ? `<button type="button" class="btn btn-sm btn-icon text-danger" title="Remove from this item" aria-label="Remove backer from this item" onclick="hwWsRemoveGroup(${gi})"><i class="ti ti-trash"></i></button>` : ''}
-        </div>
-        ${g.pn || g.description ? `<div class="px-2 pt-2 small"><span class="badge bg-azure-lt">override</span> ${esc([g.pn, g.description].filter(Boolean).join(' — '))}</div>` : ''}
-        <div class="table-responsive">
-          <table class="table table-borderless table-vcenter hwws-grid mb-0">
-            <thead><tr><th></th>${HW_SERIES.map(x => `<th>${hwDuty(x)}</th>`).join('')}<th>Notes</th><th></th></tr></thead>
-            <tbody>${lines}</tbody>
-          </table>
-        </div>
-        ${backer ? `<div class="px-2 pb-2 small text-muted"><i class="ti ti-corner-down-right me-1"></i>Fasteners per backer: ${fasteners || 'none'} · used by ${usedBy} item${usedBy === 1 ? '' : 's'}</div>` : ''}${window.hwWsGroupExtra?.(hwFindItem(hwWs.itemId), g) || ''}
-      </div>`;
+      <tr class="hwws-line">
+        <td>
+          <div class="d-flex gap-1 align-items-center">
+            <select class="form-select form-select-sm" aria-label="Backer" onchange="hwWsChangeBacker(${gi}, this.value)" ${disabled}>
+              <option value="">${g.pn ? 'No library backer' : '— select a backer —'}</option>${options}
+            </select>
+            ${backer && manage ? `<button type="button" class="btn btn-sm btn-icon" title="Edit backer" aria-label="Edit backer ${esc(backer.pn)}" onclick="hwWsEditBacker(${backer.id})"><i class="ti ti-pencil"></i></button>` : ''}
+          </div>
+          ${details ? `<div class="small mt-1">${details}</div>` : ''}
+          ${extra ? `<div class="hwws-line-extra">${extra}</div>` : ''}
+        </td>
+        ${HW_SIDES.map(([side, label]) => `<td><input type="number" step="0.001" min="0" class="form-control form-control-sm" aria-label="${label} quantity" placeholder="–"
+            value="${esc(g.lines[side]?.qty ?? '')}" oninput="hwWsSetQty(this, ${gi}, '${side}')" onchange="hwWsRender()" ${disabled}></td>`).join('')}
+        <td><input type="text" class="form-control form-control-sm" aria-label="Notes" value="${esc(mixed ? '' : (notes[0] || ''))}"
+            placeholder="${mixed ? 'differs by side' : 'notes'}" title="${mixed ? esc(HW_SIDES.filter(([s]) => g.lines[s]?.notes).map(([s, l]) => `${l}: ${g.lines[s].notes}`).join('\n')) : ''}"
+            onchange="hwWsSetNotes(${gi}, this.value)" ${disabled || (filled.length ? '' : 'disabled')}></td>
+        <td class="w-1">${manage ? `<button type="button" class="btn btn-sm btn-icon text-danger" title="Remove from this duty" aria-label="Remove backer from this duty" onclick="hwWsRemoveGroup(${gi})"><i class="ti ti-trash"></i></button>` : ''}</td>
+      </tr>`;
   }
 
   function hwWsRender() {
@@ -906,11 +903,19 @@
     const focusIndex = focusables().indexOf(document.activeElement);
     const rows = hwWsCollect();
     const gaps = hwWsGaps(rows).filter(g => g.maker === hwWs.maker);
-    const tabs = HW_MAKERS.map(m => {
+    const makerTabs = HW_MAKERS.map(m => {
       const count = hwWs.groups.filter(g => g.manufacturer === m).length;
       return `<button type="button" class="btn btn-sm ${m === hwWs.maker ? 'btn-primary' : 'btn-outline-secondary'}" aria-pressed="${m === hwWs.maker}" onclick="hwWsSetMaker('${m}')">${esc(m)}<span class="badge bg-secondary-lt ms-2">${count}</span></button>`;
     }).join('');
-    const shown = hwWs.groups.map((g, gi) => g.manufacturer === hwWs.maker ? hwWsGroupHtml(g, gi, manage) : '').join('');
+    const missing = gaps[0]?.missing || [];
+    const dutyTabs = HW_SERIES.map(series => {
+      const count = hwWs.groups.filter(g => g.manufacturer === hwWs.maker && g.series === series).length;
+      const gap = missing.includes(series);
+      return `<button type="button" class="btn btn-sm ${series === hwWs.series ? 'btn-secondary' : 'btn-outline-secondary'}" aria-pressed="${series === hwWs.series}" onclick="hwWsSetSeries('${series}')"
+        ${gap ? 'title="No backer on at least one side for this duty"' : ''}>${esc(hwDuty(series))}<span class="badge ${gap ? 'bg-orange-lt' : 'bg-secondary-lt'} ms-2">${count}</span></button>`;
+    }).join('');
+    const shown = hwWs.groups.map((g, gi) => g.manufacturer === hwWs.maker && g.series === hwWs.series ? hwWsGroupHtml(g, gi, manage) : '').join('');
+    const copyFrom = manage && !shown ? HW_SERIES.filter(x => x !== hwWs.series && hwWs.groups.some(g => g.manufacturer === hwWs.maker && g.series === x)) : [];
     const subtitle = [hwFindCategory(item.category_id)?.name, item.pn, item.manufacturer].filter(Boolean).map(esc).join(' · ');
 
     panel.innerHTML = `
@@ -925,11 +930,21 @@
         </div>
       </div>
       <div class="card-body hwws-body">
-        <div class="btn-group mb-3" role="group" aria-label="Backer manufacturer">${tabs}</div>
-        ${gaps.length ? `<div class="alert alert-warning py-2">${esc(hwWs.maker)}: no backer on at least one side for <strong>${gaps[0].missing.map(hwDuty).join(', ')}</strong>. Openings needing one get none, with a parts-list warning.</div>` : ''}
-        ${shown || `<p class="text-muted">This item has no ${esc(hwWs.maker)} backers.</p>`}
+        <div class="d-flex flex-wrap gap-2 mb-3">
+          <div class="btn-group" role="group" aria-label="Backer manufacturer">${makerTabs}</div>
+          <div class="btn-group" role="group" aria-label="Duty">${dutyTabs}</div>
+        </div>
+        ${missing.length ? `<div class="alert alert-warning py-2">${esc(hwWs.maker)}: no backer on at least one side for <strong>${missing.map(hwDuty).join(', ')}</strong>. Openings needing one get none, with a parts-list warning.</div>` : ''}
+        ${shown ? `
+          <div class="border rounded mb-3 table-responsive">
+            <table class="table table-borderless table-vcenter hwws-grid mb-0">
+              <thead><tr><th>${esc(hwDuty(hwWs.series))} backers</th>${HW_SIDES.map(([, label]) => `<th class="w-1">${label}</th>`).join('')}<th>Notes</th><th></th></tr></thead>
+              <tbody>${shown}</tbody>
+            </table>
+          </div>` : `<p class="text-muted">This item has no ${esc(hwWs.maker)} ${esc(hwDuty(hwWs.series))} backers.
+            ${copyFrom.map(x => `<button type="button" class="btn btn-sm btn-outline-secondary ms-1" onclick="hwWsCopyFrom('${x}')"><i class="ti ti-copy me-1"></i>Copy ${esc(hwDuty(x))}'s</button>`).join('')}</p>`}
         ${manage ? `
-          <input type="search" class="form-control form-control-sm" id="hwws-add" placeholder="Add ${esc(hwWs.maker)} backer: search PN or description…" autocomplete="off"
+          <input type="search" class="form-control form-control-sm" id="hwws-add" placeholder="Add ${esc(hwWs.maker)} ${esc(hwDuty(hwWs.series))} backer: search PN or description…" autocomplete="off"
             oninput="hwWsSearchBackers(this.value)" onfocus="hwWsSearchBackers(this.value)">
           <div class="list-group hwws-results mt-1" id="hwws-results"></div>` : ''}
       </div>
@@ -955,28 +970,28 @@
   }
 
   // Typing only updates the draft; the full re-render waits for `change` so the cursor isn't disturbed.
-  function hwWsSetQty(input, gi, side, series) {
-    const line = hwWs.groups[gi].lines[side];
-    const cell = line[series] || { qty: '', notes: null };
-    if (!line[series]) {
-      // A newly filled cell picks up the line's note when the other series agree on one.
-      const notes = [...new Set(HW_SERIES.map(x => line[x]).filter(c => c && c.qty !== '').map(c => c.notes))];
-      if (notes.length === 1) cell.notes = notes[0];
-      line[series] = cell;
+  function hwWsSetQty(input, gi, side) {
+    const lines = hwWs.groups[gi].lines;
+    if (!lines[side]) {
+      // A newly filled side picks up the note the other side already has.
+      const other = HW_SIDES.map(([s]) => lines[s]).find(hwWsFilled);
+      lines[side] = { qty: '', notes: other?.notes ?? null };
     }
-    cell.qty = input.value;
+    lines[side].qty = input.value;
     hwWsUpdateDirty();
   }
 
-  function hwWsSetNotes(gi, side, value) {
-    Object.values(hwWs.groups[gi].lines[side]).forEach(cell => { cell.notes = value || null; });
+  function hwWsSetNotes(gi, value) {
+    Object.values(hwWs.groups[gi].lines).filter(Boolean).forEach(cell => { cell.notes = value || null; });
     hwWsRender();
   }
 
-  function hwWsCopyStandard(gi, side) {
-    const line = hwWs.groups[gi].lines[side];
-    HW_SERIES.filter(x => x !== 'Standard').forEach(series => {
-      line[series] = { qty: line.Standard.qty, notes: line[series]?.notes ?? line.Standard.notes };
+  // Start an empty duty from another duty's backers, to adjust from there.
+  function hwWsCopyFrom(series) {
+    hwWs.groups.filter(g => g.manufacturer === hwWs.maker && g.series === series).forEach(g => {
+      const copy = hwWsNewGroup(g.manufacturer, hwWs.series, g.backer_id, g.pn, g.description);
+      HW_SIDES.forEach(([side]) => { copy.lines[side] = g.lines[side] ? { ...g.lines[side] } : null; });
+      hwWs.groups.push(copy);
     });
     hwWsRender();
   }
@@ -997,6 +1012,11 @@
     hwWsRender();
   }
 
+  function hwWsSetSeries(series) {
+    hwWs.series = series;
+    hwWsRender();
+  }
+
   // This manufacturer's backers first; others stay available (e.g. a stocked Tubelite part).
   function hwWsSortedBackers(maker) {
     return hwBackers.slice().sort((a, b) => (b.manufacturer === maker) - (a.manufacturer === maker));
@@ -1006,7 +1026,7 @@
     const box = document.getElementById('hwws-results');
     if (!box) return;
     const q = query.trim();
-    const used = new Set(hwWs.groups.filter(g => g.manufacturer === hwWs.maker).map(g => Number(g.backer_id)));
+    const used = new Set(hwWs.groups.filter(g => g.manufacturer === hwWs.maker && g.series === hwWs.series).map(g => Number(g.backer_id)));
     const matches = hwWsSortedBackers(hwWs.maker).filter(b => b.active && !used.has(b.id) && fdSearch.match(q, [b.pn, b.description].join(' ')));
     box.innerHTML = matches.map(b => `
         <button type="button" class="list-group-item list-group-item-action py-1" onclick="hwWsAddBacker(${b.id})"><strong>${esc(b.pn)}</strong> <span class="text-muted">${esc(b.description || '')}</span>${b.manufacturer !== hwWs.maker ? ` <span class="badge bg-secondary-lt">${esc(b.manufacturer)}</span>` : ''}</button>`).join('')
@@ -1014,13 +1034,12 @@
   }
 
   function hwWsAddBacker(backerId) {
-    hwWs.groups.push(hwWsNewGroup(hwWs.maker, backerId));
+    hwWs.groups.push(hwWsNewGroup(hwWs.maker, hwWs.series, backerId));
     document.getElementById('hwws-add').value = '';
     document.getElementById('hwws-results').innerHTML = '';
     hwWsRender();
-    const body = document.querySelector('#hwws-panel .hwws-body');
-    const added = Array.from(body.querySelectorAll('.hwws-grid')).pop();
-    added?.querySelector('input')?.focus();
+    const added = Array.from(document.querySelectorAll('#hwws-panel .hwws-line')).pop();
+    added?.querySelector('input[type=number]')?.focus();
   }
 
   function hwWsCreateBacker() {
@@ -1038,11 +1057,12 @@
     const bad = inputs.find(el => !el.validity.valid && (el.validity.badInput || el.validity.rangeUnderflow));
     if (bad) { showNotification('Quantities must be numbers of zero or more.', 'warning'); bad.focus(); return; }
     for (const g of hwWs.groups) {
-      const filled = HW_SIDES.some(([side]) => HW_SERIES.some(series => (g.lines[side][series]?.qty ?? '') !== ''));
+      const filled = HW_SIDES.some(([side]) => hwWsFilled(g.lines[side]));
       const name = hwWsRowPn(g);
-      const problem = !filled ? `Enter a quantity for ${name || 'the new backer'}, or remove it.`
-        : (!g.backer_id && !g.pn ? 'Select a backer, or remove the empty one.' : '');
-      if (problem) { hwWsSetMaker(g.manufacturer); showNotification(problem, 'warning'); return; }
+      const where = `${g.manufacturer} ${hwDuty(g.series)}`;
+      const problem = !filled ? `Enter a door or frame quantity for ${name || 'the new backer'} (${where}), or remove it.`
+        : (!g.backer_id && !g.pn ? `Select a backer, or remove the empty one (${where}).` : '');
+      if (problem) { hwWs.maker = g.manufacturer; hwWsSetSeries(g.series); showNotification(problem, 'warning'); return; }
     }
     const itemId = hwWs.itemId;
     hwWs.saving = true;
@@ -1579,6 +1599,7 @@
         </div>
         <div class="card-actions">
           ${hwWsCanManage() ? `<button type="button" class="btn btn-sm btn-outline-secondary" onclick="hwSetOpenModal(${s.id})"><i class="ti ti-pencil me-1"></i>Edit set</button>
+          <button type="button" class="btn btn-sm btn-outline-secondary" title="Make a copy of this set in the same job" onclick="hwSetDuplicate(${s.id})"><i class="ti ti-copy me-1"></i>Duplicate</button>
           <button type="button" class="btn btn-sm btn-icon text-danger" title="Delete set" aria-label="Delete set" onclick="hwSetDelete(${s.id})"><i class="ti ti-trash"></i></button>` : ''}
         </div>
       </div>
@@ -1684,7 +1705,9 @@
       return `<div class="col-md-4"><label class="form-label small mb-0 text-muted">${esc(v.label)}${v.unit ? ' (' + esc(v.unit) + ')' : ''}</label>${input}</div>`;
     };
 
-    wrap.innerHTML = `<details ${setCount ? 'open' : ''}><summary class="small text-muted" style="cursor:pointer">Prep values <span class="badge bg-purple-lt">${setCount} set</span></summary>
+    wrap.innerHTML = `<details ${setCount ? 'open' : ''}><summary class="small text-muted" style="cursor:pointer">Prep values ${setCount
+        ? `<span class="badge bg-purple-lt">${setCount} changed</span>`
+        : '<span class="text-muted">(using part defaults)</span>'}</summary>
       <div class="row g-2 mt-1">${catVars.map(field).join('')}</div></details>`;
   }
 
@@ -1758,50 +1781,85 @@
 
     return `
       <div class="border rounded p-2 mb-2 hwlib-set-item-row" data-row-uid="${rowUid}" data-set-item-id="${row?.id ?? ''}">
-        <div class="row g-2 align-items-center mb-2">
-          <div class="col-md-3">
-            <select class="form-select form-select-sm hwlib-si-category" data-sort onchange="hwSiOnCategoryChange(this)">
+        <div class="row g-2 align-items-center">
+          <div class="col-md-2">
+            <select class="form-select form-select-sm hwlib-si-category" data-sort aria-label="Category" onchange="hwSiOnCategoryChange(this)">
               <option value="">— category —</option>${hwSiCategoryOptionsHtml(categoryId)}
             </select>
           </div>
-          <div class="col-md-3">
-            <select class="form-select form-select-sm hwlib-si-manufacturer" data-sort onchange="hwSiOnManufacturerChange(this)">
-              ${categoryId !== '' ? hwSiManufacturerOptionsHtml(categoryId, manufacturer) : ''}
+          <div class="col-md-2">
+            <select class="form-select form-select-sm hwlib-si-manufacturer" data-sort aria-label="Manufacturer" onchange="hwSiOnManufacturerChange(this)">
+              ${categoryId !== '' ? hwSiManufacturerOptionsHtml(categoryId, manufacturer) : '<option value="">— pick a category first —</option>'}
             </select>
           </div>
-          <div class="col-md-3">
-            <select class="form-select form-select-sm hwlib-si-part" data-sort onchange="hwSiOnPartChange(this)">
+          <div class="col">
+            <select class="form-select form-select-sm hwlib-si-part" data-sort aria-label="Part" onchange="hwSiOnPartChange(this)">
               ${categoryId !== '' ? hwSiPartOptionsHtml(categoryId, manufacturer, row?.item_id) : '<option value="">— select part —</option>'}
             </select>
           </div>
-          <div class="col-md-2"><input type="number" min="1" class="form-control form-control-sm hwlib-si-qty" placeholder="qty" value="${row?.quantity ?? 1}"></div>
-          <div class="col-md-1 text-end"><button type="button" class="btn btn-sm btn-icon text-danger" onclick="this.closest('.hwlib-set-item-row').remove()"><i class="ti ti-x"></i></button></div>
+          <div class="col-md-2 hwlib-si-leaf-col">
+            <select class="form-select form-select-sm hwlib-si-leaf" aria-label="Leaf" title="Which leaf of the pair this hardware goes on">
+              <option value="both" ${!row || row?.leaf === 'both' ? 'selected' : ''}>Both leaves</option>
+              <option value="active" ${row?.leaf === 'active' ? 'selected' : ''}>Active leaf</option>
+              <option value="inactive" ${row?.leaf === 'inactive' ? 'selected' : ''}>Inactive leaf</option>
+            </select>
+          </div>
+          <div class="col-md-1"><input type="number" min="1" class="form-control form-control-sm hwlib-si-qty" aria-label="Quantity" title="Quantity" value="${row?.quantity ?? 1}"></div>
+          <div class="col-auto"><button type="button" class="btn btn-sm btn-icon btn-ghost-danger" title="Remove this hardware" aria-label="Remove this hardware" onclick="hwSetRemoveItemRow(this)"><i class="ti ti-trash"></i></button></div>
+          <select class="d-none hwlib-si-series"><option value="Standard" ${!row || row?.series === 'Standard' ? 'selected' : ''}>Standard</option><option value="Thermal" ${row?.series === 'Thermal' ? 'selected' : ''}>Thermal</option><option value="Monumental" ${row?.series === 'Monumental' ? 'selected' : ''}>Monumental</option></select>
         </div>
-        <div class="row g-2 align-items-center mb-2">
-          <div class="col-md-3 d-none"><select class="form-select form-select-sm hwlib-si-series"><option value="Standard" ${!row || row?.series === 'Standard' ? 'selected' : ''}>Standard</option><option value="Thermal" ${row?.series === 'Thermal' ? 'selected' : ''}>Thermal</option><option value="Monumental" ${row?.series === 'Monumental' ? 'selected' : ''}>Monumental</option></select></div>
-          <div class="col-md-3"><select class="form-select form-select-sm hwlib-si-leaf"><option value="both" ${!row || row?.leaf === 'both' ? 'selected' : ''}>Both</option><option value="active" ${row?.leaf === 'active' ? 'selected' : ''}>Active</option><option value="inactive" ${row?.leaf === 'inactive' ? 'selected' : ''}>Inactive</option></select></div>
-          <div class="col-md-6"><input type="text" class="form-control form-control-sm hwlib-si-notes" placeholder="notes" value="${esc(row?.notes || '')}"></div>
-        </div>
-        <div class="hwlib-si-functions mb-1"></div>
-        <div class="hwlib-si-values mb-1"></div>
-        <div class="small">
-          <a href="#" onclick="event.preventDefault(); hwSiToggleQuickAdd(this)">+ Add new part</a>
-          <div class="hwlib-si-quickadd-form d-none d-flex gap-2 mt-1 align-items-center">
-            <input type="text" class="form-control form-control-sm hwlib-si-qa-mfr" placeholder="Manufacturer" style="max-width:160px">
-            <input type="text" class="form-control form-control-sm hwlib-si-qa-name" placeholder="Part name" style="max-width:200px">
-            <input type="text" class="form-control form-control-sm hwlib-si-qa-pn" placeholder="PN" style="max-width:120px">
-            <button type="button" class="btn btn-sm btn-outline-primary" onclick="hwSiQuickAddSave(this)">Add</button>
+        <div class="row g-2 align-items-center mt-0">
+          <div class="col-md-6"><input type="text" class="form-control form-control-sm hwlib-si-notes" placeholder="Notes for this hardware (optional)" aria-label="Notes" value="${esc(row?.notes || '')}"></div>
+          <div class="col text-md-end small">
+            <a href="#" class="text-muted" onclick="event.preventDefault(); hwSiToggleQuickAdd(this)"><i class="ti ti-plus"></i> Part not listed? Add it</a>
           </div>
         </div>
+        <div class="hwlib-si-quickadd-form d-none mt-2 p-2 rounded bg-body-tertiary">
+          <div class="small text-muted mb-1">New part (added to the library and flagged for review):</div>
+          <div class="d-flex gap-2 align-items-center">
+            <input type="text" class="form-control form-control-sm hwlib-si-qa-mfr" placeholder="Manufacturer" style="max-width:180px">
+            <input type="text" class="form-control form-control-sm hwlib-si-qa-name" placeholder="Part name" style="max-width:240px">
+            <input type="text" class="form-control form-control-sm hwlib-si-qa-pn" placeholder="Part number" style="max-width:160px">
+            <button type="button" class="btn btn-sm btn-primary" onclick="hwSiQuickAddSave(this)">Add part</button>
+            <button type="button" class="btn btn-sm btn-link text-muted" onclick="hwSiToggleQuickAdd(this)">Cancel</button>
+          </div>
+        </div>
+        <div class="hwlib-si-functions mt-2"></div>
+        <div class="hwlib-si-values mt-1"></div>
       </div>`;
   }
 
-  function hwSetAddItemRow(row) {
+  // Leaf only matters on a pair of doors; on a single door every item is "both", so hide the column.
+  function hwSetSyncLeafColumn() {
+    const pair = document.getElementById('hwlib-set-ispair').checked;
+    document.querySelectorAll('#hwlib-set-modal .hwlib-si-leaf-col').forEach(el => el.classList.toggle('d-none', !pair));
+  }
+
+  function hwSetSyncItemsState() {
+    const n = document.querySelectorAll('.hwlib-set-item-row').length;
+    document.getElementById('hwlib-set-items-count').textContent = n ? `(${n})` : '';
+    document.getElementById('hwlib-set-items-empty').classList.toggle('d-none', n > 0);
+    document.getElementById('hwlib-set-items-head').classList.toggle('d-md-flex', n > 0);
+    hwSetSyncLeafColumn();
+  }
+
+  function hwSetRemoveItemRow(btn) {
+    btn.closest('.hwlib-set-item-row').remove();
+    hwSetSyncItemsState();
+  }
+
+  function hwSetAddItemRow(row, focus) {
     document.getElementById('hwlib-set-items').insertAdjacentHTML('beforeend', hwSetItemRowHtml(row));
+    const rows = document.querySelectorAll('.hwlib-set-item-row');
+    const rowEl = rows[rows.length - 1];
     if (row?.item_id) {
-      const rows = document.querySelectorAll('.hwlib-set-item-row');
-      hwSiRenderFunctions(rows[rows.length - 1], row.item_id, (row.functions || []).map(f => f.id));
-      hwSiRenderValues(rows[rows.length - 1], row.item_id, row.values || []);
+      hwSiRenderFunctions(rowEl, row.item_id, (row.functions || []).map(f => f.id));
+      hwSiRenderValues(rowEl, row.item_id, row.values || []);
+    }
+    hwSetSyncItemsState();
+    if (focus) {
+      rowEl.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+      rowEl.querySelector('.hwlib-si-category').focus({ preventScroll: true });
     }
   }
 
@@ -1841,8 +1899,10 @@
     document.getElementById('hwlib-set-notes').value = s?.notes || '';
     document.getElementById('hwlib-set-ispair').checked = !!s?.is_pair;
 
+    document.getElementById('hwlib-set-modal-title').textContent = s ? `Edit hardware set ${s.name}` : 'New hardware set';
     document.getElementById('hwlib-set-items').innerHTML = '';
     (s?.set_items || []).forEach(row => hwSetAddItemRow(row));
+    hwSetSyncItemsState();
 
     showModal(document.getElementById('hwlib-set-modal'));
   }
@@ -1870,6 +1930,19 @@
       await hwlibAdminInit();
     } catch (err) { showNotification(err.message, 'danger'); }
   });
+
+  // Copy a set within its job (items, prep values, functions; not the openings it's applied to),
+  // then open the copy so it can be renamed and adjusted.
+  async function hwSetDuplicate(id) {
+    try {
+      const res = await authenticatedFetch(`/config/hwlib-sets/${id}/duplicate`, { method: 'POST', body: '{}' });
+      hwSetId = Number(res.set.id);
+      hwSetOpenJobs.add(Number(res.set.business_job_id));
+      await hwlibAdminInit();
+      showNotification(`Created "${res.set.name}" — rename it and adjust as needed`, 'success');
+      hwSetOpenModal(hwSetId);
+    } catch (err) { showNotification(err.message, 'danger'); }
+  }
 
   async function hwSetDelete(id) {
     if (!confirm('Delete this set?')) return;

@@ -467,7 +467,7 @@
     if (!g.backer_id || !hw) return '';
     const rows = frameRows(item, g), cut = rows.find(r => r.cuts_into?.length);
     if (!rows.length) return '';
-    return `<div class="px-2 pb-2 small">Cuts into: <button type="button" class="btn btn-sm ms-1" data-cuts="${g.backer_id}" data-maker="${esc(g.manufacturer)}">${cut ? `${esc(cut.cuts_into.join(', '))} at ${esc(heightLabel(cut.centered_on))}` : 'Nothing'}</button></div>`;
+    return `<div class="small mt-1">Cuts into: <button type="button" class="btn btn-sm ms-1" data-cuts="${g.backer_id}" data-maker="${esc(g.manufacturer)}">${cut ? `${esc(cut.cuts_into.join(', '))} at ${esc(heightLabel(cut.centered_on))}` : 'Nothing'}</button></div>`;
   };
   const checks = (name, list, on) => list.map(([value, label]) => `<label class="form-check"><input type="checkbox" class="form-check-input" data-${name}="${esc(value)}" ${on.includes(value) ? 'checked' : ''}><span class="form-check-label">${esc(label)}</span></label>`).join('');
   const checked = name => [...document.querySelectorAll(`#cab-modal [data-${name}]:checked`)].map(el => el.getAttribute('data-' + name));

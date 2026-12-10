@@ -296,30 +296,44 @@
 </div>
 
 <!-- Hardware Library: Set Modal -->
+<style>
+  #hwlib-set-modal .hwlib-si-functions:empty, #hwlib-set-modal .hwlib-si-values:empty { display: none; }
+</style>
 <div class="modal modal-blur fade" id="hwlib-set-modal" tabindex="-1">
-  <div class="modal-dialog modal-dialog-centered modal-lg">
+  <div class="modal-dialog modal-dialog-centered modal-xl">
     <div class="modal-content">
       <form id="hwlib-set-form">
-        <div class="modal-header"><h5 class="modal-title">Set</h5><button type="button" class="btn-close" data-bs-dismiss="modal"></button></div>
+        <div class="modal-header"><h5 class="modal-title" id="hwlib-set-modal-title">Hardware set</h5><button type="button" class="btn-close" data-bs-dismiss="modal"></button></div>
         <div class="modal-body">
           <input type="hidden" id="hwlib-set-id">
           <div class="row">
-            <div class="col-md-5 mb-3"><label class="form-label">Job</label>
+            <div class="col-md-5 mb-3"><label class="form-label required">Job</label>
               <select class="form-select" id="hwlib-set-job" required data-sort><option value="">— select —</option></select>
             </div>
-            <div class="col-md-5 mb-3"><label class="form-label">Name</label><input type="text" class="form-control" id="hwlib-set-name" required></div>
-            <div class="col-md-2 mb-3 d-flex align-items-end">
-              <label class="form-check"><input class="form-check-input" type="checkbox" id="hwlib-set-ispair"><span class="form-check-label">Pair</span></label>
+            <div class="col-md-4 mb-3"><label class="form-label required">Set name</label><input type="text" class="form-control" id="hwlib-set-name" required placeholder="e.g. 01"></div>
+            <div class="col-md-3 mb-3 d-flex align-items-end">
+              <label class="form-check mb-2" title="Check if this set is for a pair of doors; each item can then go on the active leaf, the inactive leaf, or both">
+                <input class="form-check-input" type="checkbox" id="hwlib-set-ispair" onchange="hwSetSyncLeafColumn()"><span class="form-check-label">Pair of doors</span>
+              </label>
             </div>
           </div>
-          <div class="mb-3"><label class="form-label">Notes</label><textarea class="form-control" id="hwlib-set-notes" rows="2"></textarea></div>
+          <div class="mb-3"><label class="form-label">Notes</label><textarea class="form-control" id="hwlib-set-notes" rows="1" placeholder="Optional"></textarea></div>
 
-          <hr>
+          <hr class="my-3">
           <div class="d-flex justify-content-between align-items-center mb-2">
-            <label class="form-label mb-0">Items</label>
-            <button type="button" class="btn btn-sm btn-outline-secondary" onclick="hwSetAddItemRow()"><i class="ti ti-plus"></i> Item</button>
+            <h4 class="mb-0">Hardware <span class="text-muted fw-normal" id="hwlib-set-items-count"></span></h4>
+          </div>
+          <div class="row g-2 px-2 mb-1 text-muted small d-none d-md-flex" id="hwlib-set-items-head">
+            <div class="col-md-2">Category</div>
+            <div class="col-md-2">Manufacturer</div>
+            <div class="col">Part</div>
+            <div class="col-md-2 hwlib-si-leaf-col">Leaf</div>
+            <div class="col-md-1">Qty</div>
+            <div class="col-auto" style="width:2.25rem"></div>
           </div>
           <div id="hwlib-set-items"></div>
+          <div id="hwlib-set-items-empty" class="text-center text-muted border rounded py-4 mb-2 d-none" style="border-style:dashed !important">No hardware in this set yet.</div>
+          <button type="button" class="btn btn-outline-primary w-100" onclick="hwSetAddItemRow(null, true)"><i class="ti ti-plus me-1"></i>Add hardware</button>
         </div>
         <div class="modal-footer">
           <button type="button" class="btn" data-bs-dismiss="modal">Cancel</button>
