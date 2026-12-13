@@ -1,4 +1,4 @@
-# Field app ⇄ ForgeDesk sync contract (v13)
+# Field app ⇄ ForgeDesk sync contract (v14)
 
 `schema_version: 3`. Two codebases depend on this; change it deliberately.
 
@@ -320,3 +320,13 @@ Two pseudo-permissions in `fa_users.permissions` now split what v10 gave adminis
 `/bootstrap` now always returns `boxes`: every active box plus `products` and `locations` for `box.labels` holders; for everyone else only the boxes on active shipments, with empty `products` and `locations`.
 
 On a shipment's page every user sees the boxes tied to it (from `fa_box_labels.shipment_number`, plus new boxes still waiting to send) and can open one read-only. `box.labels` holders also get **New box** (it starts on that shipment), Edit and Print. Box pages show the shipment by job name and date instead of its number.
+
+## Receiver's signature at Post-Trip (v14, no schema change)
+
+The Post-Trip form always has a **Signature** card: the person receiving the delivery signs on the phone and the driver prints their name. Submitting without a signature asks for confirmation.
+
+`shipment_inspection` payload gains two optional fields, sent together:
+```json
+{ "signature_photo": 5, "signed_by": "printed name, ≤120" }
+```
+`signature_photo` is the zero-based index of the signature in the submission's `fa_photos` (a PNG, after the load and ticket photos; it counts toward the 30). The field server refuses a `signature_photo` without `signed_by`, and drops both from a `shipment_precheck`. ForgeDesk stores the image on the delivery inspection (`shipment_inspections.signature_path`, `signed_by_name`), not as an inspection photo or a ticket document, and shows it on the shipment's post-delivery inspection card. A signature that isn't a valid image is dropped; the inspection is still recorded.

@@ -8,10 +8,20 @@ class ShipmentInspection extends Model
 {
     protected $fillable = [
         'shipment_id', 'phase', 'result', 'performed_by_user_id', 'submitted_by_external',
-        'performed_at', 'notes', 'source', 'submission_uuid',
+        'performed_at', 'notes', 'source', 'submission_uuid', 'signed_by_name', 'signature_path',
     ];
 
     protected $casts = ['performed_at' => 'datetime'];
+
+    protected $hidden = ['signature_path'];
+
+    protected $appends = ['has_signature'];
+
+    /** A receiver's signature from the field app's Post-Trip (served by ShipmentController::signature). */
+    public function getHasSignatureAttribute(): bool
+    {
+        return (bool) $this->signature_path;
+    }
 
     public function shipment()
     {

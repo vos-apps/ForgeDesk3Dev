@@ -663,7 +663,7 @@ class ShipmentInspectionTest extends TestCase
         DB::connection('fieldsync')->table('fa_submissions')->insert([
             'submission_uuid' => $uuid, 'kind' => 'shipment_inspection', 'asset_number' => $extra['number'] ?? $s->shipment_number,
             'submitted_by' => 'Crew Lead', 'submitted_at' => now()->toDateTimeString(),
-            'payload' => json_encode(['notes' => 'on site', 'items' => $items] + array_intersect_key($extra, ['ticket_photos' => 1])),
+            'payload' => json_encode(['notes' => 'on site', 'items' => $items] + array_intersect_key($extra, ['ticket_photos' => 1, 'signature_photo' => 1, 'signed_by' => 1])),
         ]);
 
         return $uuid;
@@ -719,6 +719,53 @@ class ShipmentInspectionTest extends TestCase
         $doc = $s->documents()->sole();
         $this->assertSame('signed_ticket', $doc->kind);
         Storage::disk('local')->assertExists($doc->file_path);
+    }
+
+    public function test_the_receivers_signature_from_the_post_trip_is_kept_on_the_inspection(): void
+    {
+        Storage::fake('local');
+        $s = $this->shipment('shipped');
+        $items = $this->postItems($s);
+        $items[0]['photos'] = [0];
+        // Load photo 0, ticket at 1, signature at 2.
+        $uuid = $this->fieldSubmit($s, $items, ['ticket_photos' => [1], 'signature_photo' => 2, 'signed_by' => 'Pat Doe']);
+        foreach (['a.png', 'ticket.png', 'signature.png'] as $name) {
+            DB::connection('fieldsync')->table('fa_photos')->insert(['submission_uuid' => $uuid, 'filename' => $name, 'data_b64' => self::PNG]);
+        }
+
+        $this->artisan('fleet:sync-in')->assertSuccessful();
+
+        $this->assertSame('ingested', FieldSyncLog::where('submission_uuid', $uuid)->value('status'));
+        $insp = $s->inspections()->where('phase', 'post')->first();
+        $this->assertSame('Pat Doe', $insp->signed_by_name);
+        Storage::disk('local')->assertExists($insp->signature_path);
+        $this->assertSame(1, $insp->photos()->count(), 'the signature is not an inspection photo');
+        $this->assertSame(1, $s->documents()->count(), 'nor a ticket document');
+
+        $this->as('admin');
+        $this->get("/api/v1/shipments/{$s->id}/inspections/{$insp->id}/signature")->assertOk();
+        $this->getJson("/api/v1/shipments/{$s->id}")->assertJsonPath('inspections.0.has_signature', true)
+            ->assertJsonPath('inspections.0.signed_by_name', 'Pat Doe')->assertJsonMissingPath('inspections.0.signature_path');
+    }
+
+    public function test_office_delivery_can_carry_the_receivers_signature_which_needs_a_name(): void
+    {
+        Storage::fake('local');
+        $this->as('admin');
+        $s = $this->shipment('shipped');
+        $answers = json_encode($this->passAll($s, 'post'));
+        $sig = fn () => UploadedFile::fake()->createWithContent('signature.png', base64_decode(self::PNG));
+
+        $this->post("/api/v1/shipments/{$s->id}/post-inspection", ['answers' => $answers, 'signature' => $sig()],
+            ['Accept' => 'application/json'])->assertStatus(422)->assertJsonValidationErrors('signed_by');
+
+        $this->post("/api/v1/shipments/{$s->id}/post-inspection", ['answers' => $answers, 'signature' => $sig(), 'signed_by' => ' Sam Lee '],
+            ['Accept' => 'application/json'])->assertCreated();
+
+        $insp = $s->inspections()->where('phase', 'post')->sole();
+        $this->assertSame('Sam Lee', $insp->signed_by_name);
+        Storage::disk('local')->assertExists($insp->signature_path);
+        $this->assertSame(0, $insp->photos()->count());
     }
 
     public function test_office_can_record_a_delivery_with_photos_and_it_marks_delivered(): void

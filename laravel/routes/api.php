@@ -658,6 +658,7 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::post('/shipments/{id}/pre-inspection', [$sh, 'preInspection'])->middleware('permission:shipments.inspect');
         Route::post('/shipments/{id}/post-inspection', [$sh, 'postInspection'])->middleware('permission:shipments.inspect');
         Route::get('/shipments/{shipmentId}/photos/{photoId}', [$sh, 'photo'])->middleware('permission:shipments.view');
+        Route::get('/shipments/{shipmentId}/inspections/{inspectionId}/signature', [$sh, 'signature'])->middleware('permission:shipments.view');
         $sc = \App\Http\Controllers\Api\ShipmentCriterionController::class;
         Route::get('/shipment-criteria', [$sc, 'index'])->middleware('permission:shipments.view');
         Route::get('/shipment-criteria/tag-options', [$sc, 'tagOptions'])->middleware('permission:shipments.view');

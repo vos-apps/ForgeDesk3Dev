@@ -8,6 +8,7 @@ use App\Models\FdWoElevation;
 use App\Models\BusinessJob;
 use App\Models\Shipment;
 use App\Models\ShipmentDocument;
+use App\Models\ShipmentInspection;
 use App\Models\ShipmentInspectionPhoto;
 use App\Models\ShipmentLocation;
 use App\Services\ImageSanitizer;
@@ -507,6 +508,9 @@ class ShipmentController extends Controller
             'answers' => 'required|string', 'notes' => 'nullable|string|max:5000',
             'photos' => 'nullable|array|max:'.ShipmentInspectionService::MAX_PHOTOS,
             'photos.*' => 'file|max:15360|mimes:jpg,jpeg,png,webp',
+            // Delivery only: the receiver's signature drawn on the page, and their printed name.
+            'signature' => 'nullable|file|max:2048|mimes:png',
+            'signed_by' => 'nullable|required_with:signature|string|max:120',
         ]);
         $answers = json_decode($request->input('answers'), true);
         if (! is_array($answers)) {
@@ -519,6 +523,9 @@ class ShipmentController extends Controller
         $inspection = $this->inspections->record($shipment, $phase, $answers, $photos, [
             'user_id' => $request->user()->id, 'notes' => $request->input('notes'), 'source' => 'office',
         ]);
+        if ($phase === 'post' && $request->hasFile('signature')) {
+            $this->inspections->attachSignature($inspection, (string) file_get_contents($request->file('signature')->getRealPath()), (string) $request->input('signed_by'));
+        }
 
         return response()->json($this->detail($shipment->fresh()) + ['inspection_id' => $inspection->id], 201);
     }
@@ -648,6 +655,17 @@ class ShipmentController extends Controller
         }
 
         return Storage::disk('local')->response($photo->file_path, $photo->original_name);
+    }
+
+    /** The receiver's signature from a field-app Post-Trip. */
+    public function signature(int $shipmentId, int $inspectionId)
+    {
+        $inspection = ShipmentInspection::where('shipment_id', $shipmentId)->findOrFail($inspectionId);
+        if (! $inspection->signature_path || ! Storage::disk('local')->exists($inspection->signature_path)) {
+            return response()->json(['message' => 'File not found'], 404);
+        }
+
+        return Storage::disk('local')->response($inspection->signature_path, 'signature.'.pathinfo($inspection->signature_path, PATHINFO_EXTENSION));
     }
 
     private function validated(Request $request, bool $creating): array

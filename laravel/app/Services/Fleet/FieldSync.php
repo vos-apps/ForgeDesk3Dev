@@ -578,6 +578,7 @@ class FieldSync
             'items.*.comment' => 'nullable|string|max:1000', 'items.*.photos' => 'nullable|array|max:30',
             'items.*.photos.*' => 'integer|min:0',
             'ticket_photos' => 'nullable|array|max:30', 'ticket_photos.*' => 'integer|min:0',
+            'signature_photo' => 'nullable|integer|min:0', 'signed_by' => 'nullable|string|max:120',
         ]);
         if ($v->fails()) {
             return ['rejected', $v->errors()->first(), null];
@@ -596,21 +597,26 @@ class FieldSync
             $photos[] = ['bytes' => ($bytes !== false && strlen($bytes) <= $max) ? $bytes : '', 'name' => (string) $photo->filename];
         }
 
-        // Post-Trip: photos of the signed shipping ticket are filed as the shipment's ticket documents, not as
-        // inspection photos; the answers' photo positions are renumbered over what is left.
+        // Post-Trip: photos of the signed shipping ticket are filed as the shipment's ticket documents, and the
+        // receiver's signature is kept on the inspection, not as inspection photos; the answers' photo positions
+        // are renumbered over what is left.
         $ticketAt = $phase === 'post' ? array_map('intval', $p['ticket_photos'] ?? []) : [];
+        $signatureAt = $phase === 'post' && isset($p['signature_photo']) ? (int) $p['signature_photo'] : null;
         $tickets = [];
+        $signature = null;
         $kept = [];
         $renumber = [];
         foreach ($photos as $n => $photo) {
-            if (in_array($n, $ticketAt, true)) {
+            if ($n === $signatureAt) {
+                $signature = $photo;
+            } elseif (in_array($n, $ticketAt, true)) {
                 $tickets[] = $photo;
             } else {
                 $renumber[$n] = count($kept);
                 $kept[] = $photo;
             }
         }
-        if ($tickets) {
+        if ($tickets || $signature) {
             foreach ($answers as &$a) {
                 $a['photos'] = array_values(array_filter(array_map(fn ($n) => $renumber[(int) $n] ?? null, $a['photos']), fn ($n) => $n !== null));
             }
@@ -626,6 +632,9 @@ class FieldSync
         }
 
         $this->saveTicketPhotos($shipment, $tickets, $row);
+        if ($signature) {
+            $this->shipments->attachSignature($inspection, $signature['bytes'], (string) ($p['signed_by'] ?? ''));
+        }
 
         if ($photos && config('fleet.sync.purge_ingested_photos')) {
             $remote->table('fa_photos')->where('submission_uuid', (string) $row->submission_uuid)->delete();

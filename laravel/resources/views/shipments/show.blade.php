@@ -106,11 +106,47 @@
       <div class="card-body">${checklist.flatMap(g => g.items).map(itemHtml).join('')}
         <div class="mt-3"><label class="form-label">${phase === 'pre' ? 'Other photos (whole load, strapping, labels…)' : 'Delivery photos (load as delivered, any damage, signed paperwork…)'}</label>${photoBtn(null)}<div class="d-flex flex-wrap gap-2 mt-2" id="thumbs-general"></div></div>
         <div class="mt-3"><label class="form-label">Notes</label><textarea class="form-control" name="notes" rows="2"></textarea></div>
+        ${phase === 'post' ? `<div class="mt-3" id="sigBox"><label class="form-label">Signature <span class="text-muted fw-normal small">(person receiving the delivery)</span></label>
+          <div class="border rounded bg-white position-relative" style="max-width:480px"><canvas id="sigPad" style="display:block;width:100%;height:160px;touch-action:none;cursor:crosshair"></canvas>
+            <span id="sigHint" class="position-absolute small" style="left:12px;right:12px;bottom:10px;border-top:1px dashed #9aa5b4;color:#7a8696;pointer-events:none">Sign here</span></div>
+          <button type="button" class="btn btn-sm mt-2" id="sigClear"><i class="ti ti-eraser me-1"></i>Clear signature</button>
+          <div class="mt-2" style="max-width:480px"><label class="form-label">Signed by (print name)</label><input type="text" class="form-control" name="signed_by" maxlength="120" autocomplete="off"></div></div>` : ''}
       </div>
       <div class="card-footer text-end"><button type="submit" class="btn btn-primary">${phase === 'pre' ? 'Save inspection' : 'Save delivery inspection'}</button></div></form>`;
+    if (phase === 'post') sigPad = signaturePad(document.getElementById('sigPad'), document.getElementById('sigHint'), document.getElementById('sigClear'));
     el.querySelectorAll('.photo-input').forEach(inp => inp.addEventListener('change', onPhotos));
     el.querySelector('form').addEventListener('submit', ev => submitInspection(ev, phase));
     el.querySelectorAll('[data-item-id] input[type=radio]').forEach(r => r.addEventListener('change', () => { r.closest('[data-item-id]').classList.remove('border-danger'); }));
+  }
+
+  // Delivery signature: drawn dark on white with mouse, finger or pen; sent as a PNG.
+  let sigPad = null;
+  function signaturePad(canvas, hint, clearBtn) {
+    const ctx = canvas.getContext('2d');
+    let last = null, signed = false;
+    const reset = () => {
+      const r = canvas.getBoundingClientRect(), k = window.devicePixelRatio || 1;
+      canvas.width = Math.max(1, Math.round(r.width * k)); canvas.height = Math.max(1, Math.round(r.height * k));
+      ctx.setTransform(k, 0, 0, k, 0, 0);
+      ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, r.width, r.height);
+      ctx.strokeStyle = '#111'; ctx.fillStyle = '#111'; ctx.lineWidth = 2.4; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+      signed = false; hint.hidden = false;
+    };
+    const at = e => { const r = canvas.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
+    canvas.addEventListener('pointerdown', e => {
+      e.preventDefault(); canvas.setPointerCapture(e.pointerId); last = at(e);
+      ctx.beginPath(); ctx.arc(last[0], last[1], 1.2, 0, Math.PI * 2); ctx.fill();
+      signed = true; hint.hidden = true;
+      document.getElementById('sigBox').classList.remove('border', 'border-danger', 'rounded', 'p-2');
+    });
+    canvas.addEventListener('pointermove', e => {
+      if (!last) return;
+      const p = at(e); ctx.beginPath(); ctx.moveTo(last[0], last[1]); ctx.lineTo(p[0], p[1]); ctx.stroke(); last = p;
+    });
+    ['pointerup', 'pointercancel'].forEach(t => canvas.addEventListener(t, () => { last = null; }));
+    clearBtn.addEventListener('click', reset);
+    requestAnimationFrame(reset);
+    return { signed: () => signed, blob: () => new Promise(r => canvas.toBlob(r, 'image/png')) };
   }
 
   function photoBtn(itemId) {
@@ -188,6 +224,22 @@
     fd.append('answers', JSON.stringify(answers));
     fd.append('notes', form.elements.notes.value);
     preFiles.forEach(p => fd.append('photos[]', p.file, 'photo.jpg'));
+    if (phase === 'post' && sigPad) {
+      const name = form.elements.signed_by.value.trim();
+      if (sigPad.signed()) {
+        if (!name) {
+          showNotification('Print the name of the person who signed.', 'danger');
+          document.getElementById('sigBox').classList.add('border', 'border-danger', 'rounded', 'p-2');
+          form.elements.signed_by.focus();
+          return;
+        }
+        fd.append('signature', await sigPad.blob(), 'signature.png');
+        fd.append('signed_by', name);
+      } else if (!confirm('Nobody has signed for this delivery. Save it without a signature?')) {
+        document.getElementById('sigBox').scrollIntoView({ behavior: 'smooth', block: 'center' });
+        return;
+      }
+    }
     const btn = form.querySelector('[type=submit]'); btn.disabled = true;
     try {
       await authenticatedUpload(`/shipments/${SHIPMENT_ID}/${phase}-inspection`, fd);
@@ -533,7 +585,11 @@
         <td style="width:40%">${esc(i.label)}${i.critical ? ' <span class="badge bg-red-lt">critical</span>' : ''}</td>
         <td>${valueCell(i)}</td><td class="text-muted">${esc(i.comment || '')}</td>
         <td class="text-end text-muted small text-nowrap">${i.photos.length ? `<i class="ti ti-camera"></i> ${i.photos.length}` : ''}</td></tr>`).join('')}</tbody></table></div>`).join('')}
-        ${n.notes ? `<p class="mt-2 mb-0"><b>Notes:</b> ${esc(n.notes)}</p>` : ''}</div></div>`;
+        ${n.notes ? `<p class="mt-2 mb-0"><b>Notes:</b> ${esc(n.notes)}</p>` : ''}
+        ${n.has_signature ? `<div class="mt-3"><div class="small text-muted mb-1">Received and signed by <b>${esc(n.signed_by_name || 'unknown')}</b></div>
+          <a href="/api/v1/shipments/${S.id}/inspections/${n.id}/signature" target="_blank" rel="noopener"><img src="/api/v1/shipments/${S.id}/inspections/${n.id}/signature" alt="Signature"
+          class="rounded border bg-white" style="max-width:320px;width:100%;height:auto"></a></div>`
+          : ''}</div></div>`;
   }
 
   function renderInspections() {

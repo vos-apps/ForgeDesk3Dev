@@ -153,6 +153,14 @@ function validatePayload(kind, p) {
         || !p.ticket_photos.every((n) => Number.isInteger(n) && n >= 0 && n < MAX_SHIPMENT_PHOTOS)) return fail('Bad photo reference.');
       if (p.ticket_photos.length) value.ticket_photos = [...new Set(p.ticket_photos)];
     }
+    // Post-Trip: which photo is the receiver's signature (a PNG drawn on the phone), and who signed (contract v14).
+    if (kind === 'shipment_inspection' && p.signature_photo != null) {
+      if (!Number.isInteger(p.signature_photo) || p.signature_photo < 0 || p.signature_photo >= MAX_SHIPMENT_PHOTOS) return fail('Bad photo reference.');
+      const signedBy = str(p.signed_by, 120);
+      if (!signedBy) return fail('Print the name of the person who signed.');
+      value.signature_photo = p.signature_photo;
+      value.signed_by = signedBy;
+    }
     return { ok: true, value };
   }
 

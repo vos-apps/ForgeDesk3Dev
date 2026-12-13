@@ -71,7 +71,7 @@ const ICON_PATHS = {
   plus: '<path d="M12 5v14M5 12h14"/>',
   tag: '<path d="M3 12V4a1 1 0 011-1h8l9 9-9 9z"/><circle cx="8" cy="8" r="1.6"/>',
   printer: '<path d="M7 9V3h10v6M7 17H4v-7h16v7h-3M7 14h10v7H7z"/>',
-  wrench: '<path d="M14 6a4 4 0 005 5l-9 9a2 2 0 01-3-3l9-9a4 4 0 01-2-2z"/>',
+  wrench: '<path d="M14 6a4 4 0 005 5l-9 9a2 2 0 01-3-3l9-9a4 4 0 01-2-2z"/>',  pen: '<path d="M4 20l1-4L16 5l3 3L8 19zM14 7l3 3M3 22h18"/>',
 };
 const icon = (name) => `<svg class="i" viewBox="0 0 24 24" aria-hidden="true">${ICON_PATHS[name] || ''}</svg>`;
 
@@ -888,6 +888,65 @@ function photoPicker(root, max = 10) {
   };
 }
 
+/**
+ * A finger-drawn signature. Same get / onChange / restore shape as photoPicker (get() is [] or [one PNG]),
+ * so it is kept in the draft the same way. Drawn dark on white so it reads the same in light and dark mode.
+ */
+function signaturePad(root) {
+  root.innerHTML = `<div class="sig-wrap"><canvas class="sig" aria-label="Signature pad: sign with your finger"></canvas>
+    <span class="sig-hint">Sign here</span></div>
+    <button type="button" class="btn small sig-clear">Clear signature</button>`;
+  const canvas = root.querySelector('canvas');
+  const hint = root.querySelector('.sig-hint');
+  const ctx = canvas.getContext('2d');
+  const listeners = [];
+  let png = null, last = null, drawn = false;
+  const reset = () => {
+    const r = canvas.getBoundingClientRect(), k = window.devicePixelRatio || 1;
+    canvas.width = Math.max(1, Math.round(r.width * k)); canvas.height = Math.max(1, Math.round(r.height * k));
+    ctx.setTransform(k, 0, 0, k, 0, 0);
+    ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, r.width, r.height);
+    ctx.strokeStyle = '#111'; ctx.lineWidth = 2.4; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+    drawn = false;
+  };
+  const show = (src) => {
+    const img = new Image();
+    img.onload = () => { reset(); const r = canvas.getBoundingClientRect(); ctx.drawImage(img, 0, 0, r.width, r.height); drawn = true; };
+    img.src = src;
+  };
+  const paint = () => { hint.hidden = !!png; };
+  const changed = () => { paint(); listeners.forEach((fn) => fn()); };
+  const at = (e) => { const r = canvas.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
+  canvas.addEventListener('pointerdown', (e) => {
+    e.preventDefault(); canvas.setPointerCapture(e.pointerId); last = at(e);
+    ctx.beginPath(); ctx.arc(last[0], last[1], 1.2, 0, Math.PI * 2); ctx.fillStyle = '#111'; ctx.fill();
+    drawn = true; hint.hidden = true;
+  });
+  canvas.addEventListener('pointermove', (e) => {
+    if (!last) return;
+    const p = at(e);
+    ctx.beginPath(); ctx.moveTo(last[0], last[1]); ctx.lineTo(p[0], p[1]); ctx.stroke();
+    last = p;
+  });
+  const end = () => {
+    if (!last) return;
+    last = null;
+    if (drawn) { png = { filename: 'signature.png', data_b64: canvas.toDataURL('image/png') }; changed(); }
+  };
+  canvas.addEventListener('pointerup', end);
+  canvas.addEventListener('pointercancel', end);
+  root.querySelector('.sig-clear').addEventListener('click', () => { png = null; reset(); changed(); });
+  // Rotating the phone resizes the pad: redraw what was signed rather than lose it.
+  const onResize = () => { if (!canvas.isConnected) return window.removeEventListener('resize', onResize); if (png) show(png.data_b64); else reset(); };
+  window.addEventListener('resize', onResize);
+  requestAnimationFrame(reset);
+  return {
+    get: () => (png ? [png] : []),
+    onChange: (fn) => listeners.push(fn),
+    restore: (saved) => { if (saved[0]?.data_b64) { png = saved[0]; show(png.data_b64); changed(); } },
+  };
+}
+
 // ----- forms
 
 function checklistFor(asset) {
@@ -1085,16 +1144,22 @@ function viewShipmentCheck(number, phase) {
         <div id="ph"></div></div>
       ${pre ? '' : `<div class="card" id="ticketcard"><h2>${icon('clipboard')} Signed shipping ticket</h2>
         <p class="small muted" style="margin:0 0 8px">Photograph the packing list / shipping ticket once it’s signed. It’s filed with the shipment for the office.</p>
-        <div id="tk"></div></div>`}
+        <div id="tk"></div></div>
+      <div class="card" id="sigcard"><h2>${icon('pen')} Signature</h2>
+        <p class="small muted" style="margin:0 0 8px">Have the person receiving the delivery sign below.</p>
+        <div id="sig"></div>
+        <label for="signer">Signed by (print name)</label>
+        <input id="signer" type="text" maxlength="120" autocomplete="off" autocapitalize="words"></div>`}
       <div class="card"><label for="n" style="margin-top:0">Notes</label><textarea id="n" maxlength="5000"></textarea></div>
       <p id="err" class="err" role="alert"></p>
       <div class="sticky-submit"><button class="btn primary" type="submit">${pre ? 'Submit Pre-Trip' : 'Submit Post-Trip'}</button></div>
     </form>`;
   const form = document.getElementById('f');
-  // One submission carries at most 30 photos; a Post-Trip keeps 4 of them for the signed ticket.
+  // One submission carries at most 30 photos; a Post-Trip keeps 4 of them for the signed ticket and 1 for the signature.
   const TICKET_MAX = 4;
-  const pics = photoPicker(document.getElementById('ph'), pre ? 30 : 30 - TICKET_MAX);
+  const pics = photoPicker(document.getElementById('ph'), pre ? 30 : 30 - TICKET_MAX - 1);
   const ticket = pre ? null : photoPicker(document.getElementById('tk'), TICKET_MAX);
+  const sig = pre ? null : signaturePad(document.getElementById('sig'));
   const loadCard = document.getElementById('loadphotos');
 
   form.addEventListener('change', (e) => {
@@ -1120,11 +1185,13 @@ function viewShipmentCheck(number, phase) {
       if (i.input_type === 'pass_fail' && v === 'fail' && !form.elements[`c${i.id}`].value.trim()) found.push({ el, msg: `Say what’s wrong with “${i.label}”.` });
       if (i.photo_required && v && !havePhoto && (i.input_type !== 'pass_fail' || v === 'fail')) found.push({ el: loadCard, msg: `Add a photo for “${i.label}”.` });
     }
+    if (sig && sig.get().length && !form.elements.signer.value.trim()) found.push({ el: document.getElementById('sigcard'), msg: 'Print the name of the person who signed.' });
     return found.sort((a, b) => (a.el.compareDocumentPosition(b.el) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : a.el === b.el ? 0 : 1));
   });
   pics.onChange(check.recheck);
   bindDraft(form, pics);
   if (ticket) bindPhotoDraft(form, ticket, 'ticket');
+  if (sig) { sig.onChange(check.recheck); bindPhotoDraft(form, sig, 'signature'); }
 
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
@@ -1132,6 +1199,11 @@ function viewShipmentCheck(number, phase) {
     if (ticket && !ticket.get().length
       && !confirm('No photo of the signed shipping ticket. Submit the Post-Trip without it?')) {
       document.getElementById('ticketcard').scrollIntoView({ behavior: 'smooth', block: 'center' });
+      return;
+    }
+    if (sig && !sig.get().length
+      && !(await confirmSheet('No signature', 'Nobody has signed for this delivery. Submit the Post-Trip without a signature?', 'Submit without'))) {
+      document.getElementById('sigcard').scrollIntoView({ behavior: 'smooth', block: 'center' });
       return;
     }
     const photos = pics.get();
@@ -1155,11 +1227,15 @@ function viewShipmentCheck(number, phase) {
       return go(card);
     }
     const kind = pre ? 'shipment_precheck' : 'shipment_inspection';
-    // Ticket photos go after the load photos; their positions tell ForgeDesk which ones they are.
+    // Ticket photos go after the load photos, then the signature; their positions tell ForgeDesk which ones they are.
     const ticketPhotos = ticket ? ticket.get() : [];
     const ticketAt = ticketPhotos.map((_, n) => photos.length + n);
-    await enqueue(kind, sh.shipment_number, { items: answers, ...(notes && { notes }), ...(ticketAt.length && { ticket_photos: ticketAt }) },
-      [...photos, ...ticketPhotos]);
+    const signature = sig ? sig.get() : [];
+    const signedBy = signature.length ? form.elements.signer.value.trim() : '';
+    await enqueue(kind, sh.shipment_number, {
+      items: answers, ...(notes && { notes }), ...(ticketAt.length && { ticket_photos: ticketAt }),
+      ...(signature.length && { signature_photo: photos.length + ticketPhotos.length, signed_by: signedBy }),
+    }, [...photos, ...ticketPhotos, ...signature]);
     await clearDraft();
     justSent = `${kind}:${sh.shipment_number}`;
     await sleep(150);

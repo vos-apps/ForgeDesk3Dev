@@ -260,3 +260,9 @@ button:focus-visible, a:focus-visible { outline: 3px solid color-mix(in srgb, va
 .elevs > summary::-webkit-details-marker { display: none; }
 .elevs > summary::after { content: "▸"; color: inherit; opacity: .6; }
 .elevs[open] > summary::after { content: "▾"; }
+
+/* ---- signature pad (Post-Trip) ---- */
+.sig-wrap { position: relative; border: 1px solid var(--line); border-radius: var(--radius-sm); overflow: hidden; background: #fff; }
+.sig { display: block; width: 100%; height: 180px; touch-action: none; cursor: crosshair; }
+.sig-hint { position: absolute; left: 14px; bottom: 12px; right: 14px; border-top: 1px dashed #9aa5b4; padding-top: 4px; color: #7a8696; font-size: .85rem; pointer-events: none; }
+.sig-clear { margin-top: 8px; }

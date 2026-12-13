@@ -90,6 +90,15 @@ test('shipment_inspection: answers keyed by item id, photo refs bounded, up to 3
   assert.equal(tk('shipment_inspection', [30]).ok, false);
   assert.equal(tk('shipment_inspection', ['a']).ok, false);
   assert.equal(tk('shipment_precheck', [1]).value.payload.ticket_photos, undefined);
+  // Post-Trip signature: the photo's position and a printed name, both needed; a pre-trip drops them.
+  const sg = (kind, extra) => validateSubmission(base({ kind, payload: { items: [{ item_id: 1, value: 'pass' }], ...extra } }), true);
+  const signed = sg('shipment_inspection', { signature_photo: 4, signed_by: '  Pat Doe ' }).value.payload;
+  assert.equal(signed.signature_photo, 4);
+  assert.equal(signed.signed_by, 'Pat Doe');
+  assert.equal(sg('shipment_inspection', { signature_photo: 4 }).ok, false);
+  assert.equal(sg('shipment_inspection', { signature_photo: 30, signed_by: 'Pat' }).ok, false);
+  assert.equal(sg('shipment_inspection', { signature_photo: '1', signed_by: 'Pat' }).ok, false);
+  assert.equal(sg('shipment_precheck', { signature_photo: 1, signed_by: 'Pat' }).value.payload.signed_by, undefined);
   assert.equal(validateSubmission(base({ kind: 'shipment_inspection', payload: { items: [{ item_id: 1, value: 'pass' }] } }), false).ok, false);
 });
 

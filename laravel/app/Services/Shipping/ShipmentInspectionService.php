@@ -217,6 +217,22 @@ class ShipmentInspectionService
         };
     }
 
+    /**
+     * The receiver's signature on a delivery inspection, with their printed name (field-app Post-Trip or the
+     * office's Record delivery). Not an image => dropped; the inspection stands either way.
+     */
+    public function attachSignature(ShipmentInspection $inspection, string $bytes, string $signedBy): void
+    {
+        $mime = $bytes !== '' ? ImageSanitizer::sniff($bytes) : null;
+        if (! $mime) {
+            return;
+        }
+        $bytes = ImageSanitizer::reencode($bytes, $mime);
+        $path = "shipments/{$inspection->shipment_id}/signatures/".Str::uuid().'.'.ImageSanitizer::MIMES[$mime];
+        Storage::disk('local')->put($path, $bytes);
+        $inspection->update(['signature_path' => $path, 'signed_by_name' => Str::limit(trim($signedBy), 120, '') ?: null]);
+    }
+
     private function storePhoto(ShipmentInspection $inspection, ?int $itemId, array $photo): void
     {
         $bytes = $photo['bytes'] ?? '';
