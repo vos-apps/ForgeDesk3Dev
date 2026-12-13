@@ -712,7 +712,8 @@ class FieldSync
         if (! $user) {
             return ['rejected', 'This user cannot make box labels from the phone.', null];
         }
-        $printer = in_array($p['print'] ?? $p['printer'] ?? null, \App\Models\CompanySetting::LABEL_PRINTERS, true) ? ($p['print'] ?? $p['printer']) : null;
+        // The phone names a printer as 'office' / 'shop' (the two original printers) or by id.
+        $printerRef = $p['print'] ?? $p['printer'] ?? null;
         $number = (string) $row->asset_number;
         $existing = str_starts_with($number, 'NEW-') ? null : BoxLabel::where('box_number', $number)->first();
         if (! $existing && ($row->kind === 'box_label_print' || ! str_starts_with($number, 'NEW-'))) {
@@ -759,7 +760,13 @@ class FieldSync
             ], $user, ['source' => 'field_app', 'submission_uuid' => Str::limit((string) $row->submission_uuid, 64, '')]);
         } else {
             $box = $existing;
-            $printer ??= 'office';
+        }
+
+        // A reprint with no printer named, or one that no longer exists, goes to the person's own default.
+        $wantsPrint = $row->kind === 'box_label_print' || ($printerRef !== null && $printerRef !== '');
+        $printer = $wantsPrint ? (\App\Models\LabelPrinter::resolve($printerRef) ?? \App\Models\LabelPrinter::defaultFor('box', $user)) : null;
+        if ($wantsPrint && ! $printer) {
+            $notes[] = 'not printed: no label printers are set up';
         }
 
         if ($printer) {

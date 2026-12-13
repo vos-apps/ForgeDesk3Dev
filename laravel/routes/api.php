@@ -365,7 +365,15 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::post('/company-settings/logo', [CompanySettingController::class, 'uploadLogo'])->middleware('permission:settings.edit');
         Route::delete('/company-settings/logo', [CompanySettingController::class, 'deleteLogo'])->middleware('permission:settings.edit');
 
-        Route::put('/company-settings/label-printer', [CompanySettingController::class, 'updateLabelPrinter'])->middleware('permission:settings.edit');
+        // Label printers: print menus (anyone signed in), and setting them up (Admin > System Settings)
+        $lp = \App\Http\Controllers\Api\LabelPrinterController::class;
+        Route::get('/label-printers', [$lp, 'menu']);
+        Route::get('/company-settings/label-printers', [$lp, 'index'])->middleware('permission:settings.view');
+        Route::put('/company-settings/label-printers/defaults', [$lp, 'updateDefaults'])->middleware('permission:settings.edit');
+        Route::post('/company-settings/label-printers', [$lp, 'store'])->middleware('permission:settings.edit');
+        Route::put('/company-settings/label-printers/{labelPrinter}', [$lp, 'update'])->middleware('permission:settings.edit');
+        Route::delete('/company-settings/label-printers/{labelPrinter}', [$lp, 'destroy'])->middleware('permission:settings.edit');
+        Route::post('/company-settings/label-printers/{labelPrinter}/reset-count', [$lp, 'resetCount'])->middleware('permission:settings.edit');
 
         Route::put('/company-settings/shipment-notifications', [CompanySettingController::class, 'updateShipmentNotifications'])->middleware('permission:settings.edit');
 

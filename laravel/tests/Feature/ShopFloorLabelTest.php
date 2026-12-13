@@ -3,12 +3,14 @@
 namespace Tests\Feature;
 
 use App\Models\BusinessJob;
+use App\Models\CompanySetting;
 use App\Models\ConfiguratorHwlibCategory;
 use App\Models\ConfiguratorHwlibItem;
 use App\Models\DoorFrameConfiguration;
 use App\Models\FdElevationType;
 use App\Models\FdWoElevation;
 use App\Models\FdWorkOrder;
+use App\Models\LabelPrinter;
 use App\Services\Configurator\DoorLabelService;
 use App\Services\LabelPrinterClient;
 use Barryvdh\DomPDF\Facade\Pdf;
@@ -20,6 +22,16 @@ use Tests\TestCase;
 class ShopFloorLabelTest extends TestCase
 {
     use RefreshDatabase;
+
+    private LabelPrinter $zebra;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        // The tablets print to the company's door-label printer.
+        $this->zebra = LabelPrinter::create(['name' => 'Shop printer', 'type' => 'zebra', 'host' => '192.168.4.60']);
+        CompanySetting::current()->update(['default_door_printer_id' => $this->zebra->id]);
+    }
 
     private function elevation(string $tag, string $type = 'Door'): FdWoElevation
     {
@@ -35,7 +47,7 @@ class ShopFloorLabelTest extends TestCase
     public function test_prints_one_door_on_the_shop_printer(): void
     {
         $this->mock(LabelPrinterClient::class, fn (MockInterface $m) => $m->shouldReceive('printPdf')->once()
-            ->withArgs(fn ($pdf, $name, $copies, $printer) => str_starts_with($pdf, '%PDF') && $printer === 'shop')
+            ->withArgs(fn ($pdf, $name, $printer) => str_starts_with($pdf, '%PDF') && $printer->is($this->zebra))
             ->andReturn(['job_id' => null, 'fake' => false]));
 
         $this->postJson("/api/v1/shop/elevations/{$this->elevation('101')->id}/label")->assertOk()->assertJson(['printed' => 1]);
@@ -44,7 +56,7 @@ class ShopFloorLabelTest extends TestCase
     public function test_frame_labels_print_at_both_sizes_on_one_page(): void
     {
         $this->mock(LabelPrinterClient::class, fn (MockInterface $m) => $m->shouldReceive('printPdf')->once()
-            ->withArgs(fn ($pdf, $name, $copies, $printer) => $name === 'Frame label' && $printer === 'shop')
+            ->withArgs(fn ($pdf, $name, $printer) => $name === 'Frame label' && $printer->is($this->zebra))
             ->andReturn(['job_id' => null, 'fake' => false]));
         $this->postJson("/api/v1/shop/elevations/{$this->elevation('13 / E13', 'SF')->id}/label")->assertOk()->assertJson(['printed' => 1]);
 

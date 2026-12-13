@@ -3,21 +3,20 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
-use App\Models\CompanySetting;
 use App\Models\DoorFrameConfiguration;
 use App\Models\FdWoElevation;
+use App\Models\LabelPrinter;
 use App\Services\Configurator\DoorLabelService;
 use App\Services\LabelPrinterClient;
 use Barryvdh\DomPDF\Facade\Pdf;
 use Illuminate\Http\Request;
-use Illuminate\Validation\Rule;
 
 class DoorLabelController extends Controller
 {
     /**
      * Doors that can be labelled, grouped job -> work order, for the picker.
      */
-    public function sources()
+    public function sources(Request $request)
     {
         $configs = DoorFrameConfiguration::with(['businessJob', 'workOrder', 'doors', 'openingSpecs'])
             ->notArchived()
@@ -44,12 +43,10 @@ class DoorLabelController extends Controller
             ];
         })->sortBy('name', SORT_NATURAL | SORT_FLAG_CASE)->values();
 
-        $settings = CompanySetting::current()->refresh();
-
         return response()->json([
             'jobs' => $jobs,
-            'label_sizes' => ['shop' => $settings->labelSize('shop'), 'office' => $settings->labelSize('office')],
-            'default_printer' => $settings->defaultDoorLabelPrinter(),
+            'printers' => LabelPrinter::ordered()->get()->map->forMenu(),
+            'default_printer' => LabelPrinter::defaultFor('door', $request->user())?->id,
         ]);
     }
 
@@ -87,33 +84,38 @@ class DoorLabelController extends Controller
         return $this->send($this->render($labels, $target), 'Door labels', count($labels), $target, $printer);
     }
 
-    /** Shop floor tablet: print the label for one work order line (door or frame) on the shop printer. */
+    /** Shop floor tablet (no one signed in): print the label for one work order line (door or frame) on the company's door-label printer. */
     public function printElevation(FdWoElevation $elevation, DoorLabelService $service, LabelPrinterClient $printer)
     {
+        $target = LabelPrinter::pick(null, 'door');
+
         if ($elevation->elevationType?->name === 'Door') {
             $labels = $service->forElevation($elevation);
 
-            return $this->send($this->render($labels, 'shop'), 'Door label', count($labels), 'shop', $printer);
+            return $this->send($this->render($labels, $target), 'Door label', count($labels), $target, $printer);
         }
 
-        $points = config('services.label_printer.sizes.'.CompanySetting::current()->labelSize('shop').'.points');
+        $points = config('services.label_printer.sizes.'.$target->labelSize().'.points');
         $pdf = Pdf::loadView('pdfs.frame-label', ['label' => $service->frameLabel($elevation), 'height' => $points[1]])
             ->setPaper([0, 0, ...$points]);
 
-        return $this->send($pdf, 'Frame label', 1, 'shop', $printer);
+        return $this->send($pdf, 'Frame label', 1, $target, $printer);
     }
 
-    private function send($pdf, string $jobName, int $count, string $target, LabelPrinterClient $printer)
+    private function send($pdf, string $jobName, int $count, LabelPrinter $target, LabelPrinterClient $printer)
     {
         try {
-            $result = $printer->printPdf($pdf->output(), $jobName, 1, $target);
+            $result = $printer->printPdf($pdf->output(), $jobName, $target, $count);
         } catch (\Throwable $e) {
             report($e);
 
             return response()->json(['message' => 'Could not print: '.$e->getMessage()], 502);
         }
 
-        return response()->json(['printed' => $count, 'job_id' => $result['job_id'], 'fake' => $result['fake']]);
+        return response()->json([
+            'printed' => $count, 'job_id' => $result['job_id'], 'fake' => $result['fake'],
+            'printer' => $target->id, 'printer_name' => $target->name,
+        ]);
     }
 
     private function labelsFor(Request $request, DoorLabelService $service): array
@@ -129,16 +131,14 @@ class DoorLabelController extends Controller
         return $labels;
     }
 
-    private function printerFor(Request $request): string
+    private function printerFor(Request $request): LabelPrinter
     {
-        $data = $request->validate(['printer' => ['nullable', Rule::in(CompanySetting::LABEL_PRINTERS)]]);
-
-        return $data['printer'] ?? CompanySetting::current()->defaultDoorLabelPrinter();
+        return LabelPrinter::pick($request->input('printer'), 'door', $request->user());
     }
 
-    private function render(array $labels, string $printer)
+    private function render(array $labels, LabelPrinter $printer)
     {
-        $size = CompanySetting::current()->labelSize($printer);
+        $size = $printer->labelSize();
 
         return Pdf::loadView('pdfs.door-labels-'.$size, ['labels' => $labels])
             ->setPaper([0, 0, ...config("services.label_printer.sizes.$size.points")]);

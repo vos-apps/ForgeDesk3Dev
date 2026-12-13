@@ -49,6 +49,7 @@
   ['storage_location_id', 'shipment_id'].forEach(k => { if (boxParams.get(k)) boxFilters[k] = boxParams.get(k); });
 
   async function loadBoxes() {
+    await boxPrintersLoaded; // printer names for each row's print menu
     const p = new URLSearchParams({ per_page: 100, ...boxFilters });
     const q = document.getElementById('boxSearch').value.trim();
     if (q) p.set('search', q);
@@ -63,12 +64,9 @@
           <td>${b.shipment ? `<a href="/shipments/${b.shipment.id}">${escapeHtml(b.shipment.shipment_number)}</a>` : '<span class="text-muted">—</span>'}</td>
           <td class="text-muted small">${escapeHtml(new Date(b.created_at).toLocaleDateString())}${b.creator ? ' · ' + escapeHtml(b.creator.name) : ''}</td>
           <td><div class="btn-group">
-            <button class="btn btn-sm" data-print="${b.id}" data-to="office"><i class="ti ti-printer me-1"></i>Print</button>
+            <button class="btn btn-sm" data-print="${b.id}" title="Prints to ${escapeHtml(boxPrinterName(boxDefaultPrinter()))}"><i class="ti ti-printer me-1"></i>Print</button>
             <button class="btn btn-sm dropdown-toggle dropdown-toggle-split" data-bs-toggle="dropdown" aria-label="Choose printer"></button>
-            <div class="dropdown-menu dropdown-menu-end">
-              <button class="dropdown-item" data-print="${b.id}" data-to="office">Office printer</button>
-              <button class="dropdown-item" data-print="${b.id}" data-to="shop">Shop printer</button>
-            </div></div></td></tr>`).join('')
+            <div class="dropdown-menu dropdown-menu-end">${boxPrinterItems(`data-print="${b.id}"`)}</div></div></td></tr>`).join('')
         : `<tr><td colspan="6" class="text-muted">${q || Object.keys(boxFilters).length ? 'No boxes match.' : 'No boxes yet. Use “New box” to make one.'}</td></tr>`;
     } catch (e) {
       tb.innerHTML = `<tr><td colspan="6" class="text-danger">${escapeHtml(e.message || 'Could not load boxes.')}</td></tr>`;
@@ -86,7 +84,7 @@
     document.getElementById('newBoxBtn').addEventListener('click', () => openBoxEditor(null, saved => { location.href = `/box-labels/${saved.id}`; }));
     document.getElementById('boxRows').addEventListener('click', e => {
       const b = e.target.closest('[data-print]');
-      if (b) printBox(b.dataset.print, b.dataset.to);
+      if (b) printBox(b.dataset.print, b.dataset.printTo || boxDefaultPrinter());
     });
     loadBoxes();
   });

@@ -284,6 +284,8 @@ Grants: `field_app` SELECT; `forgedesk_sync` SELECT/INSERT/UPDATE.
 
 Outcomes: a SKU that no longer matches a product becomes a free-text line; an unknown location or shipment is left off and noted in `field_sync_log.error`; a print failure still ingests the box and is noted the same way. An unknown box number => `rejected`. An edit replaces the box's lines with the payload's. Nothing touches inventory quantities.
 
+Printers: since label printers became a list in Admin > System Settings (Dec 2026), `office` and `shop` mean the two printers that existed then (renaming them doesn't change that), and a printer id also works. A `box_label_print` with no printer, or a printer that no longer exists, goes to the submitter's default box-label printer (their own pick, else the company default).
+
 ## Direct box labels (v11)
 
 The one exception to "ForgeDesk always initiates": when an administrator's phone can reach ForgeDesk (in practice, on the shop wifi), it sends box-label submissions straight to ForgeDesk so the label prints at once instead of after the next sync. The phone can't print by itself: the label printers speak plain IPP with no cross-site access, and ForgeDesk draws the label.

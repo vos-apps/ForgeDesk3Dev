@@ -38,6 +38,8 @@ class User extends Authenticatable
         'jobs_column_prefs',
         'quality_report_prefs',
         'dashboard_prefs',
+        'door_label_printer_id',
+        'box_label_printer_id',
     ];
 
     /**

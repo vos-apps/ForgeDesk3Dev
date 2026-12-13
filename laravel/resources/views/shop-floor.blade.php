@@ -725,7 +725,7 @@ async function sfPrintLabel(btn, elevId) {
   try {
     const r = await API(`/shop/elevations/${elevId}/label`, { method: 'POST' });
     const data = await r.json().catch(() => ({}));
-    const sent = data.fake ? 'Simulated print (printer disabled).' : 'Label sent to the shop printer.';
+    const sent = data.fake ? 'Simulated print (printer disabled).' : `Label sent to ${data.printer_name || 'the shop printer'}.`;
     fabToast(r.ok ? sent : (data.message || 'Could not print the label.'), r.ok ? 'success' : 'error');
   } catch (e) {
     console.error(e);

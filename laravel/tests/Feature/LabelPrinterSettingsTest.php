@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Models\CompanySetting;
+use App\Models\LabelPrinter;
 use App\Services\LabelPrinterClient;
 use Barryvdh\DomPDF\Facade\Pdf;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -18,38 +19,40 @@ class LabelPrinterSettingsTest extends TestCase
         parent::setUp();
         config(['services.label_printer.url' => 'http://10.0.0.1:631/printers/label', 'services.label_printer.fake' => false]);
         Http::fake(['*' => Http::response("\x01\x01\x00\x00\x00\x00\x00\x01\x03")]);
+        LabelPrinter::query()->delete(); // none carried over by the migration
     }
 
-    public function test_defaults_to_4x3_and_the_configured_server(): void
+    private function pi(array $attrs = []): LabelPrinter
     {
-        app(LabelPrinterClient::class)->printPdf('%PDF', 'x');
-
-        Http::assertSent(fn ($r) => $r->url() === 'http://10.0.0.1:631/printers/label'
-            && str_contains($r->body(), 'custom_4x3_4x3in'));
+        return LabelPrinter::create($attrs + ['name' => 'Office printer', 'type' => 'pi', 'host' => '192.168.4.50', 'label_size' => '4x3']);
     }
 
-    public function test_saved_ip_and_size_drive_printing(): void
+    private function zebra(array $attrs = []): LabelPrinter
     {
-        CompanySetting::current()->update(['label_printer_host' => '192.168.4.50', 'label_size' => '4x6']);
+        return LabelPrinter::create($attrs + ['name' => 'Shop printer', 'type' => 'zebra', 'host' => '192.168.4.60', 'label_size' => '4x3', 'dpi' => 203]);
+    }
 
-        app(LabelPrinterClient::class)->printPdf('%PDF', 'x');
+    public function test_a_pi_gets_an_ipp_job_at_its_address_and_label_size_and_counts_it(): void
+    {
+        $pi = $this->pi(['label_size' => '4x6']);
+
+        app(LabelPrinterClient::class)->printPdf('%PDF', 'x', $pi, 3);
 
         Http::assertSent(fn ($r) => $r->url() === 'http://192.168.4.50:631/printers/label'
             && str_contains($r->body(), 'ipp://192.168.4.50:631/printers/label')
             && str_contains($r->body(), 'na_index-4x6_4x6in'));
+        $this->assertSame(3, $pi->fresh()->labels_printed);
+        $this->assertNotNull($pi->fresh()->last_printed_at);
     }
 
-    public function test_saved_port_overrides_the_configured_one(): void
+    public function test_a_saved_port_overrides_631(): void
     {
-        $setting = CompanySetting::current();
-        $setting->update(['label_printer_host' => 'printbox:8631']);
-
-        $this->assertSame('http://printbox:8631/printers/label', $setting->labelPrinterUrl());
+        $this->assertSame('http://printbox:8631/printers/label', $this->pi(['host' => 'printbox:8631'])->printServerUrl());
     }
 
-    public function test_shop_printer_gets_one_zpl_label_per_page_and_the_office_queue_gets_nothing(): void
+    public function test_a_zebra_gets_one_zpl_label_per_page_and_no_ipp(): void
     {
-        CompanySetting::current()->update(['shop_printer_host' => '192.168.4.60', 'shop_printer_dpi' => 300]);
+        $zebra = $this->zebra(['dpi' => 300]);
         $client = new class extends LabelPrinterClient
         {
             public array $sent = [];
@@ -64,38 +67,55 @@ class LabelPrinterSettingsTest extends TestCase
                 return "P4\n# gs\n12 2\n\x0A\xF0\x00\x10P4\n12 2\n\xFF\xF0\x00\x00";
             }
 
-            protected function sendRaw(string $host, int $port, string $data): void
+            protected function sendRaw(string $host, int $port, string $data, string $name = 'the Zebra'): void
             {
                 $this->sent[] = [$host, $port, $data];
             }
         };
 
-        $client->printPdf('%PDF', 'x', 1, 'shop');
+        $client->printPdf('%PDF', 'x', $zebra, 2);
 
         $this->assertSame(300, $client->dpi);
         $this->assertSame([['192.168.4.60', 9100,
             "^XA^PW12^LL2^LH0,0^FO0,0^GFA,4,4,2,0AF00010^FS^PQ1^XZ\n^XA^PW12^LL2^LH0,0^FO0,0^GFA,4,4,2,FFF00000^FS^PQ1^XZ\n",
         ]], $client->sent);
         Http::assertNothingSent();
+        $this->assertSame(2, $zebra->fresh()->labels_printed);
     }
 
-    public function test_shop_printer_without_an_address_says_so(): void
+    public function test_simulated_prints_are_not_counted(): void
     {
-        $this->expectExceptionMessage('no IP address');
+        config(['services.label_printer.fake' => true]);
+        $pi = $this->pi();
 
-        app(LabelPrinterClient::class)->printPdf('%PDF', 'x', 1, 'shop');
+        $this->assertTrue(app(LabelPrinterClient::class)->printPdf('%PDF', 'x', $pi, 5)['fake']);
+        $this->assertSame(0, $pi->fresh()->labels_printed);
     }
 
-    public function test_door_labels_default_to_the_shop_printer_once_it_is_set_up(): void
+    public function test_door_labels_default_to_a_zebra_and_box_labels_to_a_pi(): void
     {
-        $setting = CompanySetting::current();
-        $this->assertSame('office', $setting->defaultDoorLabelPrinter());
+        $this->assertNull(LabelPrinter::defaultFor('door'));
 
-        $setting->update(['shop_printer_host' => '192.168.4.60', 'shop_label_size' => '4x6']);
+        $pi = $this->pi();
+        $this->assertSame($pi->id, LabelPrinter::defaultFor('door')->id, 'any printer beats none');
 
-        $this->assertSame('shop', $setting->defaultDoorLabelPrinter());
-        $this->assertSame('4x6', $setting->labelSize('shop'));
-        $this->assertSame('4x3', $setting->refresh()->labelSize('office'));
+        $zebra = $this->zebra();
+        $this->assertSame($zebra->id, LabelPrinter::defaultFor('door')->id);
+        $this->assertSame($pi->id, LabelPrinter::defaultFor('box')->id);
+
+        CompanySetting::current()->update(['default_box_printer_id' => $zebra->id]);
+        $this->assertSame($zebra->id, LabelPrinter::defaultFor('box')->id);
+    }
+
+    public function test_the_field_apps_old_printer_names_still_find_their_printers(): void
+    {
+        $pi = $this->pi(['legacy_key' => 'office']);
+        $zebra = $this->zebra(['legacy_key' => 'shop']);
+
+        $this->assertSame($pi->id, LabelPrinter::resolve('office')->id);
+        $this->assertSame($zebra->id, LabelPrinter::resolve('shop')->id);
+        $this->assertSame($zebra->id, LabelPrinter::resolve((string) $zebra->id)->id);
+        $this->assertNull(LabelPrinter::resolve('basement'));
     }
 
     /** Worst-case content must stay on one page per label at both sizes. */

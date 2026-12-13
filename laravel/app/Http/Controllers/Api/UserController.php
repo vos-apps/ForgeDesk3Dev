@@ -143,6 +143,8 @@ class UserController extends Controller
             'role_display_name' => $user->roleModel?->display_name ?? ucfirst($user->role),
             'is_active' => $user->is_active,
             'is_disabled' => (bool) $user->is_disabled,
+            'door_label_printer_id' => $user->door_label_printer_id,
+            'box_label_printer_id' => $user->box_label_printer_id,
             'must_change_password' => $user->must_change_password,
             'password_expires_at' => optional($user->passwordExpiresAt())->toIso8601String(),
             'temp_password_expired' => $user->temporaryPasswordExpired(),
@@ -381,6 +383,9 @@ class UserController extends Controller
             'is_active' => 'sometimes|boolean',
             'is_disabled' => 'sometimes|boolean',
             'mobile_app_access' => 'sometimes|boolean',
+            // Blank = follow the company default
+            'door_label_printer_id' => ['sometimes', 'nullable', 'integer', 'exists:label_printers,id'],
+            'box_label_printer_id' => ['sometimes', 'nullable', 'integer', 'exists:label_printers,id'],
         ]);
 
         if (array_key_exists('mobile_app_access', $validated)

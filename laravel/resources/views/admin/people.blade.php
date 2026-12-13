@@ -220,6 +220,17 @@
               </label>
               <div class="form-hint">Uses their ForgeDesk email and password. Administrators only. Works once they have set their own password; changing or resetting it here carries over to the app within a couple of minutes.</div>
             </div>
+            <div class="row">
+              <div class="col-md-6 mb-3">
+                <label class="form-label">Door labels print to</label>
+                <select class="form-select" id="editUserDoorPrinter"></select>
+              </div>
+              <div class="col-md-6 mb-3">
+                <label class="form-label">Box labels print to</label>
+                <select class="form-select" id="editUserBoxPrinter"></select>
+              </div>
+              <div class="col-12 form-hint mt-n2">Their default printers. They can still pick another printer when they print.</div>
+            </div>
           </div>
           <div class="modal-footer">
             <button type="button" class="btn me-auto" data-bs-dismiss="modal">Cancel</button>
@@ -394,6 +405,19 @@
         }
       }
 
+      // Default-printer pickers: "Company default" plus each label printer by its current name
+      async function fillUserPrinterSelects(user) {
+        let printers = [];
+        try { printers = (await authenticatedFetch('/label-printers')).printers || []; } catch (e) { console.error(e); }
+        const opts = '<option value="">Company default</option>'
+          + printers.map(p => `<option value="${p.id}">${escapeHtml(p.name)}</option>`).join('');
+        for (const [id, field] of [['editUserDoorPrinter', 'door_label_printer_id'], ['editUserBoxPrinter', 'box_label_printer_id']]) {
+          const sel = document.getElementById(id);
+          sel.innerHTML = opts;
+          sel.value = user[field] || '';
+        }
+      }
+
       async function editUser(userId) {
         try {
           const user = await authenticatedFetch(`/users/${userId}`);
@@ -407,6 +431,7 @@
           document.getElementById('editUserActive').checked = user.is_active;
           document.getElementById('editUserDisabled').checked = !!user.is_disabled;
           document.getElementById('editUserMobile').checked = !!user.mobile_app_access;
+          await fillUserPrinterSelects(user);
 
           showModal(document.getElementById('editUserModal'));
         } catch (error) {
@@ -455,7 +480,9 @@
             role: role,
             is_active: active,
             is_disabled: disabled,
-            mobile_app_access: document.getElementById('editUserMobile').checked
+            mobile_app_access: document.getElementById('editUserMobile').checked,
+            door_label_printer_id: Number(document.getElementById('editUserDoorPrinter').value) || null,
+            box_label_printer_id: Number(document.getElementById('editUserBoxPrinter').value) || null
           };
 
           // Only include password if it was changed

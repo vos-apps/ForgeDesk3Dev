@@ -82,7 +82,8 @@ class BoxLabelTest extends TestCase
         $box = app(\App\Services\BoxLabelService::class)->save(null, ['items' => [['product_id' => $this->product('A-1')->id, 'quantity' => 2]]]);
 
         $this->get("/api/v1/box-labels/{$box->id}/pdf")->assertOk()->assertHeader('content-type', 'application/pdf');
-        $this->postJson("/api/v1/box-labels/{$box->id}/print", ['printer' => 'shop'])->assertOk()->assertJsonPath('fake', true);
+        $shop = \App\Models\LabelPrinter::updateOrCreate(['legacy_key' => 'shop'], ['name' => 'Shop printer', 'type' => 'zebra', 'host' => '192.168.4.60']);
+        $this->postJson("/api/v1/box-labels/{$box->id}/print", ['printer' => 'shop'])->assertOk()->assertJsonPath('fake', true)->assertJsonPath('printer', $shop->id);
         $this->assertNotNull($box->fresh()->last_printed_at);
         $this->assertStringEndsWith("/box-labels/{$box->id}", $box->contentsUrl());
         $this->get("/box-labels/{$box->id}")->assertOk()->assertSee('boxEditorModal', false);

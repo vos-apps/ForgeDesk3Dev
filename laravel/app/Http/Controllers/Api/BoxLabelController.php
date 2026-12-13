@@ -4,10 +4,9 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Models\BoxLabel;
-use App\Models\CompanySetting;
+use App\Models\LabelPrinter;
 use App\Services\BoxLabelService;
 use Illuminate\Http\Request;
-use Illuminate\Validation\Rule;
 
 /** Box labels: parts packed in a box, printed with a QR to the contents page. No inventory is moved. */
 class BoxLabelController extends Controller
@@ -66,7 +65,8 @@ class BoxLabelController extends Controller
 
     public function pdf(Request $request, int $id)
     {
-        $printer = in_array($request->get('printer'), CompanySetting::LABEL_PRINTERS, true) ? $request->get('printer') : 'office';
+        // Only the label size matters for a PDF, so an unknown printer just means the default size.
+        $printer = LabelPrinter::resolve($request->get('printer')) ?? LabelPrinter::defaultFor('box', $request->user());
         $box = BoxLabel::findOrFail($id);
 
         return $this->boxes->render($box, $printer)->stream('box-label-'.$box->box_number.'.pdf');
@@ -74,8 +74,7 @@ class BoxLabelController extends Controller
 
     public function print(Request $request, int $id)
     {
-        $data = $request->validate(['printer' => ['nullable', Rule::in(CompanySetting::LABEL_PRINTERS)]]);
-        $target = $data['printer'] ?? 'office';
+        $target = LabelPrinter::pick($request->input('printer'), 'box', $request->user());
         $box = BoxLabel::findOrFail($id);
 
         try {
@@ -86,7 +85,10 @@ class BoxLabelController extends Controller
             return response()->json(['message' => 'Could not print: '.$e->getMessage()], 502);
         }
 
-        return response()->json(['printed' => 1, 'job_id' => $result['job_id'], 'fake' => $result['fake']]);
+        return response()->json([
+            'printed' => 1, 'job_id' => $result['job_id'], 'fake' => $result['fake'],
+            'printer' => $target->id, 'printer_name' => $target->name,
+        ]);
     }
 
     /** The box with its lines, location and shipment, without the product model's computed stock fields. */

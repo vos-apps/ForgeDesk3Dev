@@ -15,11 +15,9 @@
         </div>
         <div class="col-auto ms-auto btn-list d-print-none">
           <div class="btn-group">
-            <button class="btn btn-primary" data-print-to="office"><i class="ti ti-printer me-1"></i>Print label</button>
+            <button class="btn btn-primary" id="boxPrint" data-print-default><i class="ti ti-printer me-1"></i>Print label</button>
             <button class="btn btn-primary dropdown-toggle dropdown-toggle-split" data-bs-toggle="dropdown" aria-label="Choose printer"></button>
-            <div class="dropdown-menu dropdown-menu-end">
-              <button class="dropdown-item" data-print-to="office">Office printer</button>
-              <button class="dropdown-item" data-print-to="shop">Shop printer</button>
+            <div class="dropdown-menu dropdown-menu-end box-printer-menu" id="boxPrinterMenu">
               <div class="dropdown-divider"></div>
               <button class="dropdown-item" id="boxPdf"><i class="ti ti-file-type-pdf me-1"></i>Download PDF</button>
             </div>
@@ -91,7 +89,11 @@
   }
 
   document.addEventListener('DOMContentLoaded', () => {
-    document.querySelectorAll('[data-print-to]').forEach(b => b.addEventListener('click', async () => { if (await printBox(BOX_ID, b.dataset.printTo)) loadBox(); }));
+    document.getElementById('boxPrint').addEventListener('click', async () => { if (await printBox(BOX_ID)) loadBox(); });
+    document.getElementById('boxPrinterMenu').addEventListener('click', async e => {
+      const b = e.target.closest('[data-print-to]');
+      if (b && await printBox(BOX_ID, b.dataset.printTo)) loadBox();
+    });
     document.getElementById('boxPdf').addEventListener('click', () => window.open(`${API_BASE}/box-labels/${BOX_ID}/pdf`, '_blank'));
     document.getElementById('boxEdit').addEventListener('click', () => currentBox && openBoxEditor(currentBox, renderBox));
     document.getElementById('boxDelete').addEventListener('click', async () => {

@@ -3,7 +3,7 @@
 namespace App\Services;
 
 use App\Models\BoxLabel;
-use App\Models\CompanySetting;
+use App\Models\LabelPrinter;
 use App\Models\User;
 use Barryvdh\DomPDF\Facade\Pdf;
 use Endroid\QrCode\Builder\Builder;
@@ -51,10 +51,10 @@ class BoxLabelService
     }
 
     /** The label as a PDF at the chosen printer's label size. */
-    public function render(BoxLabel $box, string $printer = 'office')
+    public function render(BoxLabel $box, ?LabelPrinter $printer = null)
     {
         $box->loadMissing(['items.product', 'storageLocation', 'shipment.jobs']);
-        $size = CompanySetting::current()->labelSize($printer);
+        $size = $printer?->labelSize() ?? config('services.label_printer.default_size');
 
         $rows = $box->items->filter(fn ($i) => $i->label() !== '');
         // A pack line under the quantity makes a row taller: a 4x6 only clears the QR with 4 of those.
@@ -83,9 +83,9 @@ class BoxLabelService
     }
 
     /** @return array{job_id: mixed, fake: bool} */
-    public function print(BoxLabel $box, string $printer = 'office'): array
+    public function print(BoxLabel $box, LabelPrinter $printer): array
     {
-        $result = $this->printer->printPdf($this->render($box, $printer)->output(), 'Box '.$box->box_number, 1, $printer);
+        $result = $this->printer->printPdf($this->render($box, $printer)->output(), 'Box '.$box->box_number, $printer);
         $box->forceFill(['last_printed_at' => now()])->save();
 
         return $result;

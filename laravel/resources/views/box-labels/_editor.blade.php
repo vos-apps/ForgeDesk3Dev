@@ -40,12 +40,9 @@
         <button class="btn" data-bs-dismiss="modal">Cancel</button>
         <button class="btn" id="beSave">Save</button>
         <div class="btn-group">
-          <button class="btn btn-primary" id="beSavePrint" data-printer="office"><i class="ti ti-printer me-1"></i>Save &amp; print</button>
+          <button class="btn btn-primary" id="beSavePrint" data-print-default><i class="ti ti-printer me-1"></i>Save &amp; print</button>
           <button class="btn btn-primary dropdown-toggle dropdown-toggle-split" data-bs-toggle="dropdown" aria-label="Choose printer"></button>
-          <div class="dropdown-menu dropdown-menu-end">
-            <button class="dropdown-item" data-print-to="office">Office printer</button>
-            <button class="dropdown-item" data-print-to="shop">Shop printer</button>
-          </div>
+          <div class="dropdown-menu dropdown-menu-end box-printer-menu" id="bePrinterMenu"></div>
         </div>
       </div>
     </div>
@@ -57,10 +54,36 @@
 
   function boxQty(n) { return String(Number(n)).replace(/\.0+$/, ''); }
 
-  async function printBox(id, printer = 'office') {
+  // Label printers by their names (Admin > System Settings) and this user's default printer for box labels
+  let boxPrinters = { printers: [], defaults: { box: null } };
+  function boxDefaultPrinter() { return boxPrinters.defaults?.box ?? null; }
+  function boxPrinterName(id) { return boxPrinters.printers.find(p => p.id === Number(id))?.name || 'the default printer'; }
+  // A dropdown item per printer, the user's default first; `attrs` adds attributes to each item
+  function boxPrinterItems(attrs = '') {
+    const def = boxDefaultPrinter();
+    if (!boxPrinters.printers.length) return '<span class="dropdown-item-text text-muted small">No label printers set up</span>';
+    return [...boxPrinters.printers].sort((a, b) => (b.id === def) - (a.id === def))
+      .map(p => `<button class="dropdown-item" ${attrs} data-print-to="${p.id}">${escapeHtml(p.name)}${p.id === def ? '<span class="text-muted small ms-2">default</span>' : ''}</button>`)
+      .join('');
+  }
+  function drawBoxPrinterMenus() {
+    document.querySelectorAll('.box-printer-menu').forEach(m => {
+      m.querySelectorAll('[data-print-to], .dropdown-item-text').forEach(i => i.remove());
+      m.insertAdjacentHTML('afterbegin', boxPrinterItems());
+    });
+    document.querySelectorAll('[data-print-default]').forEach(b => b.title = `Prints to ${boxPrinterName(boxDefaultPrinter())}`);
+  }
+  const boxPrintersLoaded = new Promise(resolve => document.addEventListener('DOMContentLoaded', async () => {
+    try { boxPrinters = await authenticatedFetch('/label-printers'); } catch (e) { console.error(e); }
+    drawBoxPrinterMenus();
+    resolve();
+  }));
+
+  async function printBox(id, printer = boxDefaultPrinter()) {
     try {
-      const d = await authenticatedFetch(`/box-labels/${id}/print`, { method: 'POST', body: JSON.stringify({ printer }) });
-      showNotification(d.fake ? 'Simulated box label print (printer disabled).' : `Box label sent to the ${printer} printer.`, 'success');
+      // No printer (or 'default'): the server sends it to this person's default
+      const d = await authenticatedFetch(`/box-labels/${id}/print`, { method: 'POST', body: JSON.stringify({ printer: printer === 'default' ? null : printer }) });
+      showNotification(d.fake ? 'Simulated box label print (printer disabled).' : `Box label sent to ${d.printer_name || boxPrinterName(printer)}.`, 'success');
       return true;
     } catch (e) {
       showNotification(e.message || 'Could not print the box label.', 'danger');
@@ -215,7 +238,10 @@
       }
     }
     document.getElementById('beSave').addEventListener('click', () => save(null));
-    document.getElementById('beSavePrint').addEventListener('click', () => save('office'));
-    document.querySelectorAll('#boxEditorModal [data-print-to]').forEach(b => b.addEventListener('click', () => save(b.dataset.printTo)));
+    document.getElementById('beSavePrint').addEventListener('click', () => save('default'));
+    document.getElementById('bePrinterMenu').addEventListener('click', e => {
+      const b = e.target.closest('[data-print-to]');
+      if (b) save(b.dataset.printTo);
+    });
   });
 </script>

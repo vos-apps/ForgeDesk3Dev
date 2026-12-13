@@ -7,7 +7,6 @@ use App\Models\CompanySetting;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Facades\Validator;
-use Illuminate\Validation\Rule;
 
 class CompanySettingController extends Controller
 {
@@ -16,32 +15,7 @@ class CompanySettingController extends Controller
         // Re-read so column defaults are present on a just-created row.
         $setting = CompanySetting::current()->refresh();
 
-        return response()->json($setting->toArray() + [
-            // What printing uses when no address is saved; shown as the field's placeholder.
-            'label_printer_default_host' => parse_url(config('services.label_printer.url'), PHP_URL_HOST),
-        ]);
-    }
-
-    public function updateLabelPrinter(Request $request)
-    {
-        // IP or hostname, optionally with a port. No scheme or path.
-        $host = ['nullable', 'string', 'max:255', 'regex:/^[A-Za-z0-9.\-]+(:\d{1,5})?$/'];
-        $size = ['required', Rule::in(array_keys(config('services.label_printer.sizes')))];
-
-        $data = $request->validate([
-            'label_printer_host' => $host,
-            'label_size' => $size,
-            'shop_printer_host' => $host,
-            'shop_label_size' => $size,
-            'shop_printer_dpi' => ['required', 'integer', Rule::in([203, 300])],
-        ], [
-            '*.regex' => 'Enter just the IP address or hostname, e.g. 192.168.4.31 (optionally :port).',
-        ]);
-
-        $setting = CompanySetting::current();
-        $setting->update($data);
-
-        return response()->json(['message' => 'Label printer settings saved', 'company_setting' => $setting->fresh()]);
+        return response()->json($setting->toArray());
     }
 
     /** Who is emailed when a shipping request is made, and (with the requester) when one is approved. */
