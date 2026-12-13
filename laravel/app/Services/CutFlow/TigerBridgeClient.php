@@ -18,9 +18,10 @@ class TigerBridgeClient
     /**
      * Oldest tiger-bridge (its package.json version, reported by GET /status)
      * this app works properly with. Raise it whenever Laravel starts relying
-     * on new bridge behaviour — 0.2.0 added travel limits and the version itself; 0.5.0 verifies the amp's target echo and returns it as `ampTarget`.
+     * on new bridge behaviour — 0.2.0 added travel limits and the version itself; 0.5.0 verifies the amp's target echo and returns it as `ampTarget`;
+     * 0.7.0 stops a bad move with MS the moment it shows (wrong echo, runaway, no MGF) and only moves from a standstill.
      */
-    public const MIN_BRIDGE_VERSION = '0.5.0';
+    public const MIN_BRIDGE_VERSION = '0.7.0';
 
     /** How far (inches) the stop may read from the target and still be in position. Same as tiger-bridge's POSITION_TOLERANCE. */
     public const POSITION_TOLERANCE = 0.005;
@@ -90,7 +91,8 @@ class TigerBridgeClient
         }
 
         try {
-            $response = $this->client()->timeout(20)->post('/move', [
+            // 28 s: a move the bridge has to stop and retry (0.7.0+) can take a while; stays under PHP's 30 s limit.
+            $response = $this->client()->timeout(28)->post('/move', [
                 'inches' => $inches,
             ]);
 

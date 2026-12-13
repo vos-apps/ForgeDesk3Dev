@@ -1,12 +1,12 @@
 {
   "name": "tiger-bridge",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "private": true,
   "description": "Local service that owns the TigerStop serial port and the Zebra printer socket. Laravel talks to this over localhost HTTP; it never touches the hardware directly.",
   "main": "server.js",
   "scripts": {
     "start": "node server.js",
-    "test": "node --test test/"
+    "test": "node --test"
   },
   "dependencies": {
     "@serialport/parser-readline": "^12.0.0",
