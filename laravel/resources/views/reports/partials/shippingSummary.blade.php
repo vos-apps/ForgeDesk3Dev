@@ -11,8 +11,10 @@
           <option value="draft">Draft</option>
           <option value="pre_check_done">Pre-check done</option>
           <option value="shipped">Shipped</option>
+          <option value="awaiting_verification">Awaiting verification</option>
           <option value="delivered">Delivered</option>
           <option value="delivered_issues">Delivered w/ issues</option>
+          <option value="picked_up">Picked up by others</option>
           <option value="cancelled">Cancelled</option>
         </select>
         <select class="form-select form-select-sm" id="shipRepJob" style="max-width: 220px;" onchange="loadShippingSummaryReport()" data-sort><option value="">All jobs</option></select>
@@ -26,7 +28,11 @@
       <div id="shipRepContent" style="display: none;">
         <div class="table-responsive">
           <table class="table table-sm table-vcenter card-table">
-            <thead><tr><th>Shipment</th><th>Ship date</th><th>Job(s)</th><th>Loads</th><th>Status</th><th>Pre-check</th><th>Delivery check</th><th>Delivery issues</th></tr></thead>
+            <thead><tr>
+              @foreach ([['shipment_number', 'Shipment'], ['ship_date', 'Ship date'], ['jobs', 'Job(s)'], ['loads', 'Loads'], ['status_sort', 'Status'], ['pre_sort', 'Pre-check'], ['post_sort', 'Delivery check'], ['delivery_issues', 'Delivery issues']] as [$key, $label])
+                <th class="sortable-report text-nowrap" data-sort="{{ $key }}" data-report="shippingSummary" style="cursor: pointer;">{{ $label }} <span class="sort-icon"></span></th>
+              @endforeach
+            </tr></thead>
             <tbody id="shipRepBody"></tbody>
           </table>
         </div>
@@ -38,9 +44,14 @@
 <script>
 window.ReportModules = window.ReportModules || {};
 
-const SHIP_REP_STATUS = { draft: ['Draft', 'secondary'], pre_check_done: ['Ready', 'azure'], shipped: ['In transit', 'cyan'], delivered: ['Delivered', 'success'], delivered_issues: ['Delivered – issues', 'danger'], cancelled: ['Cancelled', 'secondary'] };
+const SHIP_REP_STATUS = { draft: ['Draft', 'secondary'], pre_check_done: ['Ready', 'azure'], shipped: ['In transit', 'cyan'], awaiting_verification: ['Awaiting verification', 'yellow'],
+  delivered: ['Delivered', 'success'], delivered_issues: ['Delivered – issues', 'danger'], picked_up: ['Picked up by others', 'teal'], cancelled: ['Cancelled', 'secondary'] };
 const SHIP_REP_RESULT = { pass: ['Pass', 'success'], pass_with_issues: ['Issues', 'warning'], fail: ['Fail', 'danger'] };
+// Status sorts by how far along the shipment is; checks sort worst-last. Pickups by others need no checks.
+const SHIP_REP_STATUS_ORDER = ['draft', 'pre_check_done', 'shipped', 'awaiting_verification', 'delivered_issues', 'delivered', 'picked_up', 'cancelled'];
+const SHIP_REP_RESULT_ORDER = { pass: 1, pass_with_issues: 2, fail: 3 };
 let shipRepInit = false;
+let shipRepRows = [];
 
 function shipRepQuery() {
   const p = new URLSearchParams();
@@ -68,19 +79,31 @@ async function loadShippingSummaryReport() {
     const s = r.summary;
     const stat = (label, val, cls = '') => `<div class="col-6 col-md"><div class="card card-sm"><div class="card-body"><div class="text-muted">${label}</div><div class="h2 mb-0 ${cls}">${val}</div></div></div></div>`;
     document.getElementById('shipRepStats').innerHTML = stat('Shipments', s.total) + stat('In transit', s.in_transit, 'text-info') + stat('Delivered', s.delivered, 'text-success') +
-      stat('Delivered with issues', s.delivered_issues, s.delivered_issues ? 'text-danger' : '') + stat('Failed pre-check', s.pre_failed, s.pre_failed ? 'text-danger' : '') + stat('Cancelled', s.cancelled, 'text-muted');
-    const badge = (m, k) => { const x = m[k]; return x ? `<span class="badge bg-${x[1]}-lt">${x[0]}</span>` : '<span class="text-muted">—</span>'; };
-    document.getElementById('shipRepBody').innerHTML = r.shipments.length ? r.shipments.map(x => `<tr style="cursor:pointer" onclick="location.href='/shipments/${x.id}'">
-      <td class="fw-bold text-nowrap">${escapeHtml(x.shipment_number)}</td><td>${x.ship_date ?? '—'}</td><td>${escapeHtml(x.jobs || '—')}</td><td>${escapeHtml(x.loads)}</td>
-      <td>${badge(SHIP_REP_STATUS, x.status)}</td><td>${badge(SHIP_REP_RESULT, x.pre_result)}</td><td>${badge(SHIP_REP_RESULT, x.post_result)}</td>
-      <td class="text-danger">${escapeHtml(x.delivery_issues || '')}</td></tr>`).join('')
-      : '<tr><td colspan="8" class="text-center text-muted py-4">No shipments in this range.</td></tr>';
+      stat('Delivered with issues', s.delivered_issues, s.delivered_issues ? 'text-danger' : '') + stat('Picked up by others', s.picked_up, 'text-teal') + stat('Failed pre-check', s.pre_failed, s.pre_failed ? 'text-danger' : '') + stat('Cancelled', s.cancelled, 'text-muted');
+    const check = res => x => x.pickup_by_others ? 0 : (SHIP_REP_RESULT_ORDER[res(x)] ?? 9);
+    shipRepRows = r.shipments.map(x => ({ ...x,
+      status_sort: SHIP_REP_STATUS_ORDER.indexOf(x.status), pre_sort: check(y => y.pre_result)(x), post_sort: check(y => y.post_result)(x) }));
+    updateReportSortIcons('shippingSummary');
+    renderShippingSummaryTable();
     document.getElementById('shipRepLoading').style.display = 'none';
     document.getElementById('shipRepContent').style.display = 'block';
   } catch (e) {
     console.error(e);
     showNotification('Error loading shipping summary', 'danger');
   }
+}
+
+function renderShippingSummaryTable() {
+  const { sortBy, sortDir } = reportSortState.shippingSummary;
+  const rows = sortReportData(shipRepRows, sortBy, sortDir);
+  const badge = (m, k) => { const x = m[k]; return x ? `<span class="badge bg-${x[1]}-lt">${x[0]}</span>` : '<span class="text-muted">—</span>'; };
+  const check = (x, res) => x.pickup_by_others ? '<span class="text-muted small">Not needed</span>' : badge(SHIP_REP_RESULT, res);
+  document.getElementById('shipRepBody').innerHTML = rows.length ? rows.map(x => `<tr style="cursor:pointer" onclick="location.href='/shipments/${x.id}'">
+    <td class="fw-bold text-nowrap">${escapeHtml(x.shipment_number)}</td><td class="text-nowrap">${x.ship_date ?? '—'}</td><td>${escapeHtml(x.jobs || '—')}</td><td>${escapeHtml(x.loads)}</td>
+    <td>${badge(SHIP_REP_STATUS, x.status)}${x.status === 'picked_up' && x.picked_up_by ? `<div class="small text-muted">${escapeHtml(x.picked_up_by)}</div>` : ''}</td>
+    <td>${check(x, x.pre_result)}</td><td>${check(x, x.post_result)}</td>
+    <td class="text-danger">${escapeHtml(x.delivery_issues || '')}</td></tr>`).join('')
+    : '<tr><td colspan="8" class="text-center text-muted py-4">No shipments in this range.</td></tr>';
 }
 
 // Session-cookie auth: fetch the file with credentials, then open (PDF) or save (CSV) the blob.

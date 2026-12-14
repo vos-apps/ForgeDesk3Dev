@@ -165,7 +165,8 @@ const reportSortState = {
   obsolete: { sortBy: 'sku', sortDir: 'asc' },
   sofSavings: { sortBy: 'job_number', sortDir: 'asc' },
   missingImages: { sortBy: 'sku', sortDir: 'asc' },
-  inventory: { sortBy: 'part_number', sortDir: 'asc' }
+  inventory: { sortBy: 'part_number', sortDir: 'asc' },
+  shippingSummary: { sortBy: 'ship_date', sortDir: 'desc' }
 };
 const reportSearchState = {
   lowStock: '',
@@ -265,6 +266,7 @@ function renderReportByName(reportName, page) {
     case 'sofSavings': renderSofSavingsTable(page); break;
     case 'missingImages': renderMissingImagesTable(page); break;
     case 'inventory': renderInventoryTable(page); break;
+    case 'shippingSummary': renderShippingSummaryTable(); break;
   }
 }
 

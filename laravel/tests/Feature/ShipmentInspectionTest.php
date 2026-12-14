@@ -1016,6 +1016,28 @@ class ShipmentInspectionTest extends TestCase
         $this->get('/api/v1/reports/shipping-summary/pdf')->assertOk();
     }
 
+    public function test_shipping_summary_lists_newest_first_and_counts_pickups_by_others_on_their_own(): void
+    {
+        $this->as('admin');
+        $older = $this->shipment('delivered');
+        $older->update(['ship_date' => now()->subDays(5)->toDateString()]);
+        $newer = $this->shipment('shipped');
+        $newer->update(['ship_date' => now()->toDateString()]);
+        $pickup = $this->shipment('picked_up');
+        $pickup->update(['ship_date' => now()->subDays(2)->toDateString(), 'pickup_by_others' => true, 'picked_up_by' => 'Acme Glazing']);
+
+        $res = $this->getJson('/api/v1/reports/shipping-summary')->assertOk();
+        $this->assertSame([$newer->shipment_number, $pickup->shipment_number, $older->shipment_number],
+            collect($res->json('shipments'))->pluck('shipment_number')->all());
+        $this->assertSame(1, $res->json('summary.picked_up'));
+        $this->assertSame(1, $res->json('summary.delivered'), 'a pickup by others is not counted as delivered');
+        $this->assertSame('Acme Glazing', $res->json('shipments.1.picked_up_by'));
+
+        $only = $this->getJson('/api/v1/reports/shipping-summary?status=picked_up')->assertOk();
+        $this->assertSame([$pickup->shipment_number], collect($only->json('shipments'))->pluck('shipment_number')->all());
+        $this->get('/api/v1/reports/shipping-summary/pdf')->assertOk();
+    }
+
     public function test_phone_can_mark_a_ready_shipment_shipped_but_only_with_manage_permission(): void
     {
         $mgr = $this->mobileUser('office_staff');
