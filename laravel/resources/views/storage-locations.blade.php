@@ -226,6 +226,15 @@
                 <span class="form-check-label">Active Location</span>
               </label>
             </div>
+            <div class="mt-2" id="inUseSection">
+              <label class="form-check form-switch">
+                <input class="form-check-input" type="checkbox" id="locationMarkedInUse" name="marked_in_use">
+                <span class="form-check-label">Mark in use</span>
+              </label>
+              <div class="form-text mt-0 mb-2">For a location holding something ForgeDesk doesn't track as stock.</div>
+              <label class="form-label" for="locationNotes">What's here</label>
+              <input type="text" class="form-control" id="locationNotes" name="notes" maxlength="1000" placeholder="e.g., Stock touch-up paint">
+            </div>
           </div>
           <div class="modal-footer">
             <button type="button" class="btn btn-link" data-bs-dismiss="modal">Cancel</button>
@@ -387,7 +396,7 @@
         if (firstLoad) locationTree.forEach(n => expanded.add(n.id));
 
         const total = currentLocations.length;
-        const inUse = currentLocations.filter(l => l.stats && l.stats.products_count > 0).length;
+        const inUse = currentLocations.filter(isInUse).length;
         // Root totals already include descendants, so summing roots avoids double counting
         const rootIds = new Set(locationTree.map(n => n.id));
         const roots = currentLocations.filter(l => rootIds.has(l.id));
@@ -408,15 +417,19 @@
       }
     }
 
+    // In use: something is stored here (or below), or someone marked it in use by hand.
+    function isInUse(loc) {
+      return !!loc && ((loc.stats?.products_count || 0) > 0 || !!loc.marked_in_use);
+    }
+
     // ---------- Tree ----------
     function nodeMatches(node, f) {
       const loc = currentLocations.find(l => l.id === node.id) || node;
-      const st = statsById.get(node.id) || {};
       if (f.type && node.type !== f.type) return false;
-      if (f.usage === 'used' && !(st.products_count > 0)) return false;
-      if (f.usage === 'empty' && st.products_count > 0) return false;
+      if (f.usage === 'used' && !isInUse(loc)) return false;
+      if (f.usage === 'empty' && isInUse(loc)) return false;
       if (f.q) {
-        if (!fdSearch.match(f.q, node.name, node.code, loc.full_path, node.description)) return false;
+        if (!fdSearch.match(f.q, node.name, node.code, loc.full_path, node.description, loc.notes)) return false;
       }
       return true;
     }
@@ -456,7 +469,9 @@
 
     function rowHtml(node, kidsHtml, filtering, q) {
       const st = statsById.get(node.id) || {};
-      const used = st.products_count > 0;
+      const loc = currentLocations.find(l => l.id === node.id);
+      const used = isInUse(loc);
+      const marked = !!loc?.marked_in_use;
       const hasKids = kidsHtml.length > 0;
       const open = filtering || expanded.has(node.id);
       const dot = !node.is_active ? 'inactive' : (used ? 'used' : '');
@@ -468,7 +483,8 @@
             <span class="tree-label">
               <span class="name">${highlight(node.name, q)}${node.code ? ` <span class="text-muted small">${highlight(node.code, q)}</span>` : ''}</span>
             </span>
-            ${used ? `<span class="tree-count" title="Products stored (including children)">${num(st.products_count)} items</span>` : ''}
+            ${marked ? `<span class="tree-count text-truncate" style="max-width:40%" title="${escapeHtml(loc.notes || 'Marked in use')}"><i class="ti ti-pin me-1"></i>${escapeHtml(loc.notes || 'Marked in use')}</span>` : ''}
+            ${st.products_count > 0 ? `<span class="tree-count" title="Products stored (including children)">${num(st.products_count)} items</span>` : ''}
             <span class="tree-dot ${dot}" title="${!node.is_active ? 'Inactive' : used ? 'In use' : 'Empty'}"></span>
           </div>
           ${hasKids ? `<div class="tree-children">${kidsHtml.join('')}</div>` : ''}
@@ -526,6 +542,7 @@
         <span class="badge bg-azure-lt">${escapeHtml(location.type)}</span>
         ${location.code ? `<span class="badge bg-secondary-lt">${escapeHtml(location.code)}</span>` : ''}
         ${location.is_active ? '<span class="badge bg-success-lt">Active</span>' : '<span class="badge bg-danger-lt">Inactive</span>'}
+        ${location.marked_in_use ? `<span class="badge bg-orange-lt" title="Marked in use by hand"><i class="ti ti-pin me-1"></i>In use${location.notes ? ': ' + escapeHtml(location.notes) : ''}</span>` : ''}
         ${location.description ? `<span class="text-muted small ms-1">${escapeHtml(location.description)}</span>` : ''}`;
 
       document.getElementById('detailAddChild').onclick = () => addChildLocation(id, location.name);
@@ -661,6 +678,7 @@
       name.required = !on;
       name.disabled = on;
       document.getElementById('codeSection').style.display = on ? 'none' : '';
+      document.getElementById('inUseSection').style.display = on ? 'none' : '';
       if (on && resetPrefix) document.getElementById('bulkPrefix').value = bulkPrefixDefault();
       if (on) updateBulkPreview();
     }
@@ -818,6 +836,8 @@
       document.getElementById('locationLevel').value = location.level || '';
       document.getElementById('locationPosition').value = location.position || '';
       document.getElementById('locationActive').checked = !!location.is_active;
+      document.getElementById('locationMarkedInUse').checked = !!location.marked_in_use;
+      document.getElementById('locationNotes').value = location.notes || '';
       showModal(document.getElementById('addLocationModal'));
     }
 
@@ -835,6 +855,8 @@
         level: fd.get('level'),
         position: fd.get('position'),
         is_active: fd.get('is_active') === 'on',
+        marked_in_use: fd.get('marked_in_use') === 'on',
+        notes: (fd.get('notes') || '').trim() || null,
       };
       if (!editingLocationId && document.getElementById('bulkEnabled').checked) {
         return submitBulk(data);
@@ -909,10 +931,11 @@
 
     function exportLocations() {
       const priced = canViewPricing();
-      const headers = ['Path', 'Name', 'Code', 'Type', 'Aisle', 'Bay', 'Level', 'Position', 'Products Stored', 'Total Quantity', ...(priced ? ['Total Value'] : []), 'Status'];
+      const headers = ['Path', 'Name', 'Code', 'Type', 'Aisle', 'Bay', 'Level', 'Position', 'Products Stored', 'Total Quantity', ...(priced ? ['Total Value'] : []), 'Status', 'Marked In Use', 'Note'];
       const rows = currentLocations.map(l => [
         l.full_path || l.name, l.name, l.code || '', l.type, l.aisle || '', l.bay || '', l.level || '', l.position || '',
-        l.stats.products_count, l.stats.total_quantity_eaches, ...(priced ? [Number(l.stats.total_value).toFixed(2)] : []), l.is_active ? 'Active' : 'Inactive'
+        l.stats.products_count, l.stats.total_quantity_eaches, ...(priced ? [Number(l.stats.total_value).toFixed(2)] : []), l.is_active ? 'Active' : 'Inactive',
+        l.marked_in_use ? 'Yes' : '', l.notes || ''
       ]);
       const csv = [headers, ...rows].map(r => r.map(c => `"${String(c).replace(/"/g, '""')}"`).join(',')).join('\n');
       const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv' }));

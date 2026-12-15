@@ -173,6 +173,7 @@ class StorageLocationController extends Controller
                 'capacity' => $location->capacity,
                 'capacity_unit' => $location->capacity_unit,
                 'is_active' => $location->is_active,
+                'marked_in_use' => $location->marked_in_use,
                 'sort_order' => $location->sort_order,
                 'notes' => $location->notes,
                 'created_at' => $location->created_at,
@@ -285,8 +286,9 @@ class StorageLocationController extends Controller
             'capacity' => 'nullable|numeric|min:0',
             'capacity_unit' => 'nullable|string|max:50',
             'is_active' => 'boolean',
+            'marked_in_use' => 'boolean',
             'sort_order' => 'nullable|integer',
-            'notes' => 'nullable|string',
+            'notes' => 'nullable|string|max:1000',
         ]);
 
         if ($validator->fails()) {
@@ -391,8 +393,9 @@ class StorageLocationController extends Controller
             'capacity' => 'nullable|numeric|min:0',
             'capacity_unit' => 'nullable|string|max:50',
             'is_active' => 'boolean',
+            'marked_in_use' => 'boolean',
             'sort_order' => 'nullable|integer',
-            'notes' => 'nullable|string',
+            'notes' => 'nullable|string|max:1000',
         ]);
 
         // Prevent circular references
