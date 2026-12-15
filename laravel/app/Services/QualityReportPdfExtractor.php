@@ -79,9 +79,8 @@ class QualityReportPdfExtractor
     private function footerBandLines($page): array
     {
         try {
-            $items = $page->getDataTm();
+            $items = $this->quietly(fn () => $page->getDataTm());
         } catch (\Throwable) {
-            // Same trailing-image-only-page quirk pageText() guards against.
             return [];
         }
 
@@ -102,13 +101,29 @@ class QualityReportPdfExtractor
         return $fragments;
     }
 
-    /** A trailing image-only page can trip a harmless array-offset warning in smalot's whitespace-position calc; that's promoted to an exception under Laravel's error handler, so each page is isolated. */
     private function pageText($page): string
     {
         try {
-            return (string) $page->getText();
+            return (string) $this->quietly(fn () => $page->getText());
         } catch (\Throwable) {
             return '';
+        }
+    }
+
+    /**
+     * Runs a smalot call with PHP warnings and notices ignored. Pages with photos (where the description and
+     * "Picture of issue" sit) trip a harmless "array offset on null" warning in smalot's text-position code
+     * (PDFObject::getTextArray). Laravel promotes warnings to exceptions, which used to throw the whole page's
+     * text away, so the description was lost whenever it was on a page with a picture. Ignoring the warning
+     * gives the page's full, correct text and positions.
+     */
+    private function quietly(callable $fn): mixed
+    {
+        set_error_handler(fn (int $level) => in_array($level, [E_WARNING, E_NOTICE, E_USER_WARNING, E_USER_NOTICE, E_DEPRECATED, E_USER_DEPRECATED], true));
+        try {
+            return $fn();
+        } finally {
+            restore_error_handler();
         }
     }
 
@@ -172,10 +187,15 @@ class QualityReportPdfExtractor
         // footer is the last thing in that page's text layer. Skip footer
         // lines rather than treating the first line after the label as the
         // value.
+        // Newer forms (from late Oct 2026) print the answer on the label's own line ("Job*Howell sw"); older
+        // ones put it on the next line. labelAt() finds the label either way and returns what follows it.
         $labelValue = function (string $label) use ($lines, $footerLines): ?string {
-            $idx = array_search($label, $lines, true);
-            if ($idx === false) {
+            [$idx, $inline] = $this->labelAt($lines, $label);
+            if ($idx === null) {
                 return null;
+            }
+            if ($inline !== '') {
+                return $inline;
             }
             for ($i = $idx + 1; $i < count($lines); $i++) {
                 if ($this->isFooterLine($lines[$i], $footerLines)) {
@@ -203,9 +223,9 @@ class QualityReportPdfExtractor
         // skipped (not treated as a stopping point) so description text
         // continuing on the following page is kept.
         $descLabel = self::LABELS['description'].'*';
-        $idx = array_search($descLabel, $lines, true);
-        if ($idx !== false) {
-            $descLines = [];
+        [$idx, $inline] = $this->labelAt($lines, $descLabel);
+        if ($idx !== null) {
+            $descLines = $inline !== '' ? [$inline] : [];
             for ($i = $idx + 1; $i < count($lines); $i++) {
                 if ($this->isFooterLine($lines[$i], $footerLines)) {
                     continue;
@@ -219,6 +239,27 @@ class QualityReportPdfExtractor
         }
 
         return $result;
+    }
+
+    /**
+     * The line holding a field label ("Job*") and any answer printed after it on the same line
+     * ("Job*Howell sw" gives "Howell sw"). [null, ''] when the label isn't there.
+     *
+     * @param  list<string>  $lines
+     * @return array{0: ?int, 1: string}
+     */
+    private function labelAt(array $lines, string $label): array
+    {
+        foreach ($lines as $i => $line) {
+            if ($line === $label) {
+                return [$i, ''];
+            }
+            if (str_starts_with($line, $label)) {
+                return [$i, trim(mb_substr($line, mb_strlen($label)))];
+            }
+        }
+
+        return [null, ''];
     }
 
     /**
@@ -249,8 +290,9 @@ class QualityReportPdfExtractor
      * each of the choice-style fields (a label followed by a bulleted list
      * of every option) returns whichever option's color differs from the
      * page's default body-text color — that's the one the form highlights
-     * as selected. New Problem type categories added to the source form
-     * need no code change here since the option list isn't hardcoded.
+     * as selected. The problem type is read as printed; saving it on a report
+     * maps it to the fixed list (QualityReport::PROBLEM_TYPES), so a category
+     * added to the paper form lands as "Other" until it's added to the list.
      */
     private function extractHighlightedChoices(string $rawStream): array
     {

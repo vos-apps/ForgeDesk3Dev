@@ -293,11 +293,8 @@
                   </div>
                   <div class="col-md-6 mb-3">
                     <label class="form-label">Problem type</label>
-                    <select class="form-select" id="qr-d-problem-type" onchange="qrOnProblemTypeChange()"></select>
-                  </div>
-                  <div class="col-md-6 mb-3" id="qr-d-problem-type-other-wrap" style="display:none;">
-                    <label class="form-label">Type (other)</label>
-                    <input type="text" class="form-control" id="qr-d-problem-type-other" placeholder="Describe the problem type">
+                    <select class="form-select" id="qr-d-problem-type"></select>
+                    <div class="form-hint">Missing Hardware is door hardware (hinges, locks, closers, pivots). Missing screws, bolts, shear clips, brackets or setting blocks are Missing Accessories. For "Other", say what it was in the description.</div>
                   </div>
                   <div class="col-md-6 mb-3">
                     <label class="form-label">Replacement needed?</label>
@@ -714,26 +711,16 @@ const QR_PRE_FORGE_CUTOFF = new Date('2027-09-16T00:00:00');
 function qrPreForgeAvailable() { return new Date() < QR_PRE_FORGE_CUTOFF; }
 const QR_PRE_FORGE_OPTION = '<option value="pre-forge">Pre-Forge (pre-tracking)</option>';
 
-/** Problem type options, verbatim as they appear on the source PDF form (see QualityReportPdfExtractor); "Other" reveals a free-text box since the form itself offers it as a catch-all. */
-const QR_PROBLEM_TYPES = [
-  'Extrusion Defect', 'Fitment Issue', 'Hardware Prep Issue', 'Missing Hardware',
-  'Missing Vinyl', 'Missing Accessories (Setting blocks, screws, ect)', 'Missing Stops',
-  'Length/Size Issue', 'Other',
-];
+/** The only problem types a report can have (QualityReport::PROBLEM_TYPES); details of an "Other" go in the description. */
+const QR_PROBLEM_TYPES = @json(\App\Models\QualityReport::PROBLEM_TYPES);
 
 function qrRenderProblemTypeOptions(selectedType) {
   const known = QR_PROBLEM_TYPES.includes(selectedType) ? selectedType : (selectedType ? 'Other' : '');
   const options = ['<option value="">— Select —</option>']
     .concat(QR_PROBLEM_TYPES.map(t => `<option value="${escapeHtml(t)}" ${t === known ? 'selected' : ''}>${escapeHtml(t)}</option>`));
   document.getElementById('qr-d-problem-type').innerHTML = options.join('');
-  document.getElementById('qr-d-problem-type-other-wrap').style.display = known === 'Other' ? '' : 'none';
-  document.getElementById('qr-d-problem-type-other').value = known === 'Other' ? (selectedType || '') : '';
 }
 
-function qrOnProblemTypeChange() {
-  const isOther = document.getElementById('qr-d-problem-type').value === 'Other';
-  document.getElementById('qr-d-problem-type-other-wrap').style.display = isOther ? '' : 'none';
-}
 
 /**
  * Two cases swap the Elevation select for free-text entry:
@@ -1065,9 +1052,7 @@ async function qrSaveReport() {
       business_job_id: (!isPreForge && manualElevation) ? (jobVal || null) : null,
       report_date: document.getElementById('qr-d-report-date').value || null,
       inspector_name: document.getElementById('qr-d-inspector').value.trim() || null,
-      problem_type: problemTypeVal === 'Other'
-        ? (document.getElementById('qr-d-problem-type-other').value.trim() || 'Other')
-        : (problemTypeVal || null),
+      problem_type: problemTypeVal || null,
       replacement_needed: replacementVal === '' ? null : replacementVal === '1',
       issue_description: document.getElementById('qr-d-description').value.trim() || null,
     };
@@ -1197,10 +1182,7 @@ function qrCopyRow() {
   const replacementVal = document.getElementById('qr-d-replacement').value;
   const replacement = replacementVal === '1' ? 'Yes' : (replacementVal === '0' ? 'No' : '');
 
-  const problemTypeVal = document.getElementById('qr-d-problem-type').value;
-  const problemType = problemTypeVal === 'Other'
-    ? (document.getElementById('qr-d-problem-type-other').value.trim() || 'Other')
-    : problemTypeVal;
+  const problemType = document.getElementById('qr-d-problem-type').value;
 
   const cells = [
     document.getElementById('qr-d-report-date').value || '',

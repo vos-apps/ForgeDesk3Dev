@@ -39,4 +39,29 @@ class QualityReportPdfExtractorTest extends TestCase
         $this->assertFalse($result['replacement_needed']);
         $this->assertSame('Length/Size Issue', $result['problem_type']);
     }
+
+    /** Page 2 has the photos: smalot warns while reading it, which used to throw the page's text (the description) away. */
+    public function test_a_description_on_a_page_with_photos_is_read(): void
+    {
+        $result = (new QualityReportPdfExtractor)->extract(__DIR__.'/../Fixtures/quality-report-description-on-photo-page.pdf');
+
+        $this->assertSame('Missing shear clip. One hole was drilled', $result['issue_description']);
+        $this->assertSame('Kent company', $result['job_text']);
+        $this->assertSame('Door transom 3-e2', $result['elevation_tag_guess']);
+        $this->assertSame('Missing Hardware', $result['problem_type']);
+        $this->assertTrue($result['replacement_needed']);
+    }
+
+    /** Newer forms print each answer on its label's line ("Job*Howell sw"). */
+    public function test_answers_on_the_label_line_are_read(): void
+    {
+        $result = (new QualityReportPdfExtractor)->extract(__DIR__.'/../Fixtures/quality-report-inline-answers.pdf');
+
+        $this->assertSame('2026-10-28', $result['report_date']);
+        $this->assertSame('Howell sw', $result['job_text']);
+        $this->assertSame('36 e18', $result['elevation_tag_guess']);
+        $this->assertSame('Missing the 4" cap for this frame', $result['issue_description']);
+        $this->assertSame('Nathan Kuyt', $result['inspector_name']);
+        $this->assertTrue($result['replacement_needed']);
+    }
 }
