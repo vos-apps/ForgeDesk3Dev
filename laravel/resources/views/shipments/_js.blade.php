@@ -172,7 +172,10 @@
         d.pickup_by_others = others;
         d.picked_up_by = others ? (d.picked_up_by || null) : null;
         d.loads = [...f.querySelectorAll('.load-cb:checked')].map(c => ({ shipment_type_id: +c.value, piece_count: f.querySelector(`[data-pieces="${c.value}"]`).value || null }));
-        if (!d.loads.length && !others) { showNotification('Pick at least one load type.', 'warning'); throw new Error('no loads'); }
+        // Elevations on the shipment (or its work order) already say what is on it, so a load type is optional then;
+        // the server makes the final call. Piece counts are never required.
+        const hasElevations = !!(preset?.elevation_ids?.length || S?.elevations?.length || S?.work_order_id);
+        if (!d.loads.length && !others && !hasElevations) { showNotification('Pick at least one load type.', 'warning'); throw new Error('no loads'); }
         delete d.undefined;
         d.job_ids = [...picked.keys()];
         if (preset) d.elevation_ids = preset.elevation_ids;

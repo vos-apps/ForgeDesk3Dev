@@ -281,7 +281,7 @@ class ShipmentController extends Controller
 
     public function store(Request $request)
     {
-        $validated = $this->validated($request, true);
+        $validated = $this->validated($request, true, ! empty($request->input('elevation_ids')));
         $picked = $request->validate(['elevation_ids' => 'nullable|array|max:2000', 'elevation_ids.*' => 'integer|distinct']);
         // Checked first: resolving the locations and job site below can write.
         $elevations = $this->unscheduledElevations($picked['elevation_ids'] ?? [], $validated['job_ids'] ?? []);
@@ -354,7 +354,7 @@ class ShipmentController extends Controller
     public function update(Request $request, int $id)
     {
         $shipment = Shipment::findOrFail($id);
-        $data = $this->withLocations($this->validated($request, false), false);
+        $data = $this->withLocations($this->validated($request, false, $this->hasElevations($shipment)), false);
         // A date change by someone who needs approval is filed as a reschedule request, not saved.
         $wantedDate = false;
         if (array_key_exists('ship_date', $data) && ShipmentReschedule::needsApproval($request->user())) {
@@ -668,11 +668,23 @@ class ShipmentController extends Controller
         return Storage::disk('local')->response($inspection->signature_path, 'signature.'.pathinfo($inspection->signature_path, PATHINFO_EXTENSION));
     }
 
-    private function validated(Request $request, bool $creating): array
+    /** Elevations on the shipment, or tagged to its work order: they say what is on it, so no load type is needed. */
+    private function hasElevations(Shipment $shipment): bool
+    {
+        return $shipment->elevations()->exists()
+            || ($shipment->work_order_id && FdWoElevation::where('work_order_id', $shipment->work_order_id)->exists());
+    }
+
+    /**
+     * Load types are needed unless the shipment is picked up by others or carries elevations ($elevations). Piece
+     * counts behind a load type are never required.
+     */
+    private function validated(Request $request, bool $creating, bool $elevations = false): array
     {
         $req = $creating ? 'required' : 'sometimes';
         // Picked up by others: no checklist categories and no pickup/drop-off legs are needed.
         $others = $request->boolean('pickup_by_others');
+        $loadsOptional = $others || $elevations;
 
         return $request->validate([
             'pickup_by_others' => 'sometimes|boolean', 'picked_up_by' => 'nullable|string|max:255',
@@ -688,7 +700,7 @@ class ShipmentController extends Controller
             'custom_jobs' => 'nullable|array|max:20', 'custom_jobs.*' => 'string|max:120',
             'ship_date' => 'nullable|date', 'destination' => 'nullable|string|max:255',
             'carrier' => 'nullable|string|max:255', 'notes' => 'nullable|string|max:5000',
-            'loads' => ($others ? 'nullable' : $req).'|array|'.($others ? '' : 'min:1|').'max:20',
+            'loads' => ($loadsOptional ? 'nullable' : $req).'|array|'.($loadsOptional ? '' : 'min:1|').'max:20',
             'loads.*.shipment_type_id' => ['required', 'distinct', Rule::exists('shipment_types', 'id')->where('is_active', true)],
             'loads.*.description' => 'nullable|string|max:255', 'loads.*.piece_count' => 'nullable|integer|min:0|max:100000',
         ]);

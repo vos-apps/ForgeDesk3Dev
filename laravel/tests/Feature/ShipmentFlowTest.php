@@ -204,6 +204,35 @@ class ShipmentFlowTest extends TestCase
         $this->assertSame(1, Shipment::count());
     }
 
+    public function test_the_automatic_draft_goes_from_vos_gr_to_the_jobsite(): void
+    {
+        $wo = $this->wo();
+        $s = Shipment::where('work_order_id', $wo->id)->first();
+
+        $this->assertSame('Vos - GR', \App\Models\ShipmentLocation::find($s->pickup_location_id)?->name);
+        $this->assertSame('Jobsite', \App\Models\ShipmentLocation::find($s->dropoff_location_id)?->name);
+        $this->assertSame('1 Main St', $s->dropoff_address);
+    }
+
+    public function test_load_types_are_optional_when_elevations_are_tagged_and_piece_counts_always(): void
+    {
+        $this->admin();
+        $wo = $this->wo();
+        $s = Shipment::where('work_order_id', $wo->id)->first();
+        $legs = ['pickup_location_id' => $s->pickup_location_id, 'dropoff_location_id' => $s->dropoff_location_id, 'dropoff_address' => '1 Main St'];
+
+        // No elevations tagged to the work order yet: a load type is still needed.
+        $this->putJson("/api/v1/shipments/{$s->id}", $legs + ['loads' => []])->assertStatus(422)->assertJsonValidationErrors('loads');
+
+        $this->elev($wo, 'E1');
+        $this->putJson("/api/v1/shipments/{$s->id}", $legs + ['loads' => []])->assertOk();
+
+        // A load type without a piece count is fine.
+        $type = ShipmentType::create(['name' => 'Metal X']);
+        $this->putJson("/api/v1/shipments/{$s->id}", $legs + ['loads' => [['shipment_type_id' => $type->id]]])->assertOk();
+        $this->assertNull($s->loads()->value('piece_count'));
+    }
+
     public function test_jobs_starting_with_3_get_no_draft_but_can_ship_manually(): void
     {
         $u = $this->admin();

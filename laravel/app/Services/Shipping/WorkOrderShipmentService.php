@@ -47,11 +47,28 @@ class WorkOrderShipmentService
                 'shipment_number' => Shipment::nextNumber(), 'status' => 'draft', 'work_order_id' => $wo->id,
                 'ship_date' => $wo->due_date?->toDateString(), 'destination' => $job->site_address ?: null,
                 'created_by' => auth()->id(),
-            ]);
+            ] + self::defaultLegs($job));
             $s->jobs()->sync([$job->id]);
 
             return $s;
         });
+    }
+
+    /**
+     * The legs an automatic work-order shipment starts with: from the shop (Vos - GR) to the jobsite at the job's site
+     * address. Empty for a leg whose place is missing or switched off in the Address Book.
+     */
+    public static function defaultLegs(?BusinessJob $job): array
+    {
+        $legs = [];
+        if ($from = \App\Models\ShipmentLocation::defaultPickup()) {
+            $legs += ['pickup_location_id' => $from->id, 'pickup_address' => $from->address];
+        }
+        if ($to = \App\Models\ShipmentLocation::jobsite()) {
+            $legs += ['dropoff_location_id' => $to->id, 'dropoff_address' => trim((string) $job?->site_address) ?: null];
+        }
+
+        return $legs;
     }
 
     /** A new elevation joins the work order's earliest still-draft shipment (and its type's default category). */
