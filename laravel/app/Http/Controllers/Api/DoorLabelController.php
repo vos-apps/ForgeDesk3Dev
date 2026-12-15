@@ -4,9 +4,11 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Models\DoorFrameConfiguration;
+use App\Models\FdUser;
 use App\Models\FdWoElevation;
 use App\Models\LabelPrinter;
 use App\Services\Configurator\DoorLabelService;
+use App\Services\KioskToken;
 use App\Services\LabelPrinterClient;
 use Barryvdh\DomPDF\Facade\Pdf;
 use Illuminate\Http\Request;
@@ -84,10 +86,25 @@ class DoorLabelController extends Controller
         return $this->send($this->render($labels, $target), 'Door labels', count($labels), $target, $printer);
     }
 
-    /** Shop floor tablet (no one signed in): print the label for one work order line (door or frame) on the company's door-label printer. */
-    public function printElevation(FdWoElevation $elevation, DoorLabelService $service, LabelPrinterClient $printer)
+    /**
+     * Shop floor tablet: the printers it can choose from, and the company's door-label default. No one is signed in
+     * there, so each tablet keeps its own choice (e.g. the station 1 or station 4 printer) on the device.
+     */
+    public function shopPrinters()
     {
-        $target = LabelPrinter::pick(null, 'door');
+        return response()->json([
+            'printers' => LabelPrinter::ordered()->get()->map(fn (LabelPrinter $p) => ['id' => $p->id, 'name' => $p->name]),
+            'default_printer' => LabelPrinter::defaultFor('door')?->id,
+        ]);
+    }
+
+    /**
+     * Shop floor tablet (no ForgeDesk sign-in): print the label for one work order line (door or frame). It goes to the
+     * PIN-signed-in fab user's printer, else the printer the tablet chose, else the company's door-label printer.
+     */
+    public function printElevation(Request $request, FdWoElevation $elevation, DoorLabelService $service, LabelPrinterClient $printer)
+    {
+        $target = $this->fabUserPrinter($request) ?? LabelPrinter::pick($request->input('printer'), 'door');
 
         if ($elevation->elevationType?->name === 'Door') {
             $labels = $service->forElevation($elevation);
@@ -129,6 +146,14 @@ class DoorLabelController extends Controller
         abort_if(empty($labels), 422, 'No door leaves found for the selected configurations.');
 
         return $labels;
+    }
+
+    /** The printer of the fab user signed in on the tablet, when the kiosk token proves the PIN sign-in. */
+    private function fabUserPrinter(Request $request): ?LabelPrinter
+    {
+        $fabUser = $request->filled('fab_user_id') ? FdUser::find($request->integer('fab_user_id')) : null;
+
+        return $fabUser && KioskToken::verify($request->header('X-Kiosk-Token'), $fabUser) ? $fabUser->labelPrinter : null;
     }
 
     private function printerFor(Request $request): LabelPrinter

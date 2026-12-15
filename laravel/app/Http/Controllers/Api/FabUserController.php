@@ -19,7 +19,7 @@ class FabUserController extends Controller
             $query->where('active', true);
         }
 
-        $users = $query->get(['id', 'name', 'initials', 'role', 'email', 'active', 'fab_pin', 'fab_pin_enc'])
+        $users = $query->get(['id', 'name', 'initials', 'role', 'email', 'active', 'label_printer_id', 'fab_pin', 'fab_pin_enc'])
             ->map(fn ($u) => array_merge($u->makeHidden(['fab_pin', 'fab_pin_enc'])->toArray(), [
                 'has_pin' => ! is_null($u->fab_pin),
                 // Only PINs set since the encrypted copy was added can be shown (see showPin()).
@@ -34,17 +34,19 @@ class FabUserController extends Controller
         $request->validate([
             'name' => 'required|string|max:255',
             'role' => 'required|in:worker,manager,admin',
+            'label_printer_id' => 'nullable|integer|exists:label_printers,id',
         ]);
 
-        $user = FdUser::create($request->only(['name', 'initials', 'role', 'email', 'active']));
+        $user = FdUser::create($request->only(['name', 'initials', 'role', 'email', 'active', 'label_printer_id']));
 
         return response()->json(['id' => $user->id], 201);
     }
 
     public function update(Request $request, int $id)
     {
+        $request->validate(['label_printer_id' => 'nullable|integer|exists:label_printers,id']);
         $user = FdUser::findOrFail($id);
-        $user->fill($request->only(['name', 'initials', 'role', 'email', 'active']));
+        $user->fill($request->only(['name', 'initials', 'role', 'email', 'active', 'label_printer_id']));
         $user->save();
 
         return response()->json(['updated' => $id]);

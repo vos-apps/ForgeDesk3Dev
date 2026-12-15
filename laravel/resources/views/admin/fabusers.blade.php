@@ -83,6 +83,11 @@
                   onclick="clearFabPin()">Clear existing PIN</button>
               </div>
             </div>
+            <div class="mb-3">
+              <label class="form-label">Label printer</label>
+              <select class="form-select" id="fabUserPrinter"><option value="">Tablet's printer</option></select>
+              <div class="form-text">Shop floor labels print here while this user is signed in with their PIN.</div>
+            </div>
             <div class="mb-0">
               <label class="form-check">
                 <input class="form-check-input" type="checkbox" id="fabUserActive" checked>
@@ -111,6 +116,21 @@
           ...(opts.headers || {}),
         },
       });
+
+      // Printers for the fab user's label printer menu; loaded once per page.
+      let _fabPrinters = null;
+      async function loadFabPrinterOptions(selected) {
+        if (!_fabPrinters) {
+          try {
+            const r = await fabUserAPI('/label-printers');
+            _fabPrinters = r.ok ? ((await r.json()).printers || []) : [];
+          } catch (e) { _fabPrinters = []; }
+        }
+        const sel = document.getElementById('fabUserPrinter');
+        sel.innerHTML = '<option value="">Tablet\'s printer</option>' +
+          _fabPrinters.map(p => `<option value="${p.id}">${escAdmin(p.name)}</option>`).join('');
+        sel.value = selected ? String(selected) : '';
+      }
 
       async function loadFabUsersAdmin() {
         document.getElementById('fab-users-loading').style.display = 'block';
@@ -171,6 +191,7 @@
         document.getElementById('fabUserRole').value = 'worker';
         document.getElementById('fabUserEmail').value = '';
         document.getElementById('fabUserActive').checked = true;
+        loadFabPrinterOptions(null);
         document.getElementById('fabUserPin').value = '';
         document.getElementById('fabUserClearPinBtn').style.display = 'none';
         _fabUserHasPin = false; _fabUserClearPin = false;
@@ -191,6 +212,7 @@
           document.getElementById('fabUserRole').value = u.role;
           document.getElementById('fabUserEmail').value = u.email || '';
           document.getElementById('fabUserActive').checked = u.active;
+          await loadFabPrinterOptions(u.label_printer_id);
           document.getElementById('fabUserPin').value = '';
           _fabUserHasPin = !!u.has_pin;
           _fabUserClearPin = false;
@@ -252,6 +274,7 @@
           role:      document.getElementById('fabUserRole').value,
           email:     document.getElementById('fabUserEmail').value.trim() || null,
           active:    document.getElementById('fabUserActive').checked,
+          label_printer_id: Number(document.getElementById('fabUserPrinter').value) || null,
         };
         try {
           const url    = id ? `/fab-users/${id}` : '/fab-users';

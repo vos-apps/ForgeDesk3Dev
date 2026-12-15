@@ -299,6 +299,10 @@
     <span id="sf-summary" class="d-none d-md-inline"></span>
     <span class="text-secondary" id="sf-wo-count"></span>
     <span class="text-secondary small d-none d-lg-inline" id="sf-updated" title="Board refreshes every minute"></span>
+    <label class="d-none align-items-center gap-1 mb-0" id="sf-printer-wrap" title="Labels from this tablet print here">
+      <i class="ti ti-printer text-secondary"></i>
+      <select class="form-select form-select-sm" id="sf-printer" onchange="sfSetPrinter(this.value)" aria-label="Label printer for this tablet"></select>
+    </label>
     <button type="button" class="sf-theme-toggle" id="sf-theme-toggle" onclick="sfToggleTheme()" title="Toggle light / dark" aria-label="Toggle light / dark">
       <i class="ti ti-sun-moon"></i>
     </button>
@@ -498,7 +502,37 @@ async function init() {
   sfLoadSession();
   sfApplySession();
   if (sfPref.get('hide_done') === '1') { hideDone = true; document.getElementById('btn-hide-done').classList.add('active'); }
+  sfLoadPrinters();
   await reload();
+}
+
+// ── Label printer ──────────────────────────────────────────────────────────
+// Labels go to the PIN-signed-in fab user's printer (Admin > Fab Users). With no one signed in, or a
+// fab user without one, they go to this tablet's choice here, kept on the device. Blank = company default.
+async function sfLoadPrinters() {
+  try {
+    const r = await API('/shop/printers');
+    if (!r.ok) return;
+    const { printers = [], default_printer } = await r.json();
+    if (!printers.length) return;
+    const saved = sfPref.get('printer');
+    // A printer removed in Admin falls back to the default rather than failing every print.
+    if (saved && !printers.some(p => String(p.id) === saved)) sfPref.set('printer', '');
+    const def = printers.find(p => p.id === default_printer);
+    const select = document.getElementById('sf-printer');
+    select.innerHTML = `<option value="">${esc(def ? `Default (${def.name})` : 'Default printer')}</option>` +
+      printers.map(p => `<option value="${p.id}">${esc(p.name)}</option>`).join('');
+    select.value = sfPref.get('printer') || '';
+    document.getElementById('sf-printer-wrap').classList.replace('d-none', 'd-flex');
+  } catch (e) {
+    console.error('Could not load printers', e);
+  }
+}
+
+function sfSetPrinter(id) {
+  sfPref.set('printer', id || '');
+  const name = document.getElementById('sf-printer').selectedOptions[0]?.textContent || '';
+  fabToast(`Labels from this tablet now print to ${name}.`, 'success');
 }
 
 async function sfLoadUsers() {
@@ -723,7 +757,10 @@ function elevBlock(e) {
 async function sfPrintLabel(btn, elevId) {
   btn.disabled = true;
   try {
-    const r = await API(`/shop/elevations/${elevId}/label`, { method: 'POST' });
+    // A PIN-signed-in fab user's own printer wins on the server; else this tablet's choice; else the company default.
+    const printer = sfPref.get('printer');
+    const body = { ...(printer ? { printer } : {}), ...(sfFabUser ? { fab_user_id: sfFabUser.user_id } : {}) };
+    const r = await API(`/shop/elevations/${elevId}/label`, { method: 'POST', body: JSON.stringify(body) });
     const data = await r.json().catch(() => ({}));
     const sent = data.fake ? 'Simulated print (printer disabled).' : `Label sent to ${data.printer_name || 'the shop printer'}.`;
     fabToast(r.ok ? sent : (data.message || 'Could not print the label.'), r.ok ? 'success' : 'error');
