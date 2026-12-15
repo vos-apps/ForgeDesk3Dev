@@ -8,7 +8,7 @@
     <div class="container-xl">
       <div class="row g-2 align-items-center">
         <div class="col">
-          <div class="page-pretitle"><a href="/shipments">Shipments</a></div>
+          <div class="page-pretitle"><a href="/shipments/queue" class="js-queue-link">Shipping Queue</a> · <a href="/shipments">All shipments</a></div>
           <h1 class="page-title"><span id="hdrNumber">Loading…</span> <span id="hdrStatus" class="ms-2"></span></h1>
           <div class="text-muted" id="hdrJob"></div>
         </div>
@@ -62,6 +62,22 @@
     render();
   }
 
+  /**
+   * Where "Back to queue" goes: the queue as this tab last left it (its week and search), or else the queue
+   * at the week this shipment ships, so it's on screen. Unscheduled shipments show on any week.
+   */
+  function queueUrl() {
+    try {
+      const kept = sessionStorage.getItem('fd.shippingQueueUrl');
+      if (kept && kept.startsWith('/shipments/queue')) return kept;
+    } catch (e) { /* storage off */ }
+    if (!S?.ship_date) return '/shipments/queue';
+    const d = new Date(S.ship_date.slice(0, 10) + 'T00:00:00');
+    d.setDate(d.getDate() - ((d.getDay() + 6) % 7));
+    const start = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    return '/shipments/queue?start=' + start;
+  }
+
   function render() {
     // Like the queue's cards: "WO# - Job name" as the title, the SHP number underneath.
     const names = S.jobs.map(j => j.job_name).concat(S.custom_jobs || []).join(', ') || S.dropoff_location?.name || '';
@@ -82,7 +98,9 @@
     if (!['awaiting_verification', 'delivered', 'delivered_issues', 'picked_up', 'cancelled'].includes(S.status)) acts.push(`<button class="btn btn-outline-danger" data-permission="shipments.manage" onclick="cancelShipment()">Cancel</button>`);
     if (!['awaiting_verification', 'delivered', 'delivered_issues', 'picked_up', 'cancelled'].includes(S.status)) acts.unshift(`<button class="btn" data-permission="shipments.manage" onclick="shipmentForm(S)"><i class="ti ti-edit me-1"></i>Edit</button>`);
     acts.unshift(`<button class="btn" onclick="openReport(this)"><i class="ti ti-file-type-pdf me-1"></i>Report PDF</button>`);
+    acts.unshift(`<a class="btn btn-outline-secondary js-queue-link" href="${queueUrl()}" title="Back to the shipping queue"><i class="ti ti-arrow-left me-1"></i>Queue</a>`);
     document.getElementById('hdrActions').innerHTML = acts.join('');
+    document.querySelectorAll('.js-queue-link').forEach(a => { a.href = queueUrl(); });
 
     renderInspectForm('pre');
     renderInspectForm('post');

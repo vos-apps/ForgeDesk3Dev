@@ -59,7 +59,7 @@
         <input type="date" id="sq-start" class="form-control form-control-sm" style="width:auto" onchange="sqLoad()">
         <button class="btn btn-sm btn-outline-secondary" onclick="sqShift(7)"><i class="ti ti-chevron-right"></i></button>
         <button class="btn btn-sm btn-outline-secondary" onclick="sqToday()">Today</button>
-        <input type="text" id="sq-search" class="form-control form-control-sm" style="width:14rem" placeholder="Search shipment, job, WO, destination…" oninput="sqRender()" autocomplete="off">
+        <input type="text" id="sq-search" class="form-control form-control-sm" style="width:14rem" placeholder="Search shipment, job, WO, destination…" oninput="sqRender(); sqRemember()" autocomplete="off">
         <span class="text-secondary small ms-2">Drag a shipment onto a day to set its ship date, or onto "Not scheduled" to clear it. Drag up or down within a day to set the order. Shipments that have left can only be reordered within their day. Right-click a day to request a shipment; dashed yellow cards are requests awaiting approval. <span id="sq-help-approval" class="d-none">Your date changes are sent to a manager or admin for approval; drag a pending move back to its original spot to cancel it.</span> Purple marks holidays and meetings.</span>
       </div>
     </div>
@@ -91,10 +91,33 @@ function sqShift(n) { const el = document.getElementById('sq-start'); const d = 
 function sqToday() { document.getElementById('sq-start').value = ymd(mondayOf(new Date())); sqLoad(); }
 function sqDays() { const m = parseYmd(document.getElementById('sq-start').value); return Array.from({ length: 14 }, (_, i) => { const d = new Date(m); d.setDate(d.getDate() + i); return ymd(d); }); }
 
+/**
+ * The week shown and the search live in the URL (?start=YYYY-MM-DD&q=…), so reloading, sharing the link, or
+ * coming back from a shipment opens the queue where it was. The shipment page's "Back to queue" uses the URL
+ * kept here for this tab.
+ */
+function sqRemember() {
+  const params = new URLSearchParams();
+  const start = document.getElementById('sq-start').value;
+  const q = document.getElementById('sq-search').value.trim();
+  if (start && start !== ymd(mondayOf(new Date()))) params.set('start', start);
+  if (q) params.set('q', q);
+  const url = location.pathname + (params.toString() ? '?' + params : '');
+  history.replaceState(null, '', url);
+  try { sessionStorage.setItem('fd.shippingQueueUrl', url); } catch (e) { /* storage off: the link falls back to the shipment's week */ }
+}
+(function sqRestore() {
+  const params = new URLSearchParams(location.search);
+  const start = params.get('start');
+  if (start && /^\d{4}-\d{2}-\d{2}$/.test(start)) document.getElementById('sq-start').value = start;
+  if (params.get('q')) document.getElementById('sq-search').value = params.get('q');
+})();
+
 async function sqLoad(fromPoll) {
   if (fromPoll === true && sqDragId) return;       // never redraw mid-drag
   const el = document.getElementById('sq-start');
   if (!el.value) el.value = ymd(mondayOf(new Date()));
+  if (fromPoll !== true) sqRemember();
   const days = sqDays();
   try {
     const d = await authenticatedFetch(`/shipments/queue?from=${days[0]}&to=${days[13]}`);
