@@ -225,7 +225,7 @@ class DashboardWidgetController extends Controller
     public function programmingQueue(Request $request)
     {
         $settings = WidgetRegistry::resolveSettings('programming_queue', $request->query());
-        $order = ['waiting', 'in_progress', 'ready', 'blocked', 'overdue', 'done_week', 'hours'];
+        $order = ['waiting', 'in_progress', 'ready', 'blocked', 'overdue', 'done_week', 'hours', 'unreleased'];
         $picked = array_values(array_intersect($order, $settings['metrics'] ?: ['waiting']));
         $unassignedOnly = $settings['scope'] === 'unassigned';
 
@@ -254,10 +254,12 @@ class DashboardWidgetController extends Controller
             'done_week' => $base()->where('fd_wo_stages.status', 'complete')->where('fd_wo_stages.completed_at', '>=', now()->startOfWeek())->count(),
             'hours' => round($open()->whereNotNull('fd_wo_stages.minutes_per_joint')->whereNotNull('e.joint_qty')
                 ->sum(\Illuminate\Support\Facades\DB::raw('e.joint_qty * fd_wo_stages.minutes_per_joint')) / 60, 1),
+            // Draft configurations not yet on a work order (no programming step exists, so the scope doesn't apply).
+            'unreleased' => in_array('unreleased', $picked, true) ? ProgrammingQueueController::unreleasedConfigurations()->count() : 0,
         ];
         $labels = [
             'waiting' => 'Waiting', 'in_progress' => 'In progress', 'ready' => 'Ready', 'blocked' => 'Blocked',
-            'overdue' => 'Overdue', 'done_week' => 'Done this week', 'hours' => 'Hours left',
+            'overdue' => 'Overdue', 'done_week' => 'Done this week', 'hours' => 'Hours left', 'unreleased' => 'Unreleased',
         ];
 
         $figures = array_map(fn ($k) => ['key' => $k, 'label' => $labels[$k], 'total' => $values[$k], 'caption' => $labels[$k]], $picked);

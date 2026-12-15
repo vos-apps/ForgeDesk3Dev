@@ -115,6 +115,7 @@ class WidgetRegistry
                             'overdue' => 'Past requested date',
                             'done_week' => 'Finished this week',
                             'hours' => 'Estimated hours remaining',
+                            'unreleased' => 'Unreleased (draft configurations not yet on a work order)',
                         ]],
                     ['key' => 'scope', 'label' => 'Count', 'type' => 'select', 'default' => 'all',
                         'options' => ['all' => 'All programming steps', 'unassigned' => 'Only unassigned steps']],

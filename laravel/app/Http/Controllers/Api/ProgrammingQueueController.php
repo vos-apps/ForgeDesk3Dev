@@ -148,10 +148,7 @@ class ProgrammingQueueController extends Controller
             return [];
         }
 
-        return DoorFrameConfiguration::query()
-            ->where('status', 'draft')
-            ->where('archived', false)
-            ->whereHas('businessJob', fn ($q) => $q->where('status', 'active'))
+        return self::unreleasedConfigurations()
             ->when($request->filled('job_id'), fn ($q) => $q->where('business_job_id', (int) $request->job_id))
             ->with(['businessJob:id,job_number,job_name', 'doors:id,configuration_id,door_tag'])
             ->orderBy('business_job_id')
@@ -168,6 +165,18 @@ class ProgrammingQueueController extends Controller
             ])
             ->values()
             ->all();
+    }
+
+    /**
+     * Unreleased work: draft door/frame configurations on active jobs, not yet reserved onto a work order.
+     * The queue's trailing list and its "Unreleased" stat (page and dashboard widget) all count this set.
+     */
+    public static function unreleasedConfigurations()
+    {
+        return DoorFrameConfiguration::query()
+            ->where('status', 'draft')
+            ->where('archived', false)
+            ->whereHas('businessJob', fn ($q) => $q->where('status', 'active'));
     }
 
     /**
