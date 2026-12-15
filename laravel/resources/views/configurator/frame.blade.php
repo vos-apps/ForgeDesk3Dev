@@ -1886,10 +1886,9 @@ async function fbLoadList() {
   const jobId = FB_SPLIT ? '' : document.getElementById('fb-list-job-filter').value;
   const qs = jobId ? `?business_job_id=${jobId}&archived=0` : '?archived=0';
   const data = await authenticatedFetch(`/door-frame-configurations${qs}`);
-  // Job number, then door tag, in natural order (D2 < D10, 1131A < 1131B); id breaks ties.
-  const nat = (x, y) => String(x || '').localeCompare(String(y || ''), undefined, { numeric: true, sensitivity: 'base' });
+  // Job number in natural order, then the job's entries as the tree lists them (fbCompareEntries).
   fbConfigs = (data.configurations || []).slice().sort((a, b) =>
-    nat(a.job_number, b.job_number) || nat(a.door_tags || a.scope_label, b.door_tags || b.scope_label) || (a.id - b.id));
+    fbNat(a.job_number, b.job_number) || fbCompareEntries(a, b));
   fbRenderList();
 }
 
@@ -1945,6 +1944,17 @@ function fbToggleJob(jobId) {
   fbRenderTree();
 }
 
+// Natural order: numbers compare as numbers ("2" before "10", "A2" before "A10", 1131A before 1131B).
+const fbNat = (x, y) => String(x || '').localeCompare(String(y || ''), undefined, { numeric: true, sensitivity: 'base' });
+const fbEntryName = e => (e.door_tags && String(e.door_tags).trim()) || e.scope_label || '';
+// Entries in a job: by status as work moves along (draft, then reserved, then the released stages),
+// then by name; id breaks ties.
+const FB_STATUS_ORDER = ['draft', 'reserved', 'pre_released', 'cut_released', 'released', 'in_progress', 'on_hold', 'completed', 'cancelled'];
+const fbStatusRank = s => { const i = FB_STATUS_ORDER.indexOf(s); return i < 0 ? FB_STATUS_ORDER.length : i; };
+function fbCompareEntries(a, b) {
+  return fbStatusRank(a.status) - fbStatusRank(b.status) || fbNat(fbEntryName(a), fbEntryName(b)) || a.id - b.id;
+}
+
 function fbRenderTree() {
   const host = document.getElementById('fb-tree');
   if (!host) return;
@@ -1973,12 +1983,8 @@ function fbRenderTree() {
   host.innerHTML = list.map(j => {
     const open = filtering || fbOpenJobs.has(String(j.id));
     const hasActive = j.entries.some(e => e.id == fbSelectedId);
-    // Door tags sort as numbers where they can ("2" before "10", "A2" before "A10"), else alphabetically.
-    const entryName = e => (e.door_tags && String(e.door_tags).trim()) || e.scope_label || '';
-    const entries = [...j.entries].sort((a, b) =>
-      entryName(a).localeCompare(entryName(b), undefined, { numeric: true, sensitivity: 'base' }) || a.id - b.id
-    ).map(e => {
-      const name = entryName(e);
+    const entries = [...j.entries].sort(fbCompareEntries).map(e => {
+      const name = fbEntryName(e);
       return `<div class="fb-row ${e.id == fbSelectedId ? 'active' : ''}" onclick="fbSelect(${e.id})">
         <div class="fb-entry-name text-truncate" title="${esc(fbEntryLabel(e, false))}">${esc(name)}
           <span class="text-muted small">${esc(e.scope_label)}</span></div>
