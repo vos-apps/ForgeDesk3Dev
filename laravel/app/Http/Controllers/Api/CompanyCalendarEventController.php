@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Models\CompanyCalendarEvent;
+use App\Services\CompanyHolidays;
 use Illuminate\Http\Request;
 use Illuminate\Validation\Rule;
 
@@ -32,6 +33,14 @@ class CompanyCalendarEventController extends Controller
     public function update(Request $request, int $id)
     {
         return $this->save($request, CompanyCalendarEvent::findOrFail($id), 200);
+    }
+
+    /** Add a year's company holidays (New Year's, Memorial Day, July 4th, Labor Day, Thanksgiving, Christmas). */
+    public function addHolidays(Request $request)
+    {
+        $year = (int) $request->validate(['year' => 'required|integer|between:2000,2100'])['year'];
+
+        return response()->json(['year' => $year, 'added' => CompanyHolidays::ensure($year)]);
     }
 
     public function destroy(int $id)

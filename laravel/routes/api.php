@@ -357,6 +357,7 @@ Route::middleware('auth:sanctum')->group(function () {
         // Company calendar, edited under Admin (holidays / meeting days shaded on the queues). Any signed-in user can read it.
         $cal = \App\Http\Controllers\Api\CompanyCalendarEventController::class;
         Route::get('/calendar-events', [$cal, 'index']);
+        Route::post('/calendar-events/holidays', [$cal, 'addHolidays'])->middleware('permission:calendar.manage');
         Route::post('/calendar-events', [$cal, 'store'])->middleware('permission:calendar.manage');
         Route::patch('/calendar-events/{id}', [$cal, 'update'])->middleware('permission:calendar.manage');
         Route::delete('/calendar-events/{id}', [$cal, 'destroy'])->middleware('permission:calendar.manage');

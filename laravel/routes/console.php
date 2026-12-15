@@ -36,5 +36,8 @@ Schedule::command('fleet:sync-in')->everyTwoMinutes()->withoutOverlapping(10);
 // trigger it directly; this catches manual adjustments and cycle counts).
 Schedule::command('reservations:check-special-orders')->hourly()->withoutOverlapping();
 
+// Keep this year's and next year's company holidays on the calendar (ones deleted by hand stay deleted)
+Schedule::command('calendar:add-holidays')->dailyAt('03:10')->withoutOverlapping();
+
 // Flag any product whose cached on-hand total stops matching its bins (logs a warning; fix with --fix)
 Schedule::command('inventory:check-totals')->dailyAt('02:15')->withoutOverlapping();

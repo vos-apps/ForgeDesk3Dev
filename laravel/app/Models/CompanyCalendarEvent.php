@@ -3,6 +3,7 @@
 namespace App\Models;
 
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\SoftDeletes;
 
 /**
  * A company holiday or meeting day, marked on the work and shipping queues. A partial day is a single
@@ -10,9 +11,12 @@ use Illuminate\Database\Eloquent\Model;
  */
 class CompanyCalendarEvent extends Model
 {
+    // Soft deletes so a generated holiday someone removed is not added back (App\Services\CompanyHolidays).
+    use SoftDeletes;
+
     public const TYPES = ['holiday', 'meeting', 'other'];
 
-    protected $fillable = ['name', 'type', 'start_date', 'end_date', 'start_quarter', 'end_quarter', 'affects_work', 'affects_shipping', 'notes'];
+    protected $fillable = ['name', 'type', 'start_date', 'end_date', 'start_quarter', 'end_quarter', 'affects_work', 'affects_shipping', 'notes', 'holiday_key'];
 
     protected $casts = [
         'start_date' => 'date:Y-m-d',
