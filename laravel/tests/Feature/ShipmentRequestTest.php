@@ -12,6 +12,7 @@ use App\Models\ShipmentRequest;
 use App\Models\ShipmentType;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Queue;
 use Laravel\Sanctum\Sanctum;
@@ -168,6 +169,41 @@ class ShipmentRequestTest extends TestCase
         $this->postJson("/api/v1/shipment-requests/$id/reject", ['decision_note' => 'no'])->assertOk();
         $this->assertSame('rejected', ShipmentRequest::find($id)->status);
         $this->getJson('/api/v1/shipment-requests')->assertOk()->assertJsonCount(0);
+    }
+
+    public function test_other_material_needs_notes_and_is_carried_to_the_shipment(): void
+    {
+        Mail::fake();
+        $jon = User::factory()->create(['email' => 'jon@example.com', 'is_active' => true]);
+        $this->as('admin');
+        $this->putJson('/api/v1/company-settings/shipment-notifications', ['user_ids' => [$jon->id]])->assertOk();
+        $p = ['other_material' => true] + $this->payload();
+
+        $this->postJson('/api/v1/shipment-requests', ['notes' => '  '] + $p)->assertStatus(422)->assertJsonValidationErrors('notes');
+        $id = $this->postJson('/api/v1/shipment-requests', ['notes' => 'Two crates of brackets'] + $p)->assertCreated()->json('id');
+        $this->getJson('/api/v1/shipment-requests')->assertOk()
+            ->assertJsonPath('0.other_material', true)->assertJsonPath('0.notes', 'Two crates of brackets')
+            ->assertJsonPath('0.type_names', ['Metal', 'Other'])->assertJsonPath('0.load_lines', ['Metal', 'Other']);
+        $this->assertSame('Metal, Other', Mail::queued(ShipmentRequestMail::class)->last()->details['Material']);
+
+        $this->postJson("/api/v1/shipment-requests/$id/approve")->assertOk();
+        $s = ShipmentRequest::find($id)->shipment;
+        $this->assertSame('[Material: Other] Two crates of brackets', $s->notes);
+        $this->assertCount(1, $s->loads);   // Other isn't a shipment type, so it has no load
+        $this->assertSame('Metal, Other', Mail::queued(ShipmentRequestMail::class)->last()->details['Material']);
+    }
+
+    public function test_the_hotfix_notes_prefix_becomes_the_other_material_flag(): void
+    {
+        $migration = require database_path('migrations/2026_12_15_000009_add_other_material_to_shipment_requests.php');
+        $migration->down();
+        $row = ['requested_date' => '2026-12-18', 'status' => 'pending', 'custom_job' => 'Walk-in'];
+        $hot = DB::table('shipment_requests')->insertGetId($row + ['notes' => '[Material: Other] Brackets']);
+        $plain = DB::table('shipment_requests')->insertGetId($row + ['notes' => 'Call first']);
+        $migration->up();
+
+        $this->assertSame([true, 'Brackets'], [ShipmentRequest::find($hot)->other_material, ShipmentRequest::find($hot)->notes]);
+        $this->assertSame([false, 'Call first'], [ShipmentRequest::find($plain)->other_material, ShipmentRequest::find($plain)->notes]);
     }
 
     public function test_a_move_changed_within_the_quiet_period_emails_only_its_final_date(): void

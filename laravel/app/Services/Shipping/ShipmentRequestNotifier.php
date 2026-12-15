@@ -81,6 +81,9 @@ class ShipmentRequestNotifier
         $material = $subject
             ? $subject->loads->map(fn ($l) => $l->type?->name)
             : ShipmentType::whereIn('id', $r->shipment_type_ids ?? [])->pluck('name');
+        if ($r->other_material) {
+            $material->push('Other');
+        }
         $day = fn ($d) => $d ? Carbon::parse($d)->format('D, M j, Y') : 'Not scheduled';
 
         $details = array_filter([

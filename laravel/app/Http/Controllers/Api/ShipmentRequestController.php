@@ -30,10 +30,12 @@ class ShipmentRequestController extends Controller
 
         return response()->json($rows->map(fn (ShipmentRequest $r) => $r->toArray() + [
             'mine' => $r->requested_by === $request->user()->id,
-            'type_names' => collect($r->shipment_type_ids ?? [])->map(fn ($id) => $types[$id] ?? null)->filter()->values(),
+            'type_names' => collect($r->shipment_type_ids ?? [])->map(fn ($id) => $types[$id] ?? null)->filter()
+                ->when($r->other_material, fn ($c) => $c->push('Other'))->values(),
             // Field-app requests can name several jobs; job stays the first one.
             'jobs' => collect($r->job_ids ?? [])->map(fn ($id) => $jobs->get($id))->filter()->values(),
-            'load_lines' => collect($r->shipment_type_ids ?? [])->map(fn ($id) => trim(($types[$id] ?? '').(isset($r->load_counts[(string) $id]) ? ' × '.$r->load_counts[(string) $id] : '')))->filter()->values(),
+            'load_lines' => collect($r->shipment_type_ids ?? [])->map(fn ($id) => trim(($types[$id] ?? '').(isset($r->load_counts[(string) $id]) ? ' × '.$r->load_counts[(string) $id] : '')))->filter()
+                ->when($r->other_material, fn ($c) => $c->push('Other'))->values(),
         ])->values());
     }
 
@@ -46,8 +48,10 @@ class ShipmentRequestController extends Controller
             'destination' => 'nullable|string|max:255',
             'shipment_type_ids' => 'nullable|array|max:20',
             'shipment_type_ids.*' => ['integer', 'distinct', Rule::exists('shipment_types', 'id')->where('is_active', true)],
-            'notes' => 'nullable|string|max:5000',
-        ]);
+            // Material that isn't a shipment type; the notes have to say what it is.
+            'other_material' => 'sometimes|boolean',
+            'notes' => ['nullable', 'string', 'max:5000', Rule::requiredIf($request->boolean('other_material'))],
+        ], ['notes.required' => 'Describe the other material in the notes.']);
         if (empty($data['job_id']) && blank($data['custom_job'] ?? null)) {
             return response()->json(['message' => 'Pick a job or enter a job name.', 'errors' => ['job_id' => ['Pick a job or enter a job name.']]], 422);
         }
@@ -115,7 +119,8 @@ class ShipmentRequestController extends Controller
                 'shipment_number' => Shipment::nextNumber(), 'status' => 'draft', 'created_by' => $r->requested_by ?? $request->user()->id,
                 'ship_date' => $data['ship_date'] ?? $r->requested_date, 'destination' => $r->destination, 'carrier' => $r->carrier,
                 'custom_jobs' => $r->custom_job ? [$r->custom_job] : null,
-                'notes' => $r->notes,
+                // Other material has no load line, so the shipment's notes carry it.
+                'notes' => $r->other_material ? '[Material: Other] '.$r->notes : $r->notes,
             ]);
             if ($jobIds = $r->jobIds()) {
                 $s->jobs()->sync($jobIds);

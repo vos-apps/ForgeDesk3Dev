@@ -266,18 +266,29 @@ async function sqRequestForm(day) {
       <div id="rq-job-picked" class="small mt-1 text-muted">No job selected.</div></div>
     ${flField('custom_job', 'Or a job not in the system', '', 'text', 'maxlength="120"', 'col-12')}
     ${flField('destination', 'Destination', '', 'text', 'maxlength="255"', 'col-12')}
-    <div class="col-12"><label class="form-label">Material</label><div class="d-flex flex-wrap gap-3">${types.map(x => `<label class="form-check mb-0"><input type="checkbox" class="form-check-input" data-type="${x.id}"><span class="form-check-label">${esc(x.name)}</span></label>`).join('') || '<span class="text-muted small">No categories defined.</span>'}</div></div>
+    <div class="col-12"><label class="form-label">Material</label><div class="d-flex flex-wrap gap-3">${types.map(x => `<label class="form-check mb-0"><input type="checkbox" class="form-check-input" data-type="${x.id}"><span class="form-check-label">${esc(x.name)}</span></label>`).join('')}<label class="form-check mb-0"><input type="checkbox" class="form-check-input" id="rq-other"><span class="form-check-label">Other</span></label></div>
+      <div id="rq-other-hint" class="small text-warning mt-1 d-none">Describe the other material in the notes below (required).</div></div>
     ${flText('notes', 'What needs to ship / notes for the approver', '', 3)}
     <div class="col-12 small text-muted">A manager or admin reviews the request. Once approved it becomes a draft shipment on the requested date.</div>`,
     async f => {
-      const d = flFormData(f);
+      const d = flFormData(f), other = f.querySelector('#rq-other').checked;
+      if (other && !(d.notes || '').trim()) {
+        showNotification('Describe the other material in the notes.', 'danger');
+        f.elements.notes.focus();
+        throw new Error('notes required');                     // keeps the modal open
+      }
       await flApi('/shipment-requests', 'POST', {
         requested_date: d.requested_date, job_id: picked ? picked.id : null, custom_job: d.custom_job, destination: d.destination, notes: d.notes,
         shipment_type_ids: [...f.querySelectorAll('[data-type]:checked')].map(c => +c.dataset.type),
+        other_material: other,
       });
       showNotification('Request submitted for approval.', 'success');
       sqLoad();
     }, 'Submit request', 'modal-lg');
+  document.getElementById('rq-other').addEventListener('change', ev => {
+    document.getElementById('rq-other-hint').classList.toggle('d-none', !ev.target.checked);
+    ev.target.form.elements.notes.required = ev.target.checked;
+  });
   window.rqPick = (id, name, num) => { picked = { id }; document.getElementById('rq-job-picked').innerHTML = `<i class="ti ti-check text-success"></i> ${esc(name)} <span class="text-muted">${esc(num)}</span>`; document.getElementById('rq-job-hits').innerHTML = ''; };
   document.getElementById('rq-job-search').addEventListener('input', ev => {
     clearTimeout(t); const v = ev.target.value.trim();
