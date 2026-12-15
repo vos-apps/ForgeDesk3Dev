@@ -17,6 +17,8 @@
   <script>try { if (localStorage.getItem('tabler-nav-menu') === 'classic') document.documentElement.setAttribute('data-bs-nav-menu', 'classic');
     var size = localStorage.getItem('tabler-size'); if (size) document.documentElement.setAttribute('data-bs-size', size); } catch (e) {}</script>
   <link href="{{ asset('assets/tabler/css/tabler.min.css') }}" rel="stylesheet">
+  {{-- Colour fallbacks for Safari before 15.4 (older iPads); newer browsers skip it. --}}
+  <link href="{{ asset('assets/tabler/css/tabler-compat.css') }}" rel="stylesheet">
   <link href="{{ asset('assets/tabler/css/tabler-flags.min.css') }}" rel="stylesheet">
   <link href="{{ asset('assets/tabler/css/tabler-socials.min.css') }}" rel="stylesheet">
   <link href="{{ asset('assets/tabler/css/tabler-payments.min.css') }}" rel="stylesheet">

@@ -21,4 +21,14 @@
   .fab-stage.blocked      { --fab-stage-color: var(--tblr-red); }
   .fab-stage.not_required { --fab-stage-color: var(--tblr-blue); }
   .fab-stage.on_hold      { --fab-stage-color: var(--tblr-orange); border-style: dashed; border-color: var(--fab-stage-color); }
+  /* Safari before 16.2 (older iPads) has no color-mix(): tint with the status colour's rgb channels instead. */
+  @supports not (color: color-mix(in oklab, red 50%, blue)) {
+    .fab-stage { background: rgba(var(--fab-stage-rgb, var(--tblr-secondary-rgb)), .14); color: var(--tblr-body-color); }
+    .fab-stage.pending      { --fab-stage-rgb: var(--tblr-secondary-rgb); }
+    .fab-stage.in_progress  { --fab-stage-rgb: var(--tblr-yellow-rgb); }
+    .fab-stage.complete     { --fab-stage-rgb: var(--tblr-green-rgb); }
+    .fab-stage.blocked      { --fab-stage-rgb: var(--tblr-red-rgb); }
+    .fab-stage.not_required { --fab-stage-rgb: var(--tblr-blue-rgb); }
+    .fab-stage.on_hold      { --fab-stage-rgb: var(--tblr-orange-rgb); }
+  }
 </style>

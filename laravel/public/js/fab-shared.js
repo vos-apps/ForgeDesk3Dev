@@ -46,7 +46,7 @@
     if (el) return el;
     el = document.createElement('div');
     el.id = 'fab-confirm-overlay';
-    el.style.cssText = 'display:none;position:fixed;inset:0;background:rgba(0,0,0,.5);z-index:10001;align-items:center;justify-content:center;';
+    el.style.cssText = 'display:none;position:fixed;top:0;right:0;bottom:0;left:0;background:rgba(0,0,0,.5);z-index:10001;align-items:center;justify-content:center;';
     el.innerHTML = `
       <div style="background:var(--tblr-bg-surface,#fff);border-radius:12px;padding:1.75rem;width:min(380px,90vw);box-shadow:0 8px 32px rgba(0,0,0,.3);text-align:center">
         <h4 id="fab-confirm-title" style="margin-bottom:.5rem">Confirm</h4>

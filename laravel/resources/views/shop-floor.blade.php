@@ -9,6 +9,8 @@
   {{-- Apply the persisted/OS theme before first paint to avoid a flash of light. --}}
   <script src="{{ asset('assets/tabler/js/tabler-theme.min.js') }}"></script>
   <link href="{{ asset('assets/tabler/css/tabler.min.css') }}" rel="stylesheet">
+  {{-- Colour fallbacks for Safari before 15.4 (older iPads); newer browsers skip it. --}}
+  <link href="{{ asset('assets/tabler/css/tabler-compat.css') }}" rel="stylesheet">
   <link href="{{ asset('assets/tabler/css/tabler-themes.min.css') }}" rel="stylesheet">
   <link href="https://cdn.jsdelivr.net/npm/@tabler/icons-webfont@3.49.0/dist/tabler-icons.min.css" rel="stylesheet">
   <style>
@@ -158,6 +160,16 @@
     .stage-btn.blocked,      .sf-chip.blocked      { --sf-c: var(--tblr-red); }
     .stage-btn.not_required, .sf-chip.not_required { --sf-c: var(--tblr-blue); }
     .stage-btn.on_hold,      .sf-chip.on_hold      { --sf-c: var(--tblr-orange); }
+    /* Safari before 16.2 (older iPads) has no color-mix(): tint with the status colour's rgb channels instead. */
+    @supports not (color: color-mix(in oklab, red 50%, blue)) {
+      .stage-btn, .sf-chip { background: rgba(var(--sf-rgb, var(--tblr-secondary-rgb)), .18); color: var(--tblr-body-color); }
+      .stage-btn.pending,      .sf-chip.pending      { --sf-rgb: var(--tblr-secondary-rgb); }
+      .stage-btn.in_progress,  .sf-chip.in_progress  { --sf-rgb: var(--tblr-yellow-rgb); }
+      .stage-btn.complete,     .sf-chip.complete     { --sf-rgb: var(--tblr-green-rgb); }
+      .stage-btn.blocked,      .sf-chip.blocked      { --sf-rgb: var(--tblr-red-rgb); }
+      .stage-btn.not_required, .sf-chip.not_required { --sf-rgb: var(--tblr-blue-rgb); }
+      .stage-btn.on_hold,      .sf-chip.on_hold      { --sf-rgb: var(--tblr-orange-rgb); }
+    }
     .stage-btn.on_hold { border: 2px dashed var(--sf-c); }
 
     /* ── Status summary chips ── */
@@ -171,7 +183,7 @@
 
     /* ── PIN overlay ── */
     .sf-pin-overlay {
-      position: fixed; inset: 0; z-index: 9999;
+      position: fixed; top: 0; right: 0; bottom: 0; left: 0; z-index: 9999;
       background: rgba(0,0,0,.55); backdrop-filter: blur(3px);
       display: flex; align-items: center; justify-content: center;
     }
@@ -194,7 +206,7 @@
 
     /* ── Shared prompt overlay ── */
     .sf-prompt {
-      position: fixed; inset: 0; z-index: 4000;
+      position: fixed; top: 0; right: 0; bottom: 0; left: 0; z-index: 4000;
       background: rgba(0,0,0,.5);
       align-items: center; justify-content: center;
     }
