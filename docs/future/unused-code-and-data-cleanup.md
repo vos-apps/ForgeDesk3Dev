@@ -27,7 +27,7 @@ No data on prod, and nothing in the app writes to them.
 | `products` | `dimension_depth`, `dimension_height`, `supplier_contact` | Empty. `dimension_width` has values on only 3 products. |
 | `purchase_orders` | `contact_name`, `contact_email`, `contact_phone`, `ship_to`, `cost_code` | Never filled in on any of the 23 POs. Check whether the PO form still shows these fields. |
 | `purchase_order_items` | `destination_location` | Empty. |
-| `storage_locations` | `aisle`, `bay`, `level`, `position`, `capacity`, `capacity_unit`, `notes` | Empty on all 235 locations. `storage-locations.blade.php` still has code to show the address ones. |
+| `storage_locations` | `aisle`, `bay`, `level`, `position`, `capacity`, `capacity_unit` | Empty on all 235 locations. `storage-locations.blade.php` still has code to show the address ones. Keep `notes`: dev item 63 asks to mark a location in use with a note (e.g. "Fab D 4 is stock touch-up paint"), which is what it's for. |
 | `inventory_locations` | `notes` | Empty on all bins. |
 | `inventory_locations` | `quantity_committed` | Kept at 0 since 2026-12-14 (migration `2026_12_14_000002_clear_per_bin_committed_quantities`). Nothing sets it; commitments are the product's. A few readers remain (job reservation `show` payload, `StorageLocationController` stats), so remove them along with the column. |
 
