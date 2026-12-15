@@ -3,6 +3,7 @@ const path = require('path');
 const express = require('express');
 const { query } = require('./db');
 const routes = require('./routes');
+const { readBuild } = require('./build');
 
 function createApp() {
   const app = express();
@@ -24,8 +25,11 @@ function createApp() {
     next();
   });
 
+  // `build` lets a phone resumed from the background notice it is running old code (see checkForUpdate in app.js).
+  const build = readBuild();
   app.get('/healthz', async (_req, res) => {
-    try { await query('SELECT 1'); res.json({ ok: true }); } catch { res.status(503).json({ ok: false }); }
+    res.set('Cache-Control', 'no-store');
+    try { await query('SELECT 1'); res.json({ ok: true, build }); } catch { res.status(503).json({ ok: false, build }); }
   });
 
   // Photos arrive base64-encoded inside the JSON body (10 x ~1 MB after the phone resizes them).

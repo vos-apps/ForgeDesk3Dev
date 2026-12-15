@@ -357,16 +357,57 @@ async function refreshNow(manual = false) {
 
 /** Re-render only screens that have no inputs (lists, details), and only when nothing is focused. */
 const SOFT_ROUTES = new Set(['', 'pre', 'post', 'shipment', 'shipping', 'me', 'queue', 'asset', 'boxes', 'box']);
-function softRender() {
-  if (state.needLogin || !state.user) return;
+/** True when the screen holds nothing the user is typing or choosing, so it can be redrawn (or reloaded). */
+function screenIsIdle() {
+  if (state.needLogin || !state.user) return false;
   const route = decodeURIComponent((location.hash || '#/').split('/')[1] ?? '');
-  if (!SOFT_ROUTES.has(route)) return;
-  if (document.getElementById('devSheet') || document.querySelector('.overlay')) return;
-  if (/^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName || '')) return;
+  if (!SOFT_ROUTES.has(route)) return false;
+  if (document.getElementById('devSheet') || document.querySelector('.overlay')) return false;
+  if (/^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName || '')) return false;
   const date = document.getElementById('d');
-  if (route === 'shipment' && date && date.value !== date.defaultValue) return;   // an unsaved new ship date
-  render();
+  if (route === 'shipment' && date && date.value !== date.defaultValue) return false;   // an unsaved new ship date
+  return true;
 }
+function softRender() {
+  if (screenIsIdle()) render();
+}
+
+// ---------- new build after a deploy ----------------------------------------------------
+// A phone resumed from the background keeps running the code it loaded, possibly for days. On launch, on return
+// to view and on the 2-minute refresh, ask the server which build it serves. If it is newer, reload when the
+// screen is idle (unsent work is in IndexedDB and survives a reload); otherwise offer a banner to tap.
+// Never Clear-Site-Data: it would erase unsent inspections.
+const buildId = (b) => (b.date || b.commit ? [b.date, b.tag, b.commit].join('|') : '');   // same rule as server/build.js
+const MY_BUILD = buildId(BUILD);
+let newBuild = '';   // the server's build, once it differs from ours
+
+async function checkForUpdate() {
+  if (!MY_BUILD || !navigator.onLine) return;   // run from source: nothing to compare
+  try {
+    const res = await fetch('/healthz', { cache: 'no-store', credentials: 'same-origin' });
+    const { build } = await res.json();
+    if (!build || build === MY_BUILD) return;
+    newBuild = build;
+  } catch {
+    return;
+  }
+  // Fetch the new service worker too, so the reload is served fresh rather than from the old shell cache.
+  try { await (await navigator.serviceWorker?.getRegistration())?.update(); } catch { /* reload still goes network-first */ }
+  // Reload at most once per build per session: if the reload still came up old (weak signal fell back to the
+  // cache), leave it to the banner instead of reloading in a loop.
+  let tried = null;
+  try { tried = sessionStorage.getItem('reloadedFor'); } catch { /* private mode */ }
+  if (tried !== newBuild && screenIsIdle()) {
+    try { sessionStorage.setItem('reloadedFor', newBuild); } catch { /* private mode */ }
+    location.reload();
+    return;
+  }
+  updateBanner();
+}
+
+document.addEventListener('click', (e) => {
+  if (e.target.closest('[data-reload]')) { e.preventDefault(); location.reload(); }
+});
 
 const pendingCount = () => state.outbox.filter((r) => r.status !== 'failed').length;
 const failedCount = () => state.outbox.filter((r) => r.status === 'failed').length;
@@ -432,6 +473,7 @@ function tabs(active) {
 
 function statusBannerInner() {
   const bits = [];
+  if (newBuild) bits.push(`<div class="banner ok"><div class="grow">Update available.</div><button data-reload>Tap to reload</button></div>`);
   if (!state.online) bits.push(`<div class="banner warn">${icon('alert')}<div class="grow">You’re offline. Keep working; everything sends when you’re back in range.</div></div>`);
   const p = pendingCount(), f = failedCount();
   if (p) bits.push(`<div class="banner warn"><div class="grow">${p} waiting to send.</div><button data-go="#/me">View</button></div>`);
@@ -1795,9 +1837,9 @@ async function logout() {
 
 window.addEventListener('online', () => { state.online = true; updateBanner(); refreshNow(); });
 window.addEventListener('offline', () => { state.online = false; updateBanner(); });
-document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && state.user && !state.needLogin) refreshNow(); });
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && state.user && !state.needLogin) { refreshNow(); checkForUpdate(); } });
 // Keep lists fresh while the app sits open (shipments change in the office all day).
-setInterval(() => { if (document.visibilityState === 'visible' && state.user && !state.needLogin && navigator.onLine) refreshNow(); }, 120000);
+setInterval(() => { if (document.visibilityState === 'visible' && state.user && !state.needLogin && navigator.onLine) { refreshNow(); checkForUpdate(); } }, 120000);
 
 (async function boot() {
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
@@ -1807,6 +1849,7 @@ setInterval(() => { if (document.visibilityState === 'visible' && state.user && 
     render();
     flush();
     refreshNow();
+    checkForUpdate();
     return;
   }
   try { await refresh(); } catch (e) { if (!(e instanceof ApiError)) console.error(e); }
