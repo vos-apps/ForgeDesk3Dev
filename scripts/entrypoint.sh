@@ -47,6 +47,9 @@ fi
 # php-fpm) does this — the `queue` container overrides CMD to `queue:work`
 # and must not also run this loop, or every scheduled job would fire twice.
 if [ "$1" = "php-fpm" ]; then
+    # Drop withoutOverlapping() locks left by runs the last container stop killed
+    # mid-way; nothing can still be holding them, since this container just started.
+    php artisan schedule:clear-cache || true
     echo "Starting scheduler loop (php artisan schedule:run every 60s)..."
     ( while true; do
         php artisan schedule:run >> /dev/stdout 2>&1 || true
