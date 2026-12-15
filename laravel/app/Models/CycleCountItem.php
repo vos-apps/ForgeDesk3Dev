@@ -245,7 +245,7 @@ class CycleCountItem extends Model
             $product = $this->product;
             $quantityBefore = $product->quantity_on_hand;
 
-            $primaryLocation = $product->inventoryLocations()
+            $primaryLocation = $product->inventoryLocations()->loose()
                 ->orderBy('is_primary', 'desc')
                 ->orderBy('id', 'asc')
                 ->first();

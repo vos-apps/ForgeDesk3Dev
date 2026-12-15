@@ -25,7 +25,7 @@ class InventoryDeductor
             return;
         }
 
-        $bin = InventoryLocation::where('product_id', $product->id)->orderBy('is_primary', 'desc')->orderBy('id')->lockForUpdate()->first()
+        $bin = InventoryLocation::where('product_id', $product->id)->loose()->orderBy('is_primary', 'desc')->orderBy('id')->lockForUpdate()->first()
             ?? new InventoryLocation([
                 'product_id' => $product->id,
                 'storage_location_id' => StorageLocation::defaultLocation()->id,

@@ -81,8 +81,8 @@
                 <div class="pm-strip" id="locationStatsCards">
                   <div class="pm-stat"><span class="n" id="statTotalLocations">-</span><span class="l">Locations</span></div>
                   <div class="pm-stat"><span class="n" id="statTotalQuantity">-</span><span class="l">Quantity</span></div>
-                  <div class="pm-stat"><span class="n" id="statTotalCommitted">-</span><span class="l">Committed</span></div>
-                  <div class="pm-stat"><span class="n text-success" id="statTotalAvailable">-</span><span class="l">Available</span></div>
+                  <div class="pm-stat" title="Held by open job reservations, across all locations"><span class="n" id="statTotalCommitted">-</span><span class="l">Committed</span></div>
+                  <div class="pm-stat" title="Quantity less what open job reservations hold"><span class="n text-success" id="statTotalAvailable">-</span><span class="l">Available</span></div>
                 </div>
 
                 <!-- Add/Edit Location Form (Hidden by default) -->
@@ -109,10 +109,6 @@
                         <div class="col-md-3">
                           <label class="form-label required">Quantity</label>
                           <input type="number" class="form-control" id="locationQuantity" name="quantity" min="0" required>
-                        </div>
-                        <div class="col-md-3">
-                          <label class="form-label">Committed</label>
-                          <input type="number" class="form-control" id="locationCommitted" name="quantity_committed" min="0" value="0">
                         </div>
                       </div>
                       <div class="row mb-3">
@@ -145,8 +141,6 @@
                         <tr>
                           <th>Location</th>
                           <th class="text-end">Quantity</th>
-                          <th class="text-end">Committed</th>
-                          <th class="text-end">Available</th>
                           <th>Distribution</th>
                           <th>Status</th>
                           <th class="w-1"></th>
@@ -154,7 +148,7 @@
                       </thead>
                       <tbody id="locationsTableBody">
                         <tr>
-                          <td colspan="7" class="text-center text-muted py-5">
+                          <td colspan="5" class="text-center text-muted py-5">
                             <i class="ti ti-map-pin" style="font-size: 2rem;"></i>
                             <p class="mb-0">No locations added yet</p>
                             <button class="btn btn-sm btn-primary mt-2" onclick="showAddLocationForm()">Add First Location</button>
@@ -631,10 +625,16 @@
     let unitOfMeasures = [];
     let suppliers = [];
 
+    /** Committed eaches from open reservations, live: on hand less available (the stored column can lag). */
+    function committedEachesOf(product) {
+      return Math.round(((Number(product.quantity_on_hand) || 0) - (Number(product.quantity_available) || 0)) * 10) / 10;
+    }
+
     function formatCommittedDisplay(product, linkable = true) {
-      const committedEaches = Math.round(((product.quantity_on_hand || 0) - (product.quantity_available || 0)) * 10) / 10;
-      const committedPacks = product.quantity_committed_packs || committedEaches;
+      const committedEaches = committedEachesOf(product);
       const packSize = product.pack_size || 1;
+      // Packs needed to cover the committed eaches (rounded up), as the inventory list computes them.
+      const committedPacks = product.quantity_committed_packs ?? Math.ceil(committedEaches / packSize);
       const hasPackSize = packSize > 1;
       const countingUnit = product.counting_unit || 'EA';
 
@@ -695,7 +695,7 @@
         // Calculate available packs: on-hand full packs minus committed packs needed
         // Use nullish coalescing (??) to properly handle 0 values
         const onHandPacks = product.quantity_on_hand_packs ?? Math.floor((product.quantity_on_hand || 0) / packSize);
-        const committedPacks = product.quantity_committed_packs ?? Math.ceil((product.quantity_committed || 0) / packSize);
+        const committedPacks = product.quantity_committed_packs ?? Math.ceil(committedEachesOf(product) / packSize);
         const availablePacks = product.quantity_available_packs ?? Math.max(0, onHandPacks - committedPacks);
         const packLabel = availablePacks === 1 ? 'pack' : 'packs';
         const title = `${availableEaches.toLocaleString()} eaches available (${onHandPacks} on hand - ${committedPacks} committed)`;
@@ -810,7 +810,7 @@
                 <div class="card-body py-2 px-3">
                   <div class="subheader">Committed</div>
                   <div class="h3 mb-0">${formatCommittedDisplay(product, false)}</div>
-                  ${product.pack_size > 1 ? `<div class="text-muted small">${(product.quantity_committed ?? 0).toLocaleString()} ea</div>` : ''}
+                  ${product.pack_size > 1 ? `<div class="text-muted small">${committedEachesOf(product).toLocaleString()} ea</div>` : ''}
                 </div>
               </div>
             </div>
@@ -1727,7 +1727,7 @@
       if (currentProductLocations.length === 0) {
         tbody.innerHTML = `
           <tr>
-            <td colspan="7" class="text-center text-muted py-5">
+            <td colspan="5" class="text-center text-muted py-5">
               <i class="ti ti-map-pin" style="font-size: 2rem;"></i>
               <p class="mb-0">No locations added yet</p>
               <button class="btn btn-sm btn-primary mt-2" onclick="showAddLocationForm()">Add First Location</button>
@@ -1742,26 +1742,40 @@
           ? '<span class="badge text-bg-primary ms-1">Primary</span>'
           : '';
 
-        const availableClass = location.quantity_available <= 0 ? 'text-danger' : 'text-success';
+        // Share of the product's stock in this bin (bins below zero count as none).
+        const total = currentProductLocations.reduce((sum, l) => sum + Math.max(0, parseFloat(l.quantity) || 0), 0);
+        const percentage = total > 0 ? Math.round(Math.max(0, parseFloat(location.quantity) || 0) / total * 1000) / 10 : 0;
 
         const locationDisplay = location.storage_location
-          ? location.storage_location.full_path || location.storage_location.name
+          ? escapeHtml(location.storage_location.full_path || location.storage_location.name)
           : '<span class="text-muted fst-italic">Unknown location</span>';
+
+        // Stock packed in a box kept at this location: name the box and link to it.
+        const box = location.box_label;
+        const boxBadge = box
+          ? ` <a href="/box-labels/${box.id}" class="badge bg-azure-lt text-decoration-none ms-1" title="Packed in this box: edit the box to change it"><i class="ti ti-box me-1"></i>${escapeHtml(box.box_number)}${box.name ? ' · ' + escapeHtml(box.name) : ''}</a>`
+          : '';
+        const rowActions = box
+          ? `<a class="btn btn-sm btn-ghost-secondary" href="/box-labels/${box.id}" title="Open the box to change what it holds"><i class="ti ti-box me-1"></i>Box</a>`
+          : `<button class="btn btn-sm btn-icon btn-ghost-primary" onclick="editLocation(${location.id})" title="Edit" data-permission="inventory.edit">
+                <i class="ti ti-edit"></i>
+              </button>
+              <button class="btn btn-sm btn-icon btn-ghost-danger" onclick="deleteLocation(${location.id})" title="Delete" data-permission="inventory.delete">
+                <i class="ti ti-trash"></i>
+              </button>`;
 
         return `
           <tr>
             <td>
-              <strong>${locationDisplay}</strong>${primaryBadge}
+              <strong>${locationDisplay}</strong>${primaryBadge}${boxBadge}
               ${location.notes ? `<br><small class="text-muted">${escapeHtml(location.notes)}</small>` : ''}
             </td>
-            <td class="text-end">${location.quantity.toLocaleString()}</td>
-            <td class="text-end">${location.quantity_committed.toLocaleString()}</td>
-            <td class="text-end ${availableClass}"><strong>${location.quantity_available.toLocaleString()}</strong></td>
+            <td class="text-end"><strong>${Number(location.quantity).toLocaleString()}</strong></td>
             <td>
               <div class="progress" style="height: 20px;">
-                <div class="progress-bar" role="progressbar" style="width: ${location.percentage || 0}%;"
-                     aria-valuenow="${location.percentage || 0}" aria-valuemin="0" aria-valuemax="100">
-                  ${location.percentage || 0}%
+                <div class="progress-bar" role="progressbar" style="width: ${percentage}%;"
+                     aria-valuenow="${percentage}" aria-valuemin="0" aria-valuemax="100">
+                  ${percentage}%
                 </div>
               </div>
             </td>
@@ -1769,12 +1783,7 @@
               ${location.quantity > 0 ? '<span class="badge text-bg-success">Active</span>' : '<span class="badge text-bg-secondary">Empty</span>'}
             </td>
             <td class="table-actions">
-              <button class="btn btn-sm btn-icon btn-ghost-primary" onclick="editLocation(${location.id})" title="Edit" data-permission="inventory.edit">
-                <i class="ti ti-edit"></i>
-              </button>
-              <button class="btn btn-sm btn-icon btn-ghost-danger" onclick="deleteLocation(${location.id})" title="Delete" data-permission="inventory.delete">
-                <i class="ti ti-trash"></i>
-              </button>
+              ${rowActions}
             </td>
           </tr>
         `;
@@ -1820,7 +1829,6 @@
       slInputEdit.dataset.picked = slPath;
 
       document.getElementById('locationQuantity').value = location.quantity;
-      document.getElementById('locationCommitted').value = location.quantity_committed;
       document.getElementById('locationPrimary').checked = location.is_primary;
       document.getElementById('locationNotes').value = location.notes || '';
       document.getElementById('locationFormCard').style.display = 'block';
@@ -1876,7 +1884,6 @@
       const formData = {
         storage_location_id: storageLocationId,
         quantity: parseInt(document.getElementById('locationQuantity').value),
-        quantity_committed: parseInt(document.getElementById('locationCommitted').value),
         is_primary: document.getElementById('locationPrimary').checked,
         notes: document.getElementById('locationNotes').value
       };
@@ -1928,14 +1935,14 @@
       toSelect.innerHTML = '<option value="">Select destination...</option>';
 
       currentProductLocations.forEach(location => {
-        const locationName = location.storage_location
+        const locationName = (location.storage_location
           ? (location.storage_location.full_path || location.storage_location.name)
-          : 'Unknown location';
+          : 'Unknown location') + (location.box_label ? ` (box ${location.box_label.box_number})` : '');
 
-        if (location.quantity_available > 0) {
+        if (location.quantity > 0) {
           const option = document.createElement('option');
           option.value = location.id;
-          option.textContent = `${locationName} (Available: ${location.quantity_available})`;
+          option.textContent = `${locationName} (${Number(location.quantity).toLocaleString()} here)`;
           fromSelect.appendChild(option);
         }
 
@@ -1967,8 +1974,8 @@
       const location = currentProductLocations.find(l => l.id === locationId);
       if (location) {
         document.getElementById('transferFromAvailable').textContent =
-          `Available: ${location.quantity_available}`;
-        document.getElementById('transferQuantity').max = location.quantity_available;
+          `${Number(location.quantity).toLocaleString()} here`;
+        document.getElementById('transferQuantity').max = location.quantity;
       }
     });
 

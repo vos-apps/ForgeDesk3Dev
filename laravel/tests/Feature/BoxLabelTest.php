@@ -37,7 +37,7 @@ class BoxLabelTest extends TestCase
         return Product::create(['sku' => $sku, 'description' => "Desc $sku", 'supplier_id' => Supplier::firstOrCreate(['name' => 'Acme'])->id]);
     }
 
-    public function test_a_box_is_made_from_parts_and_free_text_without_touching_inventory(): void
+    public function test_a_box_is_made_from_parts_and_free_text(): void
     {
         $this->admin();
         $p = $this->product('HNG-1');
@@ -56,8 +56,8 @@ class BoxLabelTest extends TestCase
             ->assertJsonPath('storage_location.code', 'FAB-E-2-4')
             ->assertJsonPath('shipment.shipment_number', $ship->shipment_number);
 
-        $this->assertSame(0, InventoryLocation::count(), 'no stock is placed anywhere');
-        $this->assertSame(0.0, (float) $p->fresh()->quantity_on_hand);
+        // Kept at a storage location, the box stocks its product lines there (BoxStockTest covers the rest).
+        $this->assertSame(12.0, (float) $p->fresh()->quantity_on_hand);
 
         $id = $res->json('id');
         $this->getJson('/api/v1/box-labels?search=shim')->assertJsonPath('data.0.id', $id);
@@ -67,6 +67,7 @@ class BoxLabelTest extends TestCase
         // Neither a location nor a shipment is needed, and an edit replaces the lines.
         $this->putJson("/api/v1/box-labels/$id", ['items' => [['description' => 'Loose screws', 'quantity' => 1.5]]])
             ->assertOk()->assertJsonPath('storage_location', null)->assertJsonPath('shipment', null)->assertJsonCount(1, 'items');
+        $this->assertSame(0.0, (float) $p->fresh()->quantity_on_hand, 'a box with no location holds no stock');
     }
 
     public function test_every_line_needs_a_part_or_a_description(): void
@@ -119,7 +120,9 @@ class BoxLabelTest extends TestCase
 
     public function test_migration_turns_box_locations_into_box_labels_and_keeps_their_stock(): void
     {
+        $boxStock = require database_path('migrations/2026_12_14_000001_stock_boxes_at_their_storage_locations.php');
         $migration = require database_path('migrations/2026_12_08_000001_create_box_labels.php');
+        $boxStock->down();
         $migration->down();
 
         $p = $this->product('OV-1');
@@ -136,6 +139,12 @@ class BoxLabelTest extends TestCase
         $this->assertSame($p->id, $label->items->sole()->product_id);
         $this->assertSame(40.0, $label->items->sole()->quantity);
         $this->assertSame(0, DB::table('storage_locations')->where('type', 'box')->count());
+
+        // Then the box stocking backfill takes that stock over as the box's own, without counting it twice.
+        $boxStock->up();
+        $this->assertSame($label->id, InventoryLocation::sole()->box_label_id);
+        $this->assertSame(40.0, (float) InventoryLocation::sole()->quantity);
+        $this->assertSame(40.0, (float) $p->fresh()->quantity_on_hand);
     }
 
     public function test_quantities_are_eaches_and_pack_items_also_show_packs(): void

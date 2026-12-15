@@ -119,8 +119,8 @@
                       <table class="table table-vcenter table-sm sl-items">
                         <thead><tr>
                           <th>SKU</th><th>Description</th><th id="locColHeader" style="display:none">Location</th>
-                          <th class="text-end">Qty</th><th class="text-end">Committed</th>
-                          <th class="text-end">Available</th><th class="text-end price-only">Value</th><th></th><th></th>
+                          <th class="text-end">Qty</th>
+                          <th class="text-end price-only">Value</th><th></th><th></th>
                         </tr></thead>
                         <tbody id="locationProductsTableBody"></tbody>
                       </table>
@@ -536,7 +536,6 @@
       document.getElementById('detailStats').innerHTML =
         tile('Products', num(st.products_count)) +
         tile('Units', num(st.total_quantity_eaches)) +
-        tile('Available', num(st.total_available_eaches), 'text-success') +
         (canViewPricing() ? tile('Value', money(st.total_value, 0)) : '');
 
       const addr = [['Aisle', location.aisle], ['Bay', location.bay], ['Level', location.level], ['Position', location.position]].filter(a => a[1]);
@@ -556,7 +555,7 @@
       document.getElementById('includeChildrenWrap').style.display = kids.length ? '' : 'none';
       document.getElementById('storedHereLabel').textContent = showSub ? 'Stored here and in child locations' : 'Stored here';
       document.getElementById('locColHeader').style.display = showSub ? '' : 'none';
-      const cols = showSub ? 9 : 8;
+      const cols = showSub ? 7 : 6;
       const tbody = document.getElementById('locationProductsTableBody');
       tbody.innerHTML = `<tr><td colspan="${cols}" class="text-center text-muted">Loading...</td></tr>`;
       try {
@@ -571,7 +570,6 @@
         tbody.innerHTML = items.map(item => {
           const p = item.product;
           const qty = parseFloat(item.quantity || 0);
-          const committed = parseFloat(item.quantity_committed || 0);
           const cost = parseFloat(p?.unit_cost || 0);
           const value = (p?.pack_size > 1 ? qty / p.pack_size : qty) * cost;
           return `<tr>
@@ -579,11 +577,9 @@
             <td class="sl-desc" title="${escapeHtml(p?.description || '')}">${escapeHtml(p?.description || '-')}</td>
             ${showSub ? `<td class="text-nowrap small sl-loc">${item.storage_location_id === id ? '<span class="text-muted">(this location)</span>' : escapeHtml(item.storage_location?.name || '')}</td>` : ''}
             <td class="text-end">${num(qty)}</td>
-            <td class="text-end">${num(committed)}</td>
-            <td class="text-end text-success">${num(qty - committed)}</td>
             <td class="price-only text-end">${money(value)}</td>
-            <td>${item.is_primary ? '<span class="badge bg-primary-lt">Primary</span>' : ''}</td>
-            <td class="text-end"><button type="button" class="btn btn-sm" data-permission="inventory.adjust" ${qty - committed > 0 ? '' : 'disabled'}
+            <td>${item.is_primary ? '<span class="badge bg-primary-lt">Primary</span>' : ''}${item.box_label ? `<a href="/box-labels/${item.box_label.id}" class="badge bg-azure-lt text-decoration-none" title="Packed in this box"><i class="ti ti-box me-1"></i>${escapeHtml(item.box_label.box_number)}</a>` : ''}</td>
+            <td class="text-end"><button type="button" class="btn btn-sm" data-permission="inventory.adjust" ${qty > 0 ? '' : 'disabled'}
                 onclick="openTransfer(${item.id})"><i class="ti ti-arrows-transfer-down me-1"></i>Move</button></td>
           </tr>`;
         }).join('');
@@ -685,13 +681,13 @@
     function openTransfer(inventoryLocationId) {
       const item = currentItems.find(i => i.id === inventoryLocationId);
       if (!item) return;
-      const available = parseFloat(item.quantity || 0) - parseFloat(item.quantity_committed || 0);
+      const available = parseFloat(item.quantity || 0);
       transferSource = { ...item, available };
       document.getElementById('transferForm').reset();
       document.getElementById('transferDestId').value = '';
       document.getElementById('transferProduct').textContent = `${item.product?.sku || ''} — ${item.product?.description || ''}`;
       const from = currentLocations.find(l => l.id === selectedId);
-      document.getElementById('transferFromInfo').textContent = `From ${from?.full_path || from?.name || ''} · ${num(available)} available`;
+      document.getElementById('transferFromInfo').textContent = `From ${from?.full_path || from?.name || ''} · ${num(available)} here`;
       const qty = document.getElementById('transferQty');
       qty.max = available;
       showModal(document.getElementById('transferModal'));

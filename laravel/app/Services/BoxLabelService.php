@@ -14,7 +14,7 @@ use Illuminate\Support\Facades\DB;
 /** Saving, rendering and printing box labels, shared by the web page and the field app's ingest. */
 class BoxLabelService
 {
-    public function __construct(private LabelPrinterClient $printer) {}
+    public function __construct(private LabelPrinterClient $printer, private BoxStock $stock) {}
 
     /**
      * Create or replace a box and its lines. `items` rows carry a product_id or a description (or both), and a quantity.
@@ -46,7 +46,19 @@ class BoxLabelService
                 ]);
             }
 
+            // A box kept at a storage location stocks its products there (see BoxStock).
+            $this->stock->sync($box, $user?->id);
+
             return $box->load(['items.product', 'storageLocation', 'shipment']);
+        });
+    }
+
+    /** Delete a box; the stock it held at its storage location goes with it, recorded as adjustments. */
+    public function delete(BoxLabel $box, ?User $user = null): void
+    {
+        DB::transaction(function () use ($box, $user) {
+            $box->delete();
+            $this->stock->sync($box, $user?->id);
         });
     }
 

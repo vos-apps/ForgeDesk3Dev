@@ -10,7 +10,7 @@
         <div class="col">
           <div class="page-pretitle">Inventory</div>
           <h1 class="page-title">Box Labels</h1>
-          <div class="text-muted small">List what's in a box and print a label. Nothing here moves inventory; a storage location and shipment are optional.</div>
+          <div class="text-muted small">List what's in a box and print a label. A box kept at a storage location adds its parts to inventory there; a box with no location holds no stock. Shipment is optional.</div>
         </div>
         <div class="col-auto ms-auto d-print-none">
           <button class="btn btn-primary" id="newBoxBtn" data-permission-any="inventory.edit,box_labels.manage"><i class="ti ti-plus me-1"></i>New box</button>

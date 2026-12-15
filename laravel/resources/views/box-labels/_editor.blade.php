@@ -1,6 +1,7 @@
 {{--
   Box editor modal, shared by the list and the contents page. Call openBoxEditor(box|null, onSaved).
   Lines are inventory products (searched by SKU/description) or free text; storage location and shipment are optional.
+  With a storage location, the box's product lines are stocked there (App\Services\BoxStock).
 --}}
 <div class="modal modal-blur fade" id="boxEditorModal" tabindex="-1">
   <div class="modal-dialog modal-lg modal-dialog-scrollable">
@@ -11,7 +12,7 @@
           <div class="col-md-6"><label class="form-label">Name <span class="text-muted small">(optional; the box number is used if blank)</span></label>
             <input class="form-control" id="beName" maxlength="255" placeholder="e.g. Hinges + screws, Riverside"></div>
           <div class="col-md-6"><label class="form-label">Notes</label><input class="form-control" id="beNotes" maxlength="5000"></div>
-          <div class="col-md-6 position-relative"><label class="form-label">Stored at <span class="text-muted small">(optional)</span></label>
+          <div class="col-md-6 position-relative"><label class="form-label">Stored at <span class="text-muted small">(optional; parts in the box count as stock here)</span></label>
             <div class="input-group"><input class="form-control" id="beLocSearch" placeholder="Search location name or code" autocomplete="off">
               <button class="btn" type="button" id="beLocClear" title="Clear"><i class="ti ti-x"></i></button></div>
             <div class="list-group position-absolute w-100 shadow-sm d-none" id="beLocResults" style="z-index:1060;max-height:220px;overflow:auto"></div></div>

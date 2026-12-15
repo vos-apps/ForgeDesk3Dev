@@ -355,13 +355,13 @@ class StorageLocationController extends Controller
 
         // Direct inventory by default; the whole subtree when include_children is set
         if ($request->boolean('include_children')) {
-            $items = \App\Models\InventoryLocation::with(['product', 'storageLocation'])
+            $items = \App\Models\InventoryLocation::with(['product', 'storageLocation', 'boxLabel:id,box_number,name,deleted_at'])
                 ->whereIn('storage_location_id', $descendantIds)
                 ->get()
                 ->sortBy(fn ($il) => $il->storageLocation->full_path ?? '')
                 ->values();
         } else {
-            $storageLocation->load('inventoryLocations.product');
+            $storageLocation->load(['inventoryLocations.product', 'inventoryLocations.boxLabel:id,box_number,name,deleted_at']);
             $items = $storageLocation->inventoryLocations;
         }
 

@@ -969,7 +969,7 @@ class BusinessJobController extends Controller
             ]);
 
             // Update product quantity via inventory locations canonical path
-            $location = \App\Models\InventoryLocation::where('product_id', $product->id)
+            $location = \App\Models\InventoryLocation::where('product_id', $product->id)->loose()
                 ->orderBy('is_primary', 'desc')
                 ->orderBy('id', 'asc')
                 ->first();

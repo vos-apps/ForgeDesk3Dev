@@ -18,8 +18,10 @@ class InventoryLocationController extends Controller
     {
         try {
             $locations = $product->inventoryLocations()
-                ->with('storageLocation')
+                ->with(['storageLocation', 'boxLabel:id,box_number,name,deleted_at'])
                 ->orderBy('is_primary', 'desc')
+                ->orderByRaw('box_label_id IS NOT NULL')
+                ->orderBy('id')
                 ->get();
 
             // Ensure all locations have valid data
@@ -53,7 +55,6 @@ class InventoryLocationController extends Controller
         $validated = $request->validate([
             'storage_location_id' => 'required|exists:storage_locations,id',
             'quantity' => 'required|integer|min:0',
-            'quantity_committed' => 'nullable|integer|min:0',
             'is_primary' => 'nullable|boolean',
             'notes' => 'nullable|string',
         ]);
@@ -65,7 +66,7 @@ class InventoryLocationController extends Controller
         }
 
         // Check if location already exists for this product
-        $exists = $product->inventoryLocations()
+        $exists = $product->inventoryLocations()->loose()
             ->where('storage_location_id', $validated['storage_location_id'])
             ->exists();
 
@@ -84,7 +85,7 @@ class InventoryLocationController extends Controller
         $location = $product->inventoryLocations()->create([
             'storage_location_id' => $validated['storage_location_id'],
             'quantity' => $validated['quantity'],
-            'quantity_committed' => $validated['quantity_committed'] ?? 0,
+            'quantity_committed' => 0,
             'is_primary' => $validated['is_primary'] ?? false,
             'notes' => $validated['notes'] ?? null,
         ]);
@@ -96,6 +97,14 @@ class InventoryLocationController extends Controller
         $location->load('storageLocation');
 
         return response()->json($location, 201);
+    }
+
+    /** A box's stock row follows its box: change it by editing the box (adjust and transfer still work on it). */
+    private function inBox(InventoryLocation $location)
+    {
+        $number = $location->boxLabel?->box_number ?? 'a box';
+
+        return response()->json(['message' => "This stock is packed in {$number}. Edit the box to change it."], 422);
     }
 
     private function adjustDenied()
@@ -113,10 +122,13 @@ class InventoryLocationController extends Controller
             return response()->json(['message' => 'Location not found'], 404);
         }
 
+        if ($location->box_label_id) {
+            return $this->inBox($location);
+        }
+
         $validated = $request->validate([
             'storage_location_id' => 'required|exists:storage_locations,id',
             'quantity' => 'required|integer|min:0',
-            'quantity_committed' => 'nullable|integer|min:0',
             'is_primary' => 'nullable|boolean',
             'notes' => 'nullable|string',
         ]);
@@ -128,7 +140,7 @@ class InventoryLocationController extends Controller
 
         // Check if new storage location conflicts with another location
         if ($validated['storage_location_id'] !== $location->storage_location_id) {
-            $exists = $product->inventoryLocations()
+            $exists = $product->inventoryLocations()->loose()
                 ->where('storage_location_id', $validated['storage_location_id'])
                 ->where('id', '!=', $location->id)
                 ->exists();
@@ -167,6 +179,10 @@ class InventoryLocationController extends Controller
         // Verify the location belongs to this product
         if ($location->product_id !== $product->id) {
             return response()->json(['message' => 'Location not found'], 404);
+        }
+
+        if ($location->box_label_id) {
+            return $this->inBox($location);
         }
 
         // Prevent deletion if there's quantity at this location
@@ -214,13 +230,13 @@ class InventoryLocationController extends Controller
             $fromLocation = $locked[$fromLocation->id];
             $toLocation = $locked[$toLocation->id];
 
-            // Check if source location has enough available quantity
-            if ($fromLocation->quantity_available < $validated['quantity']) {
+            // Check the source bin holds enough (commitments are the product's, not a bin's)
+            if ((float) $fromLocation->quantity < $validated['quantity']) {
                 DB::rollBack();
 
                 return response()->json([
-                    'message' => 'Insufficient available quantity at source location',
-                    'errors' => ['quantity' => ['Not enough available inventory']],
+                    'message' => 'Not enough stock at the source location',
+                    'errors' => ['quantity' => ['Not enough stock at the source location']],
                 ], 422);
             }
 
@@ -300,7 +316,7 @@ class InventoryLocationController extends Controller
             DB::beginTransaction();
 
             $dest = InventoryLocation::firstOrCreate(
-                ['product_id' => $product->id, 'storage_location_id' => $validated['to_storage_location_id']],
+                ['product_id' => $product->id, 'storage_location_id' => $validated['to_storage_location_id'], 'box_label_id' => null],
                 ['quantity' => 0, 'quantity_committed' => 0, 'is_primary' => false]
             );
 
@@ -309,12 +325,12 @@ class InventoryLocationController extends Controller
             $source = $locked[$source->id];
             $dest = $locked[$dest->id];
 
-            if ($source->quantity_available < $qty) {
+            if ((float) $source->quantity < $qty) {
                 DB::rollBack();
 
                 return response()->json([
-                    'message' => 'Insufficient available quantity at source location',
-                    'errors' => ['quantity' => ['Not enough available inventory']],
+                    'message' => 'Not enough stock at the source location',
+                    'errors' => ['quantity' => ['Not enough stock at the source location']],
                 ], 422);
             }
 
@@ -435,22 +451,21 @@ class InventoryLocationController extends Controller
     public function statistics(Product $product)
     {
         $locations = $product->inventoryLocations()->with('storageLocation')->get();
+        $total = (float) $locations->sum('quantity');
+        // Committed and available are the product's, from open job reservations: the same figures as its header.
+        $committed = (float) $product->committed_from_reservations;
 
         $stats = [
             'total_locations' => $locations->count(),
-            'total_quantity' => $locations->sum('quantity'),
-            'total_committed' => $locations->sum('quantity_committed'),
-            'total_available' => $locations->sum(function ($loc) {
-                return $loc->quantity - $loc->quantity_committed;
-            }),
+            'total_quantity' => $total,
+            'total_committed' => $committed,
+            'total_available' => $total - $committed,
             'locations' => $locations->map(function ($loc) {
                 return [
                     'id' => $loc->id,
                     'storage_location_id' => $loc->storage_location_id,
                     'storage_location' => $loc->storageLocation,
                     'quantity' => $loc->quantity,
-                    'quantity_committed' => $loc->quantity_committed,
-                    'quantity_available' => $loc->quantity_available,
                     'is_primary' => $loc->is_primary,
                     'percentage' => 0, // Will be calculated below
                 ];

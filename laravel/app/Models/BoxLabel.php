@@ -6,8 +6,10 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\SoftDeletes;
 
 /**
- * A packed box and its printed label. Not an inventory location: listing a part here never moves stock.
- * Where the box is kept and which shipment it goes out on are both optional.
+ * A packed box and its printed label. Kept at a storage location, the box is a second place its products are
+ * stocked: each product line becomes its own inventory location row there (see BoxStock), counted in on-hand
+ * and open to commitments, without being taken from the product's other bins. A box with no storage location
+ * holds no stock. Which shipment it goes out on is optional.
  */
 class BoxLabel extends Model
 {
@@ -25,6 +27,12 @@ class BoxLabel extends Model
     public function storageLocation()
     {
         return $this->belongsTo(StorageLocation::class);
+    }
+
+    /** The box's stock rows, one per product, at the box's storage location. */
+    public function inventoryLocations()
+    {
+        return $this->hasMany(InventoryLocation::class);
     }
 
     public function shipment()

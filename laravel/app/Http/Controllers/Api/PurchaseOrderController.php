@@ -392,7 +392,7 @@ class PurchaseOrderController extends Controller
                 // incrementing quantity_on_hand directly — this self-corrects any
                 // pre-existing drift instead of compounding it.
                 if (! empty($itemData['storage_location_id'])) {
-                    $location = $product->inventoryLocations()
+                    $location = $product->inventoryLocations()->loose()
                         ->where('storage_location_id', $itemData['storage_location_id'])
                         ->first();
 
@@ -409,7 +409,7 @@ class PurchaseOrderController extends Controller
                 } else {
                     // No specific location provided — add to the primary location so the
                     // location table remains the source of truth for quantity_on_hand.
-                    $primaryLocation = $product->inventoryLocations()
+                    $primaryLocation = $product->inventoryLocations()->loose()
                         ->orderBy('is_primary', 'desc')
                         ->orderBy('id', 'asc')
                         ->first();

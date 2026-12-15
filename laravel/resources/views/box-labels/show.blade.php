@@ -97,7 +97,7 @@
     document.getElementById('boxPdf').addEventListener('click', () => window.open(`${API_BASE}/box-labels/${BOX_ID}/pdf`, '_blank'));
     document.getElementById('boxEdit').addEventListener('click', () => currentBox && openBoxEditor(currentBox, renderBox));
     document.getElementById('boxDelete').addEventListener('click', async () => {
-      if (!currentBox || !confirm(`Delete ${currentBox.box_number}? Printed labels will stop opening it.`)) return;
+      if (!currentBox || !confirm(`Delete ${currentBox.box_number}? Printed labels will stop opening it.${currentBox.storage_location ? ' The stock it holds at ' + (currentBox.storage_location.code || currentBox.storage_location.name) + ' comes out of inventory.' : ''}`)) return;
       try {
         await authenticatedFetch(`/box-labels/${BOX_ID}`, { method: 'DELETE' });
         location.href = '/box-labels';

@@ -8,7 +8,7 @@ use App\Models\LabelPrinter;
 use App\Services\BoxLabelService;
 use Illuminate\Http\Request;
 
-/** Box labels: parts packed in a box, printed with a QR to the contents page. No inventory is moved. */
+/** Box labels: parts packed in a box, printed with a QR to the contents page. A box at a storage location stocks its products there (BoxStock). */
 class BoxLabelController extends Controller
 {
     public function __construct(private BoxLabelService $boxes) {}
@@ -53,12 +53,12 @@ class BoxLabelController extends Controller
 
     public function update(Request $request, int $id)
     {
-        return $this->payload($this->boxes->save(BoxLabel::findOrFail($id), $this->validated($request)));
+        return $this->payload($this->boxes->save(BoxLabel::findOrFail($id), $this->validated($request), $request->user()));
     }
 
-    public function destroy(int $id)
+    public function destroy(Request $request, int $id)
     {
-        BoxLabel::findOrFail($id)->delete();
+        $this->boxes->delete(BoxLabel::findOrFail($id), $request->user());
 
         return response()->json(['deleted' => true]);
     }
