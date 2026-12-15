@@ -10,5 +10,20 @@
       "Bash(gunzip -c /tmp/fd-restore)",
       "Bash(echo \"=== load exit: $? ; table count ===\")"
     ]
+  },
+  "hooks": {
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/run-tests.sh",
+            "asyncRewake": true,
+            "timeout": 900,
+            "statusMessage": "Running the test suite in the background"
+          }
+        ]
+      }
+    ]
   }
 }
