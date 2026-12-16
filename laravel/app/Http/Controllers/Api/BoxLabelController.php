@@ -24,6 +24,9 @@ class BoxLabelController extends Controller
         if ($request->filled('storage_location_id')) {
             $q->where('storage_location_id', (int) $request->storage_location_id);
         }
+        if ($request->boolean('missing')) {
+            $q->whereNotNull('missing_at')->with('missingSession:id,session_number');
+        }
         if ($request->filled('search')) {
             $term = '%'.mb_strtolower(trim($request->search)).'%';
             $q->where(fn ($w) => $w->whereRaw('LOWER(box_number) LIKE ?', [$term])
@@ -32,7 +35,8 @@ class BoxLabelController extends Controller
                     ->orWhereHas('product', fn ($p) => $p->whereRaw('LOWER(sku) LIKE ?', [$term])->orWhereRaw('LOWER(description) LIKE ?', [$term]))));
         }
 
-        return $q->paginate(min((int) $request->get('per_page', 50), 200))->through(fn (BoxLabel $b) => $b->only(['id', 'box_number', 'name', 'items_count', 'created_at', 'last_printed_at', 'source']) + [
+        return $q->paginate(min((int) $request->get('per_page', 50), 200))->through(fn (BoxLabel $b) => $b->only(['id', 'box_number', 'name', 'items_count', 'created_at', 'last_printed_at', 'source', 'missing_at']) + [
+            'missing_session' => $b->relationLoaded('missingSession') ? $b->missingSession?->session_number : null,
             'storage_location' => $b->storageLocation ? ['id' => $b->storageLocation->id, 'name' => $b->storageLocation->name, 'code' => $b->storageLocation->code] : null,
             'shipment' => $b->shipment?->only(['id', 'shipment_number', 'status']),
             'creator' => $b->creator?->only(['id', 'name']),
@@ -61,6 +65,26 @@ class BoxLabelController extends Controller
         $this->boxes->delete(BoxLabel::findOrFail($id), $request->user());
 
         return response()->json(['deleted' => true]);
+    }
+
+    /** A missing box has turned up where it should be, or at another storage location. */
+    public function found(Request $request, int $id)
+    {
+        $box = BoxLabel::findOrFail($id);
+        $to = $request->validate(['storage_location_id' => 'nullable|integer|exists:storage_locations,id'])['storage_location_id'] ?? null;
+        $to ? $this->boxes->move($box, (int) $to, $request->user()) : $this->boxes->found($box);
+
+        return $this->payload($box);
+    }
+
+    /** Give up on a missing box: its stock comes out of inventory. */
+    public function writeOff(Request $request, int $id)
+    {
+        $box = BoxLabel::findOrFail($id);
+        abort_unless($box->missing_at, 422, "{$box->box_number} isn't marked missing.");
+        $this->boxes->writeOff($box, $request->user());
+
+        return $this->payload($box);
     }
 
     public function pdf(Request $request, int $id)
@@ -98,7 +122,7 @@ class BoxLabelController extends Controller
         $loc = $box->storageLocation;
         $ship = $box->shipment;
 
-        return $box->only(['id', 'box_number', 'name', 'notes', 'source', 'storage_location_id', 'shipment_id', 'created_at', 'updated_at', 'last_printed_at']) + [
+        return $box->only(['id', 'box_number', 'name', 'notes', 'source', 'storage_location_id', 'shipment_id', 'created_at', 'updated_at', 'last_printed_at', 'missing_at']) + [
             'creator' => $box->creator?->only(['id', 'name']),
             'storage_location' => $loc ? ['id' => $loc->id, 'name' => $loc->name, 'code' => $loc->code, 'full_path' => $loc->full_path] : null,
             'shipment' => $ship ? $ship->only(['id', 'shipment_number', 'status', 'destination']) + ['ship_date' => $ship->ship_date?->format('Y-m-d')] : null,

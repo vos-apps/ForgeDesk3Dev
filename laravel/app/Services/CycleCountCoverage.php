@@ -73,6 +73,7 @@ class CycleCountCoverage
             ->join('cycle_count_sessions as s', 's.id', '=', 'i.session_id')
             ->leftJoin('users as u', 'u.id', '=', 'i.counted_by')
             ->whereNotNull('i.counted_quantity')->whereNotNull('i.counted_at')
+            ->where(fn ($q) => $q->whereNull('i.box_result')->orWhere('i.box_result', '!=', 'missing'))   // nobody saw a missing box
             ->where('s.status', '!=', 'cancelled')->whereNull('s.deleted_at')
             ->orderByDesc('i.counted_at')->orderByDesc('i.id');
     }

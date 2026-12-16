@@ -3,9 +3,12 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Models\BoxLabel;
 use App\Models\CycleCountItem;
 use App\Models\CycleCountSession;
+use App\Models\InventoryLocation;
 use App\Models\Product;
+use App\Services\BoxLabelService;
 use App\Support\Search;
 use Barryvdh\DomPDF\Facade\Pdf;
 use Illuminate\Http\Request;
@@ -86,10 +89,9 @@ class CycleCountController extends Controller
             'category',
             'assignedUser',
             'reviewer',
-            'items.product',
-            'items.location.storageLocation',
-            'items.counter',
+            'items',
         ]);
+        $this->withBins($cycleCountSession->items);
 
         return response()->json($cycleCountSession);
     }
@@ -181,70 +183,18 @@ class CycleCountController extends Controller
                 ], 422);
             }
 
-            // Create cycle count items
+            // One line per product and bin: its bins in the chosen storage locations (with their sublocations), or
+            // all of them. A product with no bins at all gets a product-level line, so it still gets counted.
             foreach ($products as $product) {
-                // Initialize location variable
-                $location = null;
+                $bins = $product->inventoryLocations()
+                    ->when(count($allStorageLocationIds) > 0, fn ($q) => $q->whereIn('storage_location_id', $allStorageLocationIds))
+                    ->get();
 
-                // Get system quantity (in eaches from database)
-                if (count($allStorageLocationIds) > 0) {
-                    // Count products in each selected storage location (including descendants)
-                    $inventoryLocations = $product->inventoryLocations()
-                        ->whereIn('storage_location_id', $allStorageLocationIds)
-                        ->get();
-
-                    foreach ($inventoryLocations as $invLoc) {
-                        $systemQtyEaches = $invLoc->quantity ?? 0;
-
-                        // Convert to packs if product has pack_size > 1
-                        $systemQtyForCount = $this->systemQuantityFor($product, $systemQtyEaches);
-
-                        $session->items()->create([
-                            'product_id' => $product->id,
-                            'location_id' => $invLoc->id,
-                            'system_quantity' => $systemQtyForCount,
-                            'counted_quantity' => null,
-                            'variance' => 0,
-                            'variance_status' => 'pending',
-                        ]);
-                    }
-                } else {
-                    // No storage location filter: still count per-location where the
-                    // product has inventory locations, so the guided count can show
-                    // and sort by storage location.
-                    $inventoryLocations = $product->inventoryLocations()->get();
-
-                    if ($inventoryLocations->count() > 0) {
-                        foreach ($inventoryLocations as $invLoc) {
-                            $systemQtyEaches = $invLoc->quantity ?? 0;
-
-                            $systemQtyForCount = $this->systemQuantityFor($product, $systemQtyEaches);
-
-                            $session->items()->create([
-                                'product_id' => $product->id,
-                                'location_id' => $invLoc->id,
-                                'system_quantity' => $systemQtyForCount,
-                                'counted_quantity' => null,
-                                'variance' => 0,
-                                'variance_status' => 'pending',
-                            ]);
-                        }
-                    } else {
-                        // Product has no inventory locations at all — fall back to a
-                        // product-level aggregate item so it still gets counted.
-                        $systemQtyEaches = $product->quantity_on_hand ?? 0;
-
-                        $systemQtyForCount = $this->systemQuantityFor($product, $systemQtyEaches);
-
-                        $session->items()->create([
-                            'product_id' => $product->id,
-                            'location_id' => null,
-                            'system_quantity' => $systemQtyForCount,
-                            'counted_quantity' => null,
-                            'variance' => 0,
-                            'variance_status' => 'pending',
-                        ]);
-                    }
+                foreach ($bins as $bin) {
+                    $this->addLine($session, $product, $bin);
+                }
+                if ($bins->isEmpty() && count($allStorageLocationIds) === 0) {
+                    $this->addLine($session, $product, null);
                 }
             }
 
@@ -278,15 +228,126 @@ class CycleCountController extends Controller
     }
 
     /**
-     * Expected count for a cycle count item. Stock quantities are tenths-precision decimals
-     * (numeric(12,1), so "14.0" comes back as a string), but cycle_count_items stores whole units:
-     * whole packs for pack products, otherwise eaches rounded to the nearest unit.
+     * Add a line to a session. Stock quantities are tenths-precision decimals (numeric(12,1), so "14.0" comes back as
+     * a string), but lines hold whole units: see CycleCountItem::inCountingUnits.
      */
-    private function systemQuantityFor(Product $product, $eaches): int
+    private function addLine(CycleCountSession $session, Product $product, ?InventoryLocation $bin): CycleCountItem
     {
-        $eaches = (float) ($eaches ?? 0);
+        $item = new CycleCountItem([
+            'session_id' => $session->id, 'product_id' => $product->id, 'location_id' => $bin?->id, 'box_label_id' => $bin?->box_label_id,
+            'variance' => 0, 'variance_status' => 'pending',
+        ]);
+        $item->setRelation('product', $product);
+        $item->system_quantity = $item->inCountingUnits($bin ? $bin->quantity : $product->quantity_on_hand);
+        $item->save();
 
-        return $product->hasPackSize() ? (int) $product->eachesToFullPacks($eaches) : (int) round($eaches);
+        return $item;
+    }
+
+    private const ITEM_RELATIONS = ['product', 'location.storageLocation', 'counter', 'boxLabel:id,box_number,name,missing_at,deleted_at'];
+
+    /** Lines as the count screens use them: where their stock is now, and bin_gone when it no longer exists. */
+    private function withBins($items)
+    {
+        return $items->load(self::ITEM_RELATIONS)->each(function (CycleCountItem $item) {
+            $item->setRelation('location', $item->liveBin());
+            $item->setAttribute('bin_gone', $item->binGone());
+        });
+    }
+
+    /** The session, if it can still be counted; otherwise a 422. */
+    private function openSession($id): CycleCountSession
+    {
+        $session = CycleCountSession::findOrFail($id);
+        abort_unless(in_array($session->status, ['planned', 'in_progress']), 422, 'Session must be planned or in progress to record counts');
+
+        return $session;
+    }
+
+    /**
+     * What a scanned box label (its QR link, or the box number typed in) is, and its lines in this session.
+     */
+    public function scanBox(Request $request, $id)
+    {
+        $session = $this->openSession($id);
+        $code = trim($request->validate(['code' => 'required|string|max:500'])['code']);
+
+        $box = match (true) {
+            (bool) preg_match('#/box-labels/(\d{1,18})(?:[/?\#]|$)#', $code, $m) => BoxLabel::find((int) $m[1]),
+            (bool) preg_match('/^(?:BOX-?)?(\d{1,9})$/i', $code, $m) => BoxLabel::where('box_number', sprintf('BOX-%05d', $m[1]))->first(),
+            default => null,
+        };
+        if (! $box) {
+            return response()->json(['message' => $m ? 'That box label has been deleted or never existed.' : 'That isn\'t a box label.'], 404);
+        }
+
+        return response()->json($this->boxPayload($session, $box));
+    }
+
+    private function boxPayload(CycleCountSession $session, BoxLabel $box): array
+    {
+        $box->load(['storageLocation', 'items']);
+
+        return [
+            'box' => $box->only(['id', 'box_number', 'name', 'missing_at', 'storage_location_id']) + [
+                'location_name' => $box->storageLocation?->name,
+                'has_parts' => $box->items->contains(fn ($i) => $i->product_id && $i->quantity > 0),
+            ],
+            'items' => $this->withBins($session->items()->where('box_label_id', $box->id)->get()),
+        ];
+    }
+
+    /**
+     * Settle a whole box at once: "sealed" confirms it unopened, with what its label says; "missing" says it isn't
+     * where it should be (once approved, its stock is held and the box flagged).
+     */
+    public function recordBox(Request $request, $id, $boxId)
+    {
+        $session = $this->openSession($id);
+        $box = BoxLabel::findOrFail($boxId);
+        $data = $request->validate(['result' => 'required|in:sealed,missing', 'notes' => 'nullable|string']);
+
+        DB::transaction(function () use ($session, $box, $data) {
+            if ($data['result'] === 'sealed') {
+                app(BoxLabelService::class)->found($box);
+            }
+            $lines = $session->items()->where('box_label_id', $box->id)->get()->reject->binGone();
+            abort_if($lines->isEmpty(), 422, "{$box->box_number} has no stock to count in this session.");
+            if ($session->status === 'planned') {
+                $session->start();
+            }
+            foreach ($lines as $line) {
+                $line->recordCount($data['result'] === 'missing' ? 0 : null, auth()->id(), $data['notes'] ?? null, $data['result']);
+            }
+        });
+
+        return response()->json(['message' => $data['result'] === 'sealed' ? "{$box->box_number} confirmed sealed" : "{$box->box_number} reported missing"]
+            + $this->boxPayload($session, $box->fresh()));
+    }
+
+    /**
+     * A box turned up at a storage location: move it there if the system has it elsewhere (or nowhere), and make sure
+     * this session counts it. Moving one needs the same permission as editing it.
+     */
+    public function placeBox(Request $request, $id, $boxId, BoxLabelService $boxes)
+    {
+        $session = $this->openSession($id);
+        $box = BoxLabel::findOrFail($boxId);
+        $to = (int) $request->validate(['storage_location_id' => 'required|integer|exists:storage_locations,id'])['storage_location_id'];
+        $moving = (int) $box->storage_location_id !== $to;
+        abort_if($moving && ! $request->user()->hasAnyPermission(['inventory.edit', 'box_labels.manage']), 403, 'You don\'t have permission to move boxes. Ask someone who can edit box labels.');
+
+        DB::transaction(function () use ($session, $box, $to, $moving, $boxes, $request) {
+            if ($moving) {
+                $boxes->move($box, $to, $request->user());
+            }
+            $have = $session->items()->where('box_label_id', $box->id)->pluck('product_id')->all();
+            foreach (InventoryLocation::where('box_label_id', $box->id)->whereNotIn('product_id', $have)->with('product')->get()->filter->product as $bin) {
+                $this->addLine($session, $bin->product, $bin);
+            }
+        });
+
+        return response()->json(['message' => $moving ? "{$box->box_number} moved" : "{$box->box_number} added to this count"] + $this->boxPayload($session, $box->fresh()));
     }
 
     /**
@@ -345,21 +406,29 @@ class CycleCountController extends Controller
             ], 422);
         }
 
+        if ($item->binGone()) {
+            return response()->json([
+                'message' => $item->boxLabel
+                    ? "{$item->boxLabel->box_number} no longer holds this part at a storage location, so there is nothing to count."
+                    : 'This product is no longer stocked at this location, so there is nothing to count.',
+            ], 422);
+        }
+
         // Start session if not already started
         if ($cycleCountSession->status === 'planned') {
             $cycleCountSession->start();
         }
 
-        // Record the count
-        $item->recordCount(
-            $request->counted_quantity,
-            auth()->id(),
-            $request->notes
-        );
+        DB::transaction(function () use ($item, $request) {
+            if ($item->box_label_id) {
+                app(BoxLabelService::class)->found($item->boxLabel);   // its contents are being counted
+            }
+            $item->recordCount((int) $request->counted_quantity, auth()->id(), $request->notes);
+        });
 
         return response()->json([
             'message' => 'Count recorded successfully',
-            'item' => $item->load(['product', 'location']),
+            'item' => $this->withBins(CycleCountItem::whereKey($item->id)->get())->first(),
         ]);
     }
 
@@ -412,8 +481,9 @@ class CycleCountController extends Controller
                 'items' => $adjustedItems,
             ]);
 
-        } catch (\Exception $e) {
+        } catch (\Throwable $e) {
             DB::rollBack();
+            report($e);
 
             return response()->json([
                 'message' => 'Error approving variances',
@@ -435,9 +505,12 @@ class CycleCountController extends Controller
             ], 422);
         }
 
-        // Check if all items have been counted
+        // Every line must be counted, except ones whose stock has since been removed (a deleted box, say)
         $uncounted = $cycleCountSession->items()
             ->whereNull('counted_quantity')
+            ->with('location')
+            ->get()
+            ->reject->binGone()
             ->count();
 
         if ($uncounted > 0) {
@@ -495,7 +568,7 @@ class CycleCountController extends Controller
         $cycleCountSession = CycleCountSession::findOrFail($id);
 
         $items = $cycleCountSession->items()
-            ->with(['product', 'location', 'counter'])
+            ->with(['product', 'location.storageLocation', 'boxLabel:id,box_number,name,missing_at,deleted_at', 'counter'])
             ->where('variance', '!=', 0)
             ->orderBy('variance', 'desc')
             ->get();
@@ -641,6 +714,7 @@ class CycleCountController extends Controller
             'reviewer',
             'items.product',
             'items.location.storageLocation',
+            'items.boxLabel',
             'items.counter',
         ])->findOrFail($id);
 

@@ -58,7 +58,7 @@
       const d = await authenticatedFetch(`/box-labels?${p}`);
       const rows = d.data || [];
       tb.innerHTML = rows.length ? rows.map(b => `<tr>
-          <td><a href="/box-labels/${b.id}"><strong>${escapeHtml(b.box_number)}</strong></a>${b.name ? `<div class="text-muted small">${escapeHtml(b.name)}</div>` : ''}</td>
+          <td><a href="/box-labels/${b.id}"><strong>${escapeHtml(b.box_number)}</strong></a>${b.missing_at ? ' <span class="badge bg-danger-lt">Missing</span>' : ''}${b.name ? `<div class="text-muted small">${escapeHtml(b.name)}</div>` : ''}</td>
           <td>${b.items_count}</td>
           <td>${b.storage_location ? escapeHtml(b.storage_location.code || b.storage_location.name) : '<span class="text-muted">—</span>'}</td>
           <td>${b.shipment ? `<a href="/shipments/${b.shipment.id}">${escapeHtml(b.shipment.shipment_number)}</a>` : '<span class="text-muted">—</span>'}</td>

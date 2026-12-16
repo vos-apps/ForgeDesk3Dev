@@ -71,6 +71,7 @@
     const row = (k, v) => `<div class="mb-2"><div class="text-muted small">${k}</div><div>${v}</div></div>`;
     const loc = b.storage_location;
     document.getElementById('boxDetails').innerHTML = [
+      b.missing_at ? `<div class="alert alert-danger">Missing since ${escapeHtml(new Date(b.missing_at).toLocaleDateString())}. Its parts still count as on hand. If you've found it, set where it's stored, or mark it found on <a href="/cycle-counting">Cycle Counting</a>.</div>` : '',
       row('Stored at', loc ? `<a href="/storage-locations?location=${loc.id}">${escapeHtml(loc.code || loc.name)}</a><div class="small text-muted">${escapeHtml(loc.full_path || '')}</div>` : '<span class="text-muted">Not set</span>'),
       row('Shipment', b.shipment ? `<a href="/shipments/${b.shipment.id}">${escapeHtml(b.shipment.shipment_number)}</a>${b.shipment.ship_date ? ` <span class="text-muted small">${escapeHtml(b.shipment.ship_date)}</span>` : ''}` : '<span class="text-muted">Not set</span>'),
       b.notes ? row('Notes', `<div style="white-space:pre-wrap">${escapeHtml(b.notes)}</div>`) : '',

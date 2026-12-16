@@ -25,11 +25,12 @@ class BoxStock
     /**
      * Make the box's rows match its lines: one row per product at the box's storage location, holding the sum of
      * that product's lines. A deleted box, or one with no storage location, holds none. Every change of quantity
-     * is recorded as an adjustment, and a box moved to another location as a transfer.
+     * is recorded as an adjustment, and a box moved to another location as a transfer. $reason is added to the note
+     * when the box's stock comes off.
      */
-    public function sync(BoxLabel $box, ?int $userId = null): void
+    public function sync(BoxLabel $box, ?int $userId = null, string $reason = ''): void
     {
-        DB::transaction(function () use ($box, $userId) {
+        DB::transaction(function () use ($box, $userId, $reason) {
             $box->load('items', 'storageLocation');
             $want = ($box->trashed() || ! $box->storage_location_id)
                 ? collect()
@@ -48,7 +49,7 @@ class BoxStock
                         $row->quantity = 0;
                         $row->save();
                         $row->delete();
-                        $this->record($productId, $onHand, -$before, $box, "Box {$box->box_number} at {$from}: {$before} → 0".($box->trashed() ? ' (box deleted)' : ''), $userId);
+                        $this->record($productId, $onHand, -$before, $box, "Box {$box->box_number} at {$from}: {$before} → 0".($box->trashed() ? ' (box deleted)' : $reason), $userId);
                     }
                 }
 

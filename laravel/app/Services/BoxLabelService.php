@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Models\BoxLabel;
+use App\Models\CycleCountItem;
 use App\Models\LabelPrinter;
 use App\Models\User;
 use Barryvdh\DomPDF\Facade\Pdf;
@@ -31,7 +32,11 @@ class BoxLabelService
                 'shipment_id' => $data['shipment_id'] ?? null,
             ];
             if ($box) {
+                $moved = (int) $box->storage_location_id !== (int) $fields['storage_location_id'];
                 $box->update($fields);
+                if ($moved) {
+                    $this->found($box);   // whoever moved it knows where it is
+                }
                 $box->items()->delete();
             } else {
                 $box = BoxLabel::create($fields + $extra + ['box_number' => BoxLabel::nextNumber(), 'created_by' => $user?->id]);
@@ -59,6 +64,42 @@ class BoxLabelService
         DB::transaction(function () use ($box, $user) {
             $box->delete();
             $this->stock->sync($box, $user?->id);
+        });
+    }
+
+    /** Put a box at a storage location, its stock with it. A box that had no location is stocked there from now on. */
+    public function move(BoxLabel $box, int $storageLocationId, ?User $user = null): void
+    {
+        DB::transaction(function () use ($box, $storageLocationId, $user) {
+            $box->update(['storage_location_id' => $storageLocationId]);
+            $this->found($box);
+            $this->stock->sync($box, $user?->id);
+        });
+    }
+
+    /** The box has turned up: it's no longer missing, and open counts that said so (not yet approved) count it again. */
+    public function found(BoxLabel $box): void
+    {
+        if ($box->missing_at) {
+            $box->update(['missing_at' => null, 'missing_session_id' => null]);
+        }
+        CycleCountItem::where('box_label_id', $box->id)->where('box_result', 'missing')->where('variance_status', '!=', 'approved')
+            ->whereHas('session', fn ($q) => $q->active())
+            ->update(['counted_quantity' => null, 'variance' => 0, 'variance_status' => 'pending', 'box_result' => null,
+                'counted_by' => null, 'counted_at' => null, 'stock_at_count' => null]);
+    }
+
+    /**
+     * Give up on a missing box: its stock comes off (recorded as adjustments) and it is left with no location.
+     * Its contents stay listed, so if it turns up, storing it somewhere puts the stock back.
+     */
+    public function writeOff(BoxLabel $box, ?User $user = null): void
+    {
+        DB::transaction(function () use ($box, $user) {
+            $from = $box->storageLocation ? ($box->storageLocation->code ?: $box->storageLocation->name) : 'no location';
+            $note = 'Written off as missing '.now()->format('Y-m-d').", last at {$from}.";
+            $box->update(['storage_location_id' => null, 'missing_at' => null, 'missing_session_id' => null, 'notes' => trim($box->notes."\n".$note)]);
+            $this->stock->sync($box, $user?->id, ' (missing, written off)');
         });
     }
 

@@ -4,7 +4,12 @@ namespace App\Models;
 
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Support\Facades\DB;
 
+/**
+ * One line of a cycle count: a product in a bin, or in a labeled box (box_label_id). Bin lines are counted in whole
+ * packs for pack products; box lines always in eaches, as boxes are filled.
+ */
 class CycleCountItem extends Model
 {
     use HasFactory;
@@ -22,6 +27,9 @@ class CycleCountItem extends Model
         'counted_at',
         'adjustment_created',
         'transaction_id',
+        'box_label_id',
+        'box_result',
+        'stock_at_count',
     ];
 
     protected $casts = [
@@ -60,13 +68,52 @@ class CycleCountItem extends Model
         return $this->belongsTo(InventoryTransaction::class);
     }
 
+    /** The box this line's stock is packed in, if any (also after the box is deleted). */
+    public function boxLabel()
+    {
+        return $this->belongsTo(BoxLabel::class)->withTrashed();
+    }
+
+    /**
+     * The stock row this line counts, or null when it's gone: the bin was removed, or the box was deleted or lost its
+     * location. A box taken off its location and stored again has a new row, found by the box.
+     */
+    public function liveBin(): ?InventoryLocation
+    {
+        if ($this->location) {
+            return $this->location;
+        }
+
+        return $this->box_label_id
+            ? InventoryLocation::where('box_label_id', $this->box_label_id)->where('product_id', $this->product_id)->with('storageLocation')->first()
+            : null;
+    }
+
+    /** Whether the stock this line was made for no longer exists, so there is nothing to count or adjust. */
+    public function binGone(): bool
+    {
+        return ($this->location_id || $this->box_label_id) && ! $this->liveBin();
+    }
+
+    /** A stock quantity (eaches, to a tenth) as this line counts it: whole packs, or eaches to the nearest one. */
+    public function inCountingUnits($eaches): int
+    {
+        $eaches = (float) ($eaches ?? 0);
+
+        return $this->hasPackSize() ? (int) $this->product->eachesToFullPacks($eaches) : (int) round($eaches);
+    }
+
     // Computed properties
 
     /**
-     * Get the pack size for this item's product
+     * Get the pack size for this item's product (1 for a box line, which is counted in eaches)
      */
     public function getPackSizeAttribute()
     {
+        if ($this->box_label_id) {
+            return 1;
+        }
+
         return $this->product?->pack_size ?? 1;
     }
 
@@ -87,7 +134,7 @@ class CycleCountItem extends Model
             return $this->product?->purchase_uom ?? 'packs';
         }
 
-        return $this->product?->stock_uom ?? 'EA';
+        return $this->box_label_id ? 'EA' : ($this->product?->stock_uom ?? 'EA');
     }
 
     /**
@@ -152,25 +199,26 @@ class CycleCountItem extends Model
         return abs($this->variance) > $threshold;
     }
 
-    // Record count
-    public function recordCount($countedQuantity, $userId, $notes = null)
+    /**
+     * Record a count. What's expected is what the system holds now, not when the session was made, so stock moved in
+     * between isn't taken for a variance. $boxResult (box lines): sealed, counted or missing.
+     */
+    public function recordCount($countedQuantity, $userId, $notes = null, ?string $boxResult = null)
     {
-        $variance = $countedQuantity - $this->system_quantity;
-
-        // Determine variance status
-        $varianceStatus = 'pending';
-        if ($variance == 0) {
-            $varianceStatus = 'within_tolerance';
-        } elseif (abs($variance) > 5) { // Configurable threshold
-            $varianceStatus = 'requires_review';
-        } else {
-            $varianceStatus = 'within_tolerance';
-        }
+        $this->refresh();
+        $stock = (float) ($this->location_id || $this->box_label_id ? $this->liveBin()?->quantity : $this->product->quantity_on_hand);
+        $system = $this->inCountingUnits($stock);
+        $countedQuantity ??= $system;   // a sealed box holds what its label says
+        $variance = $countedQuantity - $system;
 
         $this->update([
+            'system_quantity' => $system,
+            'stock_at_count' => $stock,
             'counted_quantity' => $countedQuantity,
             'variance' => $variance,
-            'variance_status' => $varianceStatus,
+            // A missing box is always for someone to look at; otherwise more than 5 off is.
+            'variance_status' => $boxResult === 'missing' || abs($variance) > 5 ? 'requires_review' : 'within_tolerance',
+            'box_result' => $this->box_label_id ? ($boxResult ?? 'counted') : null,
             'count_notes' => $notes,
             'counted_by' => $userId,
             'counted_at' => now(),
@@ -179,113 +227,102 @@ class CycleCountItem extends Model
         return $this;
     }
 
-    // Approve variance and create adjustment
+    /** How far off the count was, in eaches. Packs keep their loose remainder; anything else is exact to the bin. */
+    private function adjustmentEaches(): float
+    {
+        return $this->hasPackSize() || $this->stock_at_count === null
+            ? (float) $this->variance_eaches
+            : round($this->counted_quantity - (float) $this->stock_at_count, 1);
+    }
+
+    /**
+     * Approve a variance, once. The bin changes by the difference found when it was counted, so stock picked or received
+     * since then stays picked or received. A missing box isn't adjusted: it is flagged and holds its stock until it is
+     * found or written off. Returns the ledger transaction, or null when no stock changed.
+     */
     public function approveVariance($userId)
     {
-        if ($this->variance == 0) {
-            $this->update(['variance_status' => 'approved']);
+        return DB::transaction(function () use ($userId) {
+            static::whereKey($this->id)->lockForUpdate()->first();
+            $this->refresh();
 
-            return null;
-        }
+            if ($this->variance_status === 'approved') {
+                return $this->transaction;
+            }
+            if ($this->counted_quantity === null) {
+                return null;
+            }
+            if ($this->variance == 0) {
+                $this->update(['variance_status' => 'approved']);
 
-        // Get values in eaches (convert from packs if applicable)
-        $varianceEaches = $this->variance_eaches;
-        $systemEaches = $this->system_quantity_eaches;
-        $countedEaches = $this->counted_quantity_eaches;
-
-        // Build notes with pack information if applicable
-        $notes = $this->hasPackSize()
-            ? "Cycle count adjustment: Expected {$this->system_quantity} packs ({$systemEaches} ea), Counted {$this->counted_quantity} packs ({$countedEaches} ea). ".($this->count_notes ?? '')
-            : "Cycle count adjustment: Expected {$this->system_quantity}, Counted {$this->counted_quantity}. ".($this->count_notes ?? '');
-
-        // Cycle counts are now location-based
-        // Update the specific inventory location quantity (in eaches)
-        if ($this->location_id) {
-            $location = $this->location;
-            $location->quantity = $countedEaches;
-            $location->save();
-
-            // Recalculate product quantity_on_hand as sum of all locations
-            $product = $this->product;
-            $previousQtyOnHand = $product->quantity_on_hand;
-            $product->recalculateQuantitiesFromLocations();
-
-            // Calculate the total variance for the transaction record
-            $totalVarianceEaches = $product->quantity_on_hand - $previousQtyOnHand;
-
-            // Create inventory adjustment transaction (in eaches)
-            $transaction = InventoryTransaction::create([
-                'product_id' => $this->product_id,
-                'type' => 'cycle_count',
-                'quantity' => $totalVarianceEaches,
-                'quantity_before' => $previousQtyOnHand,
-                'quantity_after' => $product->quantity_on_hand,
-                'reference_number' => $this->session->session_number,
-                'reference_type' => 'cycle_count',
-                'reference_id' => $this->session_id,
-                'notes' => $notes." [Location-based count: {$location->storageLocation->name}]",
-                'user_id' => $userId,
-                'transaction_date' => now(),
-            ]);
-
-            $this->update([
-                'variance_status' => 'approved',
-                'adjustment_created' => true,
-                'transaction_id' => $transaction->id,
-            ]);
-
-            return $transaction;
-        } else {
-            // Legacy: product-level count without location (should not happen going forward)
-            // Still supported for backward compatibility. Apply the variance to the
-            // primary inventory location (falling back to creating an "Default"
-            // location) and recalculate from locations, rather than writing
-            // quantity_on_hand directly — this keeps inventory_locations as the
-            // source of truth instead of letting it drift.
-            $product = $this->product;
-            $quantityBefore = $product->quantity_on_hand;
-
-            $primaryLocation = $product->inventoryLocations()->loose()
-                ->orderBy('is_primary', 'desc')
-                ->orderBy('id', 'asc')
-                ->first();
-
-            if ($primaryLocation) {
-                $primaryLocation->quantity += $varianceEaches;
-                $primaryLocation->save();
-            } else {
-                $default = StorageLocation::defaultLocation();
-                $product->inventoryLocations()->create([
-                    'storage_location_id' => $default->id,
-                    'quantity' => $countedEaches,
-                    'is_primary' => true,
-                ]);
+                return null;
             }
 
-            $product->recalculateQuantitiesFromLocations();
+            $bin = $this->liveBin();
+            if ($this->binGone()) {
+                $this->update(['variance_status' => 'approved',
+                    'count_notes' => trim($this->count_notes.' [Stock was removed after the count: nothing to adjust]')]);
 
-            // Create inventory adjustment transaction (in eaches)
-            $transaction = InventoryTransaction::create([
-                'product_id' => $this->product_id,
-                'type' => 'cycle_count',
-                'quantity' => $varianceEaches,
-                'quantity_before' => $quantityBefore,
-                'quantity_after' => $product->quantity_on_hand,
-                'reference_number' => $this->session->session_number,
-                'reference_type' => 'cycle_count',
-                'reference_id' => $this->session_id,
-                'notes' => $notes.' [Legacy product-level count]',
-                'user_id' => $userId,
-                'transaction_date' => now(),
-            ]);
+                return null;
+            }
+            if ($this->box_result === 'missing') {
+                $this->boxLabel->update(['missing_at' => $this->counted_at ?? now(), 'missing_session_id' => $this->session_id]);
+                $this->update(['variance_status' => 'approved']);
 
-            $this->update([
-                'variance_status' => 'approved',
-                'adjustment_created' => true,
-                'transaction_id' => $transaction->id,
-            ]);
+                return null;
+            }
 
-            return $transaction;
+            return $this->adjustStock($bin, $userId);
+        });
+    }
+
+    private function adjustStock(?InventoryLocation $bin, $userId): InventoryTransaction
+    {
+        $product = $this->product;
+        // Read before the bin changes: the database trigger keeps quantity_on_hand in step with the bins.
+        $before = (float) $product->quantity_on_hand;
+        $delta = $this->adjustmentEaches();
+        $note = $this->hasPackSize()
+            ? "Cycle count adjustment: Expected {$this->system_quantity} packs ({$this->system_quantity_eaches} ea), Counted {$this->counted_quantity} packs ({$this->counted_quantity_eaches} ea). "
+            : "Cycle count adjustment: Expected {$this->system_quantity}, Counted {$this->counted_quantity}. ";
+        $note .= $this->count_notes ?? '';
+
+        if ($bin) {
+            $note .= ' [Location-based count: '.($bin->storageLocation->name ?? 'Unknown').($this->boxLabel ? ", {$this->boxLabel->box_number}" : '').']';
+        } else {
+            // A product with no bins when the session was made: use its main bin, or give it one.
+            $note .= ' [Legacy product-level count]';
+            $bin = $product->inventoryLocations()->loose()->orderBy('is_primary', 'desc')->orderBy('id')->first();
+            if (! $bin) {
+                $bin = new InventoryLocation(['product_id' => $product->id, 'storage_location_id' => StorageLocation::defaultLocation()->id, 'quantity' => 0, 'is_primary' => true]);
+                $delta = (float) $this->counted_quantity_eaches;
+            }
         }
+
+        if ($bin->exists) {
+            $bin = InventoryLocation::whereKey($bin->id)->lockForUpdate()->first();
+        }
+        $quantity = round((float) $bin->quantity + $delta, 1);
+        $bin->quantity = $this->box_label_id ? max(0, $quantity) : $quantity;   // a box can't hold less than nothing
+        $bin->save();
+        $product->recalculateQuantitiesFromLocations();
+
+        $transaction = InventoryTransaction::create([
+            'product_id' => $this->product_id,
+            'type' => 'cycle_count',
+            'quantity' => round($product->quantity_on_hand - $before, 1),
+            'quantity_before' => $before,
+            'quantity_after' => $product->quantity_on_hand,
+            'reference_number' => $this->session->session_number,
+            'reference_type' => 'cycle_count',
+            'reference_id' => $this->session_id,
+            'notes' => $note,
+            'user_id' => $userId,
+            'transaction_date' => now(),
+        ]);
+
+        $this->update(['variance_status' => 'approved', 'adjustment_created' => true, 'transaction_id' => $transaction->id]);
+
+        return $transaction;
     }
 }

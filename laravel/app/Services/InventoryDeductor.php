@@ -80,8 +80,7 @@ class InventoryDeductor
         $remaining = $quantity;
 
         $locations = InventoryLocation::where('product_id', $product->id)
-            ->orderBy('is_primary', 'desc')
-            ->orderBy('id', 'asc')
+            ->drawOrder()
             ->lockForUpdate() // concurrent deductions apply to current bin quantities (no-op outside a transaction)
             ->get();
 

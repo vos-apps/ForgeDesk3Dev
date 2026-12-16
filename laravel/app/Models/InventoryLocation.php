@@ -60,6 +60,14 @@ class InventoryLocation extends Model
         return $query->whereNull('box_label_id');
     }
 
+    /** The order stock is drawn in: the primary bin, then the others oldest first, a box reported missing last of all. */
+    public function scopeDrawOrder($query)
+    {
+        return $query->orderBy('is_primary', 'desc')
+            ->orderByRaw('(SELECT COUNT(*) FROM box_labels b WHERE b.id = inventory_locations.box_label_id AND b.missing_at IS NOT NULL)')
+            ->orderBy('id');
+    }
+
     /**
      * A box's stock that changes here (picked, transferred, counted) changes the box's lines to match.
      * BoxStock sets these rows itself while saving a box, and turns this off meanwhile.

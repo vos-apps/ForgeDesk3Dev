@@ -429,6 +429,8 @@ Route::middleware('auth:sanctum')->group(function () {
 
         // Storage Locations (Master Location Management)
         Route::get('/storage-locations-tree', [App\Http\Controllers\Api\StorageLocationController::class, 'tree'])->middleware('permission:inventory.view');
+        Route::post('/box-labels/{id}/found', [$bl, 'found'])->middleware('permission:inventory.edit,box_labels.manage');
+        Route::post('/box-labels/{id}/write-off', [$bl, 'writeOff'])->middleware('permission:cycle-count.approve');
         Route::get('/storage-locations-stats', [App\Http\Controllers\Api\StorageLocationController::class, 'withStats'])->middleware('permission:inventory.view');
         Route::get('/storage-locations-names', [App\Http\Controllers\Api\StorageLocationController::class, 'locationNames'])->middleware('permission:inventory.view');
         Route::get('/storage-locations/bulk-shelf-labels-pdf', [App\Http\Controllers\Api\StorageLocationController::class, 'bulkShelfLabelsPdf'])->middleware('permission:inventory.view');
@@ -524,6 +526,9 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::post('/cycle-counts/{cycleCountSession}/approve-variances', [CycleCountController::class, 'approveVariances'])->middleware('permission:cycle-count.approve');
         Route::post('/cycle-counts/{cycleCountSession}/complete', [CycleCountController::class, 'complete'])->middleware('permission:cycle-count.complete');
         Route::post('/cycle-counts/{cycleCountSession}/cancel', [CycleCountController::class, 'cancel'])->middleware('permission:cycle-count.cancel');
+        Route::get('/cycle-counts/{cycleCountSession}/scan-box', [CycleCountController::class, 'scanBox'])->middleware('permission:cycle-count.record');
+        Route::post('/cycle-counts/{cycleCountSession}/boxes/{box}/result', [CycleCountController::class, 'recordBox'])->middleware('permission:cycle-count.record');
+        Route::post('/cycle-counts/{cycleCountSession}/boxes/{box}/place', [CycleCountController::class, 'placeBox'])->middleware('permission:cycle-count.record');
         Route::get('/cycle-counts/{cycleCountSession}/variance-report', [CycleCountController::class, 'varianceReport'])->middleware('permission:cycle-count.view');
         Route::get('/cycle-counts/{cycleCountSession}/pdf', [CycleCountController::class, 'generatePdf'])->middleware('permission:cycle-count.export');
         Route::get('/cycle-counts-active', [CycleCountController::class, 'active'])->middleware('permission:cycle-count.view');
