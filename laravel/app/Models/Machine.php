@@ -42,6 +42,11 @@ class Machine extends Model
         return $this->hasMany(MaintenanceTask::class);
     }
 
+    public function calibrations()
+    {
+        return $this->hasMany(MachineCalibration::class);
+    }
+
     public function maintenanceRecords()
     {
         return $this->hasMany(MaintenanceRecord::class);

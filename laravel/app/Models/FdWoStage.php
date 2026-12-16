@@ -34,6 +34,13 @@ class FdWoStage extends Model
                 $stage->syncAssignees([$programmer]);
             }
         });
+
+        // Here rather than in each controller: steps are finished from the kiosk, the office, the queue and the cut list.
+        static::updated(function (FdWoStage $stage) {
+            if ($stage->wasChanged('status') && $stage->isTerminal() && $stage->elevation_id) {
+                FdWoElevation::find($stage->elevation_id)?->closeIfFinished($stage);
+            }
+        });
     }
 
     /** True for any step whose name contains "program" (Program, Programmed, CNC Programming). */

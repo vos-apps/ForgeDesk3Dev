@@ -283,7 +283,25 @@
     btn.disabled = false;
   }
 
-  async function markShipped() { await flApi(`/shipments/${SHIPMENT_ID}/ship`, 'POST'); showNotification('Marked shipped. The crew can now inspect it on delivery in the field app.', 'success'); load(); }
+  // "Assemble (on hold), CNC": what the work order still has open on an elevation.
+  const openSteps = e => (e.open_steps || []).map(s => s.name + (s.status === 'pending' ? '' : ' (' + s.status.replace(/_/g, ' ') + ')')).join(', ');
+  const canCompleteElevs = () => hasPermission('fabrication.work-orders.edit');
+
+  async function markShipped() {
+    const ship = async ids => {
+      await flApi(`/shipments/${SHIPMENT_ID}/ship`, 'POST', { complete_elevation_ids: ids });
+      showNotification('Marked shipped. The crew can now inspect it on delivery in the field app.', 'success');
+      load();
+    };
+    // Settle what the work order doesn't show as complete now, not when the delivery is verified.
+    const behind = (S.elevations || []).filter(e => !e.partial && !e.complete);
+    if (!behind.length) return ship([]);
+    flModal('Ship ' + S.shipment_number,
+      `<div class="col-12"><div class="fw-bold">Not complete on the work order</div>
+        <div class="form-hint mb-2">${canCompleteElevs() ? 'Tick the ones that are finished and all on this truck: they are marked complete on the work order.' : 'Ask the office to complete any that are finished before you ship.'} The others ship as <b>partial</b> and the rest goes on a follow-up delivery.</div>
+        ${behind.map(e => `<label class="form-check mb-1">${canCompleteElevs() ? `<input type="checkbox" class="form-check-input" data-finished="${e.id}">` : ''}<span class="form-check-label">${esc(e.tag || '#' + e.id)}${e.type ? ` <span class="text-muted">${esc(e.type)}</span>` : ''}<span class="form-check-description">${openSteps(e) ? 'Still open: ' + esc(openSteps(e)) : 'All steps done'}</span></span></label>`).join('')}</div>`,
+      f => ship([...f.querySelectorAll('[data-finished]:checked')].map(c => +c.dataset.finished)), 'Mark shipped');
+  }
   function cancelShipment() {
     flModal('Cancel ' + S.shipment_number,
       `<div class="col-12"><div class="alert alert-warning mb-0">This takes the shipment off the queue and hides it from the field app.</div></div>` +
@@ -321,15 +339,18 @@
     const elevs = S.elevations || [];
     const name = e => esc(e.tag || '#' + e.id) + (e.type ? ` <span class="text-muted">${esc(e.type)}</span>` : '');
     // Partial ones carry over; incomplete-but-untagged ones are the office's call (ticked = not fully delivered).
-    const partial = elevs.filter(e => e.partial);
-    const unsure = elevs.filter(e => !e.partial && !e.complete);
+    // Ones the system tagged by itself when the truck left are still a question, not a fact.
+    const partial = elevs.filter(e => e.partial && !e.auto_partial);
+    const unsure = elevs.filter(e => e.auto_partial || (!e.partial && !e.complete));
+    const why = e => e.complete ? `Completed on the work order ${flDate(e.completed_on)}` : openSteps(e) ? 'Still open: ' + esc(openSteps(e)) : 'Not marked complete';
     const going = e => (e.continues_on || []).length ? `<span class="text-muted">→ ${e.continues_on.map(x => esc(x.number)).join(', ')}</span>` : '<span class="text-muted">→ new delivery card</span>';
     const partialHtml = partial.length ? `<div class="col-12"><div class="alert alert-warning mb-0">
         <div class="fw-bold mb-1">These elevations are incomplete and will be added to a new delivery card:</div>
         <ul class="mb-0 ps-3">${partial.map(e => `<li>${name(e)} ${going(e)}${e.partial_note ? `<div class="small text-muted">${esc(e.partial_note)}</div>` : ''}</li>`).join('')}</ul></div></div>` : '';
-    const unsureHtml = unsure.length ? `<div class="col-12"><div class="fw-bold">Not complete on the work order</div>
-        <div class="form-hint mb-1">Ticked ones are tagged partial and added to a new delivery card. Untick any that were fully delivered.</div>
-        ${unsure.map(e => `<label class="form-check mb-1"><input type="checkbox" class="form-check-input" data-incomplete="${e.id}" checked><span class="form-check-label">${name(e)}</span></label>`).join('')}</div>` : '';
+    const unsureHtml = unsure.length ? `<div class="col-12"><div class="fw-bold">Not complete on the work order when it shipped</div>
+        <div class="form-hint mb-1">Ticked ones count as partly delivered and go on a follow-up delivery. Untick any that were fully delivered.</div>
+        ${unsure.map(e => `<label class="form-check mb-1"><input type="checkbox" class="form-check-input" data-incomplete="${e.id}" checked><span class="form-check-label">${name(e)}<span class="form-check-description">${why(e)}</span></span></label>`).join('')}
+        ${canCompleteElevs() && unsure.some(e => !e.complete) ? '<label class="form-check mt-2"><input type="checkbox" class="form-check-input" name="complete_unticked" checked><span class="form-check-label">Also mark the unticked ones complete on the work order</span></label>' : ''}</div>` : '';
     flModal('Verify ' + S.shipment_number,
       `<div class="col-12"><p class="mb-0">Confirm the delivery has been reviewed. The shipment will be closed out as ${byPhase('post')[0] && byPhase('post')[0].result !== 'pass' ? '<b>delivered with issues</b>' : '<b>delivered</b>'}.</p></div>` +
       (none ? `<div class="col-12"><div class="alert alert-warning mb-0">No signed shipping ticket has been uploaded for this shipment.</div></div>` : '') +
@@ -337,7 +358,10 @@
       flText('notes', 'Verification notes (optional)', '', 3),
       async f => {
         const ids = [...f.querySelectorAll('[data-incomplete]:checked')].map(c => +c.dataset.incomplete);
-        await flApi(`/shipments/${SHIPMENT_ID}/verify`, 'POST', { notes: (f.querySelector('[name=notes]').value || '').trim() || null, partial_elevation_ids: ids });
+        const whole = unsure.filter(e => !ids.includes(e.id));
+        const complete = f.querySelector('[name=complete_unticked]')?.checked ? whole.filter(e => !e.complete).map(e => e.id) : [];
+        await flApi(`/shipments/${SHIPMENT_ID}/verify`, 'POST', { notes: (f.querySelector('[name=notes]').value || '').trim() || null, partial_elevation_ids: ids,
+          delivered_elevation_ids: whole.filter(e => e.auto_partial).map(e => e.id), complete_elevation_ids: complete });
         await load();
         const cards = [...new Set((S.elevations || []).filter(e => e.partial).flatMap(e => (e.continues_on || []).map(x => x.number)))];
         showNotification('Delivery verified.' + (cards.length ? ` Incomplete elevations are on ${cards.join(', ')}.` : ''), 'success');
@@ -491,7 +515,7 @@
       ${rows.map(e => `<tr><td class="fw-bold">${esc(e.tag || '#' + e.id)}</td><td>${esc(e.type || '—')}</td>
         <td>${e.ship_quantity != null ? `<span class="fw-bold text-warning">${e.ship_quantity}</span> <span class="text-muted">of ${e.quantity}</span>` : (e.quantity ?? '')}</td>
         <td>${e.partial ? flBadge('Partial', 'warning') + `<div class="small text-muted">${esc(e.partial_note || '')}</div>` : '<span class="text-muted">Complete</span>'}
-          ${!e.partial && !e.complete ? '<div class="small text-warning"><i class="ti ti-alert-triangle me-1"></i>Not complete on the work order</div>' : ''}
+          ${!e.partial && !e.complete ? '<div class="small text-warning"><i class="ti ti-alert-triangle me-1"></i>Not complete on the work order' + (openSteps(e) ? ' <span class="text-muted">(' + esc(openSteps(e)) + ')</span>' : '') + '</div>' : ''}
           ${e.partial && (e.continues_on || []).length ? `<div class="small"><i class="ti ti-truck me-1"></i>Rest on ${e.continues_on.map(x => `<a href="/shipments/${x.id}">${esc(x.number)}</a>`).join(', ')}</div>` : ''}
           ${(e.outstanding || []).map(o => `<div class="small text-warning"><i class="ti ti-corner-down-right me-1"></i>Delivered as part of ${esc(o.number)}${o.note ? ` <span class="text-muted">(${esc(o.note)})</span>` : ''}</div>`).join('')}</td>
         <td class="text-end">${canFlagElevs() ? `<button class="btn btn-sm" data-permission="shipments.manage" onclick="flagElevation(${e.id})">${e.partial ? 'Edit partial' : 'Mark partial'}</button>` : ''}</td></tr>`).join('')

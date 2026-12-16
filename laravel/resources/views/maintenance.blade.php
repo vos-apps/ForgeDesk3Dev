@@ -104,6 +104,9 @@
                   <a href="#tab-tasks" class="nav-link" data-bs-toggle="tab" role="tab">Tasks</a>
                 </li>
                 <li class="nav-item" role="presentation">
+                  <a href="#tab-calibrations" class="nav-link" data-bs-toggle="tab" role="tab">Calibration <span class="badge bg-danger text-danger-fg ms-1" id="calDueBadge" style="display:none"></span></a>
+                </li>
+                <li class="nav-item" role="presentation">
                   <a href="#tab-records" class="nav-link" data-bs-toggle="tab" role="tab">Service Log</a>
                 </li>
                 <li class="nav-item" role="presentation">
@@ -443,6 +446,11 @@
                       <button type="button" class="btn btn-sm" id="recordsNextPage" onclick="changeRecordsPage(1)">Next</button>
                     </div>
                   </div>
+                </div>
+
+                <!-- Calibration Tab -->
+                <div class="tab-pane" id="tab-calibrations" role="tabpanel">
+                  @include('partials.maintenance-calibrations')
                 </div>
 
                 <!-- Calendar Tab -->
@@ -1114,6 +1122,8 @@
     </div>
   </div>
 
+  @include('partials.maintenance-calibration-modals')
+
   {{-- Shared product view/edit modal (Details/Locations/Reservations/Activity) — reused here so a
        consumable's storage-location assignment (for cycle counting) doesn't need its own UI. --}}
   @include('partials.product-modal')
@@ -1122,6 +1132,7 @@
 
 @push('scripts')
   <script src="/maintenance.js?v={{ time() }}"></script>
+  <script src="/maintenance-calibrations.js?v={{ time() }}"></script>
   <script src="/tooling.js?v={{ time() }}"></script>
   <script src="/maintenance-consumables.js?v={{ time() }}"></script>
 @endpush

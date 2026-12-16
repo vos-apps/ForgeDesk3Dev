@@ -3119,15 +3119,17 @@ function checkElevationCompletion(stageId, newStatus) {
     const TERMINAL = ['complete', 'not_required'];
     const allTerminal = elev.stages.every(s => TERMINAL.includes(s.status));
 
-    if (allTerminal && !elev.date_completed) {
+    if (allTerminal && elev.date_completed && newStatus === 'complete') {
+        fabToast(`"${elev.elevation_tag}" is complete — all steps are done.`, 'success');   // closed by the server
+    } else if (allTerminal && !elev.date_completed) {
         showElevCompletePrompt(elev);
     } else if (elev.date_completed && !TERMINAL.includes(newStatus)) {
         showElevReopenPrompt(elev);
     }
 }
 
-// Prompt shown after the last stage of an elevation is cycled complete one at a
-// time. No "completed by" here — a fabricator credit is only collected on the
+// The server completes an elevation with its last step; this prompt is left for one
+// whose steps are all "not required", which a person has to call finished. No "completed by" here — a fabricator credit is only collected on the
 // bulk "complete all stages" flow (openBulkCompletePrompt), and only for
 // managers/admins.
 function showElevCompletePrompt(elev) {

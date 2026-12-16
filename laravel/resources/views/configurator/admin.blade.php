@@ -136,6 +136,7 @@
 
 @include('configurator.partials.frame-catalog-modals')
 @include('configurator.partials.hwlib-admin-modals')
+@include('configurator.partials.manufacturer-select')
 <script>
   function esc(s) {
     const d = document.createElement('div');

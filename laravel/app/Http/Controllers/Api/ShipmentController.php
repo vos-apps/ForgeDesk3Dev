@@ -457,9 +457,29 @@ class ShipmentController extends Controller
         return response()->json($this->detail($shipment->fresh()));
     }
 
-    /** Mark the truck as gone: this is what publishes it to the field app for the post-delivery check. */
-    public function ship(int $id)
+    /** Elevations the office says are finished even though the work order has steps open (shipping / verifying). */
+    private const COMPLETE_RULES = ['complete_elevation_ids' => 'nullable|array|max:2000', 'complete_elevation_ids.*' => 'integer|distinct'];
+
+    private function cannotCompleteElevations(Request $request, array $data): ?\Illuminate\Http\JsonResponse
     {
+        return ! empty($data['complete_elevation_ids']) && ! $request->user()->hasPermission('fabrication.work-orders.edit')
+            ? response()->json(['message' => 'You do not have permission to mark elevations complete on the work order.'], 403)
+            : null;
+    }
+
+    private function completeElevations(Shipment $shipment, array $data, Request $request): void
+    {
+        if (! empty($data['complete_elevation_ids'])) {
+            $on = ($shipment->shipped_at ?? now())->copy()->setTimezone(\App\Services\CutFlow\CutStationStats::SHOP_TIMEZONE)->toDateString();
+            app(\App\Services\Shipping\WorkOrderShipmentService::class)
+                ->completeFromShipment($shipment, $data['complete_elevation_ids'], $on, $request->user()->name);
+        }
+    }
+
+    /** Mark the truck as gone: this is what publishes it to the field app for the post-delivery check. */
+    public function ship(Request $request, int $id)
+    {
+        $data = $request->validate(self::COMPLETE_RULES);
         $shipment = Shipment::findOrFail($id);
         if ($shipment->pickup_by_others) {
             return response()->json(['message' => 'This shipment is picked up by others. Mark it picked up instead of shipping it.'], 422);
@@ -467,7 +487,14 @@ class ShipmentController extends Controller
         if ($shipment->status !== 'pre_check_done') {
             return response()->json(['message' => 'Complete a passing pre-shipment inspection before shipping.'], 422);
         }
-        $shipment->update(['status' => 'shipped', 'shipped_at' => now(), 'ship_date' => $shipment->ship_date ?? now()->toDateString()]);
+        if ($refused = $this->cannotCompleteElevations($request, $data)) {
+            return $refused;
+        }
+        DB::transaction(function () use ($shipment, $data, $request) {
+            // Before the status changes: what is still incomplete then is tagged partial.
+            $this->completeElevations($shipment, $data, $request);
+            $shipment->update(['status' => 'shipped', 'shipped_at' => now(), 'ship_date' => $shipment->ship_date ?? now()->toDateString()]);
+        });
 
         return response()->json($this->detail($shipment->fresh()));
     }
@@ -541,12 +568,21 @@ class ShipmentController extends Controller
             'notes' => 'nullable|string|max:2000',
             // Not complete on the work order and not tagged yet: the ones the office ticked as not fully delivered.
             'partial_elevation_ids' => 'nullable|array|max:2000', 'partial_elevation_ids.*' => 'integer|distinct',
-        ]);
+            // Tagged partial automatically when it shipped, but the office says all of it was delivered.
+            'delivered_elevation_ids' => 'nullable|array|max:2000', 'delivered_elevation_ids.*' => 'integer|distinct',
+        ] + self::COMPLETE_RULES);
+        if ($refused = $this->cannotCompleteElevations($request, $data)) {
+            return $refused;
+        }
         $svc = app(\App\Services\Shipping\WorkOrderShipmentService::class);
         DB::transaction(function () use ($shipment, $data, $request, $svc) {
             if (! empty($data['partial_elevation_ids'])) {
                 $svc->tagIncomplete($shipment, 'Not complete on the work order when the delivery was verified.', $data['partial_elevation_ids']);
             }
+            if (! empty($data['delivered_elevation_ids'])) {
+                $svc->confirmFullyDelivered($shipment, $data['delivered_elevation_ids']);
+            }
+            $this->completeElevations($shipment, $data, $request);
             $this->inspections->verify($shipment, $request->user()->id, $data['notes'] ?? null);
             $svc->carryOverPartials($shipment->fresh(), $request->user()->id);
         });
@@ -712,7 +748,7 @@ class ShipmentController extends Controller
             'inspections.items.photos', 'inspections.photos', 'inspections.performer:id,name', 'documents.uploader:id,name', 'verifier:id,name']);
 
         $svc = app(\App\Services\Shipping\WorkOrderShipmentService::class);
-        $elevs = $shipment->elevations()->with(['elevationType:id,name', 'workOrder:id,release_code,release_number'])->get();
+        $elevs = $shipment->elevations()->with(['elevationType:id,name', 'workOrder:id,release_code,release_number', 'stages'])->get();
         $states = $svc->states($elevs->pluck('id'));
 
         return $shipment->toArray() + [
@@ -723,6 +759,10 @@ class ShipmentController extends Controller
             'elevations' => $elevs->map(fn ($e) => ['id' => $e->id, 'tag' => $e->elevation_tag, 'type' => $e->elevationType?->name, 'quantity' => $e->quantity,
                 'ship_quantity' => $e->pivot->quantity, 'partial' => (bool) $e->pivot->partial, 'partial_note' => $e->pivot->partial_note,
                 'complete' => $e->date_completed !== null || $e->previously_delivered_marked_at !== null,
+                'completed_on' => $e->date_completed?->toDateString(),
+                // Nobody said it was partial: it was tagged because the work order was behind when it shipped.
+                'auto_partial' => (bool) $e->pivot->partial && $e->pivot->partial_note === \App\Services\Shipping\WorkOrderShipmentService::INCOMPLETE_NOTE,
+                'open_steps' => $e->date_completed ? [] : $e->stages->reject(fn ($st) => $st->isTerminal())->map(fn ($st) => ['name' => $st->name, 'status' => $st->status])->values()->all(),
                 // Where the rest of it goes: the other open shipments it is on.
                 'continues_on' => collect($states[$e->id]['shipments'])->filter(fn ($x) => $x['id'] !== $shipment->id && in_array($x['status'], \App\Services\Shipping\WorkOrderShipmentService::OPEN, true))
                     ->map(fn ($x) => ['id' => $x['id'], 'number' => $x['number']])->values()->all(),

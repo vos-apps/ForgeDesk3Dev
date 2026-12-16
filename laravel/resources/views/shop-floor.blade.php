@@ -1173,6 +1173,7 @@ function sfCheckElevationCompletionById(elevId) {
   if (!elev || !(elev.stages || []).length) return;
   const TERMINAL = ['complete', 'not_required'];
   const allTerminal = elev.stages.every(s => TERMINAL.includes(s.status));
+  // The server completes it with its last step; ask only when every step was "not required".
   if (allTerminal && !elev.date_completed) {
     sfShowElevCompletePrompt(elev);
   }

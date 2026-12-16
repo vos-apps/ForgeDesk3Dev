@@ -343,6 +343,9 @@ class ConfiguratorHwlibAdminController extends Controller
     public function storeItem(Request $request)
     {
         $data = $this->validateOrFail($request, $this->itemRules());
+        if (array_key_exists('manufacturer', $data)) {
+            $data['manufacturer'] = ConfiguratorHwlibItem::canonicalManufacturer($data['manufacturer']);
+        }
         $item = ConfiguratorHwlibItem::create($data);
         $item->load('category', 'values.variable', 'backers.backer', 'functions');
 
@@ -353,6 +356,9 @@ class ConfiguratorHwlibAdminController extends Controller
     {
         $item = ConfiguratorHwlibItem::findOrFail($id);
         $data = $this->validateOrFail($request, $this->itemRules($id));
+        if (array_key_exists('manufacturer', $data)) {
+            $data['manufacturer'] = ConfiguratorHwlibItem::canonicalManufacturer($data['manufacturer'], $item->id);
+        }
         $item->update($data);
         $item->load('category', 'values.variable', 'backers.backer', 'functions');
 

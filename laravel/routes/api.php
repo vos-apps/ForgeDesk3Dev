@@ -260,6 +260,9 @@ Route::middleware('auth:sanctum')->group(function () {
             Route::get('/{devItem}', [\App\Http\Controllers\Api\DevItemController::class, 'show']);
             Route::put('/{devItem}', [\App\Http\Controllers\Api\DevItemController::class, 'update']);
             Route::delete('/{devItem}', [\App\Http\Controllers\Api\DevItemController::class, 'destroy']);
+            Route::post('/{devItem}/images', [\App\Http\Controllers\Api\DevItemController::class, 'storeImages'])->middleware('throttle:60,1');
+            Route::get('/{devItem}/images/{imageId}', [\App\Http\Controllers\Api\DevItemController::class, 'image'])->whereNumber('imageId');
+            Route::delete('/{devItem}/images/{imageId}', [\App\Http\Controllers\Api\DevItemController::class, 'destroyImage'])->whereNumber('imageId');
         });
 
         // System Notifications (nav bar bell, admin-only — see NotificationController)
@@ -426,11 +429,11 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::get('/box-labels/{id}', [$bl, 'show'])->middleware('permission:inventory.view');
         Route::put('/box-labels/{id}', [$bl, 'update'])->middleware('permission:inventory.edit,box_labels.manage');
         Route::delete('/box-labels/{id}', [$bl, 'destroy'])->middleware('permission:inventory.edit,box_labels.manage');
+        Route::post('/box-labels/{id}/found', [$bl, 'found'])->middleware('permission:inventory.edit,box_labels.manage');
+        Route::post('/box-labels/{id}/write-off', [$bl, 'writeOff'])->middleware('permission:cycle-count.approve');
 
         // Storage Locations (Master Location Management)
         Route::get('/storage-locations-tree', [App\Http\Controllers\Api\StorageLocationController::class, 'tree'])->middleware('permission:inventory.view');
-        Route::post('/box-labels/{id}/found', [$bl, 'found'])->middleware('permission:inventory.edit,box_labels.manage');
-        Route::post('/box-labels/{id}/write-off', [$bl, 'writeOff'])->middleware('permission:cycle-count.approve');
         Route::get('/storage-locations-stats', [App\Http\Controllers\Api\StorageLocationController::class, 'withStats'])->middleware('permission:inventory.view');
         Route::get('/storage-locations-names', [App\Http\Controllers\Api\StorageLocationController::class, 'locationNames'])->middleware('permission:inventory.view');
         Route::get('/storage-locations/bulk-shelf-labels-pdf', [App\Http\Controllers\Api\StorageLocationController::class, 'bulkShelfLabelsPdf'])->middleware('permission:inventory.view');
@@ -523,12 +526,12 @@ Route::middleware('auth:sanctum')->group(function () {
             ->middlewareFor(['store', 'update', 'destroy'], 'permission:cycle-count.create');
         Route::post('/cycle-counts/{cycleCountSession}/start', [CycleCountController::class, 'start'])->middleware('permission:cycle-count.create');
         Route::post('/cycle-counts/{cycleCountSession}/record-count', [CycleCountController::class, 'recordCount'])->middleware('permission:cycle-count.record');
-        Route::post('/cycle-counts/{cycleCountSession}/approve-variances', [CycleCountController::class, 'approveVariances'])->middleware('permission:cycle-count.approve');
-        Route::post('/cycle-counts/{cycleCountSession}/complete', [CycleCountController::class, 'complete'])->middleware('permission:cycle-count.complete');
-        Route::post('/cycle-counts/{cycleCountSession}/cancel', [CycleCountController::class, 'cancel'])->middleware('permission:cycle-count.cancel');
         Route::get('/cycle-counts/{cycleCountSession}/scan-box', [CycleCountController::class, 'scanBox'])->middleware('permission:cycle-count.record');
         Route::post('/cycle-counts/{cycleCountSession}/boxes/{box}/result', [CycleCountController::class, 'recordBox'])->middleware('permission:cycle-count.record');
         Route::post('/cycle-counts/{cycleCountSession}/boxes/{box}/place', [CycleCountController::class, 'placeBox'])->middleware('permission:cycle-count.record');
+        Route::post('/cycle-counts/{cycleCountSession}/approve-variances', [CycleCountController::class, 'approveVariances'])->middleware('permission:cycle-count.approve');
+        Route::post('/cycle-counts/{cycleCountSession}/complete', [CycleCountController::class, 'complete'])->middleware('permission:cycle-count.complete');
+        Route::post('/cycle-counts/{cycleCountSession}/cancel', [CycleCountController::class, 'cancel'])->middleware('permission:cycle-count.cancel');
         Route::get('/cycle-counts/{cycleCountSession}/variance-report', [CycleCountController::class, 'varianceReport'])->middleware('permission:cycle-count.view');
         Route::get('/cycle-counts/{cycleCountSession}/pdf', [CycleCountController::class, 'generatePdf'])->middleware('permission:cycle-count.export');
         Route::get('/cycle-counts-active', [CycleCountController::class, 'active'])->middleware('permission:cycle-count.view');
@@ -562,6 +565,16 @@ Route::middleware('auth:sanctum')->group(function () {
             ->middlewareFor(['index', 'show'], 'permission:maintenance.view')
             ->middlewareFor(['store', 'update', 'destroy'], 'permission:maintenance.manage');
         Route::get('/machine-types', [MachineController::class, 'getTypes'])->middleware('permission:maintenance.view');
+
+        // Calibrations
+        Route::apiResource('calibrations', \App\Http\Controllers\Api\MachineCalibrationController::class)
+            ->middlewareFor(['index', 'show'], 'permission:maintenance.view')
+            ->middlewareFor(['store', 'update', 'destroy'], 'permission:maintenance.manage');
+        Route::middleware('permission:maintenance.manage')->group(function () {
+            Route::post('/calibrations/{calibration}/runs', [\App\Http\Controllers\Api\MachineCalibrationController::class, 'storeRun']);
+            Route::put('/calibrations/{calibration}/runs/{runId}', [\App\Http\Controllers\Api\MachineCalibrationController::class, 'updateRun'])->whereNumber('runId');
+            Route::delete('/calibrations/{calibration}/runs/{runId}', [\App\Http\Controllers\Api\MachineCalibrationController::class, 'destroyRun'])->whereNumber('runId');
+        });
 
         // Assets
         Route::apiResource('assets', AssetController::class)

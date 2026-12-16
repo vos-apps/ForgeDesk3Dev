@@ -86,6 +86,96 @@ class CutFlowExportService
     }
 
     /**
+     * status() for one opening's list, plus where that opening itself stands:
+     *  - opening_cut_started: one of its own pieces has been cut, so it can't be un-released any more;
+     *  - opening_on_saw: one of its pieces is still to be cut on a stick that is loaded at the saw.
+     *
+     * @return array<string, mixed>
+     */
+    public function statusFor(DoorFrameConfiguration $config): array
+    {
+        $status = $this->status($config->workOrder, (int) $config->cutflow_supplement);
+        $job = $status['exists'] ? $this->jobFor($config) : null;
+
+        return $status + [
+            'opening_cut_started' => $job !== null && $status['cut_started'] && $this->openingCutStarted($job, $config),
+            'opening_on_saw' => $job !== null && StickItem::whereIn('part_id', $this->openingParts($job, $config)->pluck('id'))
+                ->where('status', 'pending')
+                ->whereHas('stickSession', fn ($q) => $q->where('status', 'active')->whereNull('cancelled_at'))->exists(),
+        ];
+    }
+
+    /**
+     * Brings just one opening's generated lines in step with what it now sends: nothing once it is
+     * un-released, or the sections still ticked. Used when the rest of the list is already being cut and
+     * so can't be rebuilt. Every other opening's lines, cuts and hand edits stay as they are.
+     */
+    public function refreshOpening(DoorFrameConfiguration $config): void
+    {
+        $job = $this->jobFor($config);
+        if (! $job) {
+            return;
+        }
+        if ($this->openingCutStarted($job, $config)) {
+            throw new \RuntimeException('Cutting has started on this opening, so its cut list can no longer change.');
+        }
+
+        $partIds = $this->openingParts($job, $config)->where('source', 'configurator')->pluck('id');
+        StickItem::whereIn('part_id', $partIds)->delete();
+        Part::whereIn('id', $partIds)->delete();
+
+        // What it still sends, and any other opening under the same tag whose lines came off with it.
+        $sequence = (int) $config->cutflow_supplement ?: 1;
+        $phase = $this->phaseOf($config);
+        $rows = $this->buildRows($config->workOrder, $sequence)->where('phase', $phase)->values()->all();
+        if ($rows) {
+            $this->sendRows($config->workOrder, $rows, 'configurator', $sequence);
+        }
+    }
+
+    private function jobFor(DoorFrameConfiguration $config): ?CutJob
+    {
+        return CutJob::where('work_order_id', $config->work_order_id)->where('sequence', (int) $config->cutflow_supplement ?: 1)->first();
+    }
+
+    /** The tag an opening's lines carry on the cut list. */
+    private function phaseOf(DoorFrameConfiguration $config): string
+    {
+        return $config->doors()->pluck('door_tag')->implode('/');
+    }
+
+    /**
+     * Limits a query on cut-list lines or logged cuts to this opening's own. Doors pre-released onto the
+     * same list are not part of the release, so only the frame's lines count for those.
+     */
+    private function whereOpening($query, DoorFrameConfiguration $config)
+    {
+        $query->where('phase', $this->phaseOf($config));
+        if ($config->doorsPreReleased() && (int) $config->pre_release_work_order_id === (int) $config->work_order_id) {
+            $query->whereIn('description', $config->frameConfig?->parts()->pluck('part_label')->all() ?? []);
+        }
+
+        return $query;
+    }
+
+    private function openingParts(CutJob $job, DoorFrameConfiguration $config)
+    {
+        return $this->whereOpening(Part::where('cut_job_id', $job->id), $config);
+    }
+
+    private function openingCutStarted(CutJob $job, DoorFrameConfiguration $config): bool
+    {
+        // Without a tag its lines can't be told apart from the others', so any cut counts.
+        if ($this->phaseOf($config) === '') {
+            return CutLogEntry::where('cut_job_id', $job->id)->exists();
+        }
+
+        return $this->whereOpening(CutLogEntry::where('cut_job_id', $job->id), $config)->exists()
+            || CutLogEntry::whereIn('part_id', $this->openingParts($job, $config)->pluck('id'))->exists()
+            || $this->openingParts($job, $config)->whereColumn('qty_remaining', '<', 'qty_original')->exists();
+    }
+
+    /**
      * Throws away the generated lines and regenerates them from the work order's currently
      * released configurations — used when a configuration is un-released (before any cutting).
      * Hand-added and uploaded lines are kept. Refuses once any cut has been logged.

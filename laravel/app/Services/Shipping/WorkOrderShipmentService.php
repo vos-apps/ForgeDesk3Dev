@@ -184,6 +184,72 @@ class WorkOrderShipmentService
             ->update(['partial' => true, 'partial_note' => $note, 'updated_at' => now()]);
     }
 
+    /**
+     * The automatic partial tag (see tagIncomplete) only says the work order was behind. When the elevation turns
+     * out to have been complete before its truck left, take the tag off again and drop the follow-up delivery.
+     * A completion on the day it shipped or later proves nothing, so those stay for the office to settle when
+     * verifying. Verified deliveries are left as they were signed off.
+     */
+    public function clearIncompleteTags(FdWoElevation $elevation): void
+    {
+        $tz = \App\Services\CutFlow\CutStationStats::SHOP_TIMEZONE;
+        $done = $elevation->date_completed->toDateString();
+        Shipment::whereIn('status', ['shipped', 'awaiting_verification', 'picked_up'])->whereNotNull('shipped_at')
+            ->whereHas('elevations', fn ($q) => $q->where('fd_wo_elevations.id', $elevation->id)
+                ->where('shipment_elevations.partial', true)->where('shipment_elevations.partial_note', self::INCOMPLETE_NOTE))
+            ->get()
+            ->filter(fn (Shipment $s) => $done < $s->shipped_at->copy()->setTimezone($tz)->toDateString())
+            ->each(fn (Shipment $s) => $this->confirmFullyDelivered($s, [$elevation->id]));
+    }
+
+    /**
+     * Elevations that were tagged partial automatically did go out whole: untag them and take them off the draft
+     * trip they were carried over to. A follow-up that was only made for them, and nobody has touched, goes too.
+     *
+     * @param  int[]  $elevationIds
+     */
+    public function confirmFullyDelivered(Shipment $shipment, array $elevationIds): void
+    {
+        DB::transaction(function () use ($shipment, $elevationIds) {
+            $ids = DB::table('shipment_elevations')->where('shipment_id', $shipment->id)->whereIn('elevation_id', $elevationIds)
+                ->where('partial', true)->where('partial_note', self::INCOMPLETE_NOTE)->pluck('elevation_id');
+            if ($ids->isEmpty()) {
+                return;
+            }
+            DB::table('shipment_elevations')->where('shipment_id', $shipment->id)->whereIn('elevation_id', $ids)
+                ->update(['partial' => false, 'partial_note' => null, 'updated_at' => now()]);
+
+            $followUps = Shipment::where('status', 'draft')->where('id', '!=', $shipment->id)
+                ->whereHas('elevations', fn ($q) => $q->whereIn('fd_wo_elevations.id', $ids))->get();
+            foreach ($followUps as $draft) {
+                $draft->elevations()->detach($ids->all());
+                $untouched = $draft->id > $shipment->id && ! $draft->ship_date && blank($draft->notes) && ! $draft->trip_group_id
+                    && ! $draft->inspections()->exists() && ! $draft->documents()->exists();
+                if ($untouched && ! $draft->elevations()->exists()) {
+                    $draft->delete();
+                }
+            }
+        });
+    }
+
+    /**
+     * Completes elevations on the work order from their shipment. Steps still open keep their status (the line is
+     * done, the paperwork wasn't) and get a note of where it came from.
+     *
+     * @param  int[]  $elevationIds  ones not on the shipment, or complete already, are ignored
+     */
+    public function completeFromShipment(Shipment $shipment, array $elevationIds, string $date, string $by): void
+    {
+        $open = $shipment->elevations()->with('stages')->whereIn('fd_wo_elevations.id', $elevationIds)->whereNull('fd_wo_elevations.date_completed')->get();
+        foreach ($open as $row) {
+            FdWoElevation::findOrFail($row->id)->update(['date_completed' => $date]);
+            foreach ($row->stages->reject(fn ($s) => $s->isTerminal()) as $stage) {
+                \App\Models\FdStageLog::create(['stage_id' => $stage->id, 'user_id' => null,
+                    'message' => "Elevation marked complete from {$shipment->shipment_number} by {$by} with this step still open."]);
+            }
+        }
+    }
+
     /** @param int[] $elevationIds */
     public function move(Shipment $from, Shipment $to, array $elevationIds): void
     {

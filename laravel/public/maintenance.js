@@ -25,6 +25,7 @@ let assetSearchTimeout = null;
 // Initialize App
 async function initApp() {
   await loadDashboard();
+  await loadCalibrations();
   await loadAlerts();
   await loadUsers();
   await loadMachines();
@@ -56,10 +57,11 @@ async function initApp() {
 }
 
 // Maintenance Alerts (overdue / due soon)
+let upcomingTasks = [];
 async function loadAlerts() {
   try {
-    const upcoming = await authenticatedFetch('/maintenance/upcoming-tasks');
-    renderAlerts(upcoming);
+    upcomingTasks = await authenticatedFetch('/maintenance/upcoming-tasks');
+    renderAlerts(upcomingTasks);
   } catch (error) {
     console.error('Failed to load maintenance alerts:', error);
   }
@@ -69,13 +71,14 @@ function renderAlerts(items) {
   const card = document.getElementById('maintenanceAlertsCard');
   const list = document.getElementById('maintenanceAlertsList');
 
-  if (!items || items.length === 0) {
+  const calibrationHtml = calibrationAlertsHtml();   // maintenance-calibrations.js
+  if ((!items || items.length === 0) && !calibrationHtml) {
     card.style.display = 'none';
     return;
   }
 
   card.style.display = '';
-  list.innerHTML = items.map(t => {
+  list.innerHTML = calibrationHtml + (items || []).map(t => {
     const badgeClass = t.is_overdue ? 'overdue' : 'due-soon';
     const label = t.is_overdue ? 'OVERDUE' : 'DUE SOON';
     const due = fmtDay(t.next_due_date);
@@ -920,7 +923,7 @@ function renderCalendar() {
       const cls = t.is_overdue ? 'overdue' : (t.is_due_soon ? 'due-soon' : `priority-${t.priority}`);
       const machineName = t.machine ? t.machine.name : '';
       return `<span class="badge calendar-task ${cls}" title="${escapeHtml(t.title)} — ${escapeHtml(machineName)}" onclick="editTask(${t.id}); showModal(document.getElementById('taskModal'));">${escapeHtml(t.title)}</span>`;
-    }).join('');
+    }).join('') + (c.key ? calibrationCalendarHtml(c.key) : '');
 
     return `<div class="${classes.join(' ')}"><div class="calendar-day-number">${c.day}</div>${tasksHtml}</div>`;
   }).join('');

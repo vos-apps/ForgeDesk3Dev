@@ -56,6 +56,36 @@ class FdWoElevation extends Model
                 ]);
             }
         });
+
+        // Finished before the truck left but only marked so afterwards: it was never a part delivery.
+        static::updated(function (FdWoElevation $elevation) {
+            if ($elevation->date_completed && $elevation->wasChanged('date_completed')) {
+                app(\App\Services\Shipping\WorkOrderShipmentService::class)->clearIncompleteTags($elevation);
+            }
+        });
+    }
+
+    /**
+     * Completes the elevation once its last open step is done (`$last`, which gives the date and the credit).
+     * An elevation whose steps are all "not required" had no work to finish, so that is left to a person.
+     */
+    public function closeIfFinished(FdWoStage $last): void
+    {
+        if ($this->date_completed) {
+            return;
+        }
+        $stages = $this->stages()->get();
+        if (! $stages->every(fn ($s) => $s->isTerminal()) || ! $stages->contains('status', 'complete')) {
+            return;
+        }
+
+        $at = $last->completed_at ?? now();
+        // A backdated completion is a plain date; a real one is UTC, which in the evening is already tomorrow.
+        $this->date_completed = $at->format('H:i:s') === '00:00:00'
+            ? $at->toDateString()
+            : $at->copy()->setTimezone(\App\Services\CutFlow\CutStationStats::SHOP_TIMEZONE)->toDateString();
+        $this->completed_by_id = $last->completed_by_id;
+        $this->save();
     }
 
     public function shipments(): \Illuminate\Database\Eloquent\Relations\BelongsToMany

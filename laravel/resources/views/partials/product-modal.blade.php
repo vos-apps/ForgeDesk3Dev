@@ -2221,10 +2221,11 @@
       }).join('');
     }
 
+    // Replaces the shared one on pages that include this modal, so quotes have to be escaped here too.
     function escapeHtml(text) {
       const div = document.createElement('div');
       div.textContent = text;
-      return div.innerHTML;
+      return div.innerHTML.replace(/"/g, '&quot;').replace(/'/g, '&#39;');
     }
 
     function fmtQty(n) {

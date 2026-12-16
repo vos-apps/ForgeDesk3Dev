@@ -143,6 +143,7 @@ class UserController extends Controller
             'role_display_name' => $user->roleModel?->display_name ?? ucfirst($user->role),
             'is_active' => $user->is_active,
             'is_disabled' => (bool) $user->is_disabled,
+            'mobile_app_access' => (bool) $user->mobile_app_access,
             'door_label_printer_id' => $user->door_label_printer_id,
             'box_label_printer_id' => $user->box_label_printer_id,
             'must_change_password' => $user->must_change_password,

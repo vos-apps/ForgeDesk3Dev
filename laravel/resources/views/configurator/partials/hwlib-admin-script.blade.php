@@ -1171,7 +1171,7 @@
     hwItemPopulateSubcategorySelect(i?.category_id, i?.subcategory_id);
     document.getElementById('hwlib-item-name').value = i?.name || '';
     document.getElementById('hwlib-item-pn').value = i?.pn || '';
-    document.getElementById('hwlib-item-manufacturer').value = i?.manufacturer || '';
+    fillManufacturerSelect(document.getElementById('hwlib-item-manufacturer'), hwItems, i?.manufacturer);
     document.getElementById('hwlib-item-model').value = i?.model_number || '';
     document.getElementById('hwlib-item-notes').value = i?.notes || '';
     document.getElementById('hwlib-item-minwidth').value = i?.min_width ?? '';
@@ -1765,7 +1765,7 @@
     const opening = form.classList.contains('d-none');
     form.classList.toggle('d-none');
     if (opening) {
-      rowEl.querySelector('.hwlib-si-qa-mfr').value = rowEl.querySelector('.hwlib-si-manufacturer').value || '';
+      fillManufacturerSelect(rowEl.querySelector('.hwlib-si-qa-mfr'), hwItems, rowEl.querySelector('.hwlib-si-manufacturer').value);
       rowEl.querySelector('.hwlib-si-qa-name').focus();
     }
   }
@@ -1786,9 +1786,9 @@
       hwItems.push(res.item);
 
       const mfrSelect = rowEl.querySelector('.hwlib-si-manufacturer');
-      mfrSelect.innerHTML = hwSiManufacturerOptionsHtml(categoryId, manufacturer);
+      mfrSelect.innerHTML = hwSiManufacturerOptionsHtml(categoryId, res.item.manufacturer);
       const partSelect = rowEl.querySelector('.hwlib-si-part');
-      partSelect.innerHTML = hwSiPartOptionsHtml(categoryId, manufacturer, res.item.id);
+      partSelect.innerHTML = hwSiPartOptionsHtml(categoryId, res.item.manufacturer, res.item.id);
       hwSiRenderFunctions(rowEl, res.item.id, []);
       hwSiRenderValues(rowEl, res.item.id, []);
 
@@ -1844,7 +1844,7 @@
         <div class="hwlib-si-quickadd-form d-none mt-2 p-2 rounded bg-body-tertiary">
           <div class="small text-muted mb-1">New part (added to the library and flagged for review):</div>
           <div class="d-flex gap-2 align-items-center">
-            <input type="text" class="form-control form-control-sm hwlib-si-qa-mfr" placeholder="Manufacturer" style="max-width:180px">
+            <select class="form-select form-select-sm hwlib-si-qa-mfr" aria-label="Manufacturer" style="max-width:200px"></select>
             <input type="text" class="form-control form-control-sm hwlib-si-qa-name" placeholder="Part name" style="max-width:240px">
             <input type="text" class="form-control form-control-sm hwlib-si-qa-pn" placeholder="Part number" style="max-width:160px">
             <button type="button" class="btn btn-sm btn-primary" onclick="hwSiQuickAddSave(this)">Add part</button>

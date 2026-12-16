@@ -162,7 +162,7 @@
             <div class="col-md-3 mb-3"><label class="form-label">PN</label><input type="text" class="form-control" id="hwlib-item-pn"></div>
           </div>
           <div class="row">
-            <div class="col-md-4 mb-3"><label class="form-label">Manufacturer</label><input type="text" class="form-control" id="hwlib-item-manufacturer"></div>
+            <div class="col-md-4 mb-3"><label class="form-label">Manufacturer</label><select class="form-select" id="hwlib-item-manufacturer"></select></div>
             <div class="col-md-4 mb-3"><label class="form-label">Model Number</label><input type="text" class="form-control" id="hwlib-item-model"></div>
             <div class="col-md-4 mb-3"><label class="form-label">Notes</label><input type="text" class="form-control" id="hwlib-item-notes"></div>
           </div>
