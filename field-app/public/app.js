@@ -288,12 +288,18 @@ async function refresh() {
 
 let flushing = false;
 let retryTimer;
+// Never two records with the same `created`: the outbox sends oldest-first by it, and a Post-Trip's partial-load
+// request has to reach ForgeDesk before the Post-Trip itself (which closes the shipment to new trips).
+let lastCreated = 0;
+// Set when something is queued while a flush is already running, so that flush goes round again for it.
+let flushAgain = false;
 
 async function enqueue(kind, assetNumber, payload, photos) {
+  lastCreated = Math.max(Date.now(), lastCreated + 1);
   const rec = {
     submission_uuid: uuidv4(), kind, asset_number: assetNumber,
     submitted_at: new Date().toISOString(), payload, photos: photos || [],
-    status: 'pending', error: null, attempts: 0, created: Date.now(),
+    status: 'pending', error: null, attempts: 0, created: lastCreated,
   };
   await db.put(rec);
   state.outbox = await db.outbox();
@@ -303,8 +309,10 @@ async function enqueue(kind, assetNumber, payload, photos) {
 
 /** Send queued submissions oldest-first. Stops (and retries later) on network trouble. */
 async function flush() {
-  if (flushing) return;
+  if (flushing) { flushAgain = true; return; }
   flushing = true;
+  flushAgain = false;
+  let stopped = false;
   try {
     for (const rec of await db.outbox()) {
       if (rec.status === 'failed') continue;
@@ -321,7 +329,7 @@ async function flush() {
         await saveSnapshot();
         state.online = true;
       } catch (e) {
-        if (e instanceof ApiError && e.status === 401) { state.needLogin = true; break; }
+        if (e instanceof ApiError && e.status === 401) { state.needLogin = true; stopped = true; break; }
         if (e instanceof ApiError && e.status >= 400 && e.status < 500 && e.status !== 429) {
           // The server understood and refused it (e.g. the asset was retired). Keep it visible.
           await db.put({ ...rec, status: 'failed', error: e.message, attempts: rec.attempts + 1 });
@@ -331,6 +339,7 @@ async function flush() {
         await db.put({ ...rec, attempts: rec.attempts + 1 });
         clearTimeout(retryTimer);
         retryTimer = setTimeout(flush, Math.min(60000, 5000 * 2 ** Math.min(rec.attempts, 4)));
+        stopped = true;
         break;
       }
     }
@@ -340,6 +349,7 @@ async function flush() {
     updateBanner();
     softRender();
   }
+  if (flushAgain && !stopped) flush();
 }
 
 /** Pull fresh data and repaint list screens. Never touches a form the user may be filling in. */
@@ -1173,28 +1183,42 @@ function viewShipmentCheck(number, phase) {
   // Photos are taken in one place. A "photos" question has no card of its own: the load photos answer it.
   const photoItems = items.filter((i) => i.input_type === 'photo');
   const photoTitle = pre ? 'Photos of the load' : 'Photos of the delivery';
+  // The Post-Trip goes in steps (dev item #73): the inspection with the signature and load photos, then whether this
+  // was the full trip (this replaces the Partial load card once shipped), then the signed packing slip if there is one.
+  const post = !pre;
+  const askTrip = post && canAskPartial(sh);
   $app.innerHTML = `
     ${topbar(pre ? 'Pre-Trip' : 'Post-Trip', card, '', shipName(sh))}${statusBanner()}
     ${sh.destination ? `<p class="muted small" style="margin-top:0">${esc(sh.destination)}</p>` : ''}
     ${workOrdersHtml(sh)}
     <form id="f" novalidate>
+      ${post ? '<p class="wiz-step" id="wizstep" aria-live="polite"></p>' : ''}
+      <div data-step="1">
       ${groups.map((g) => [g, g.items.filter((i) => i.input_type !== 'photo')]).filter(([, asked]) => asked.length)
         .map(([g, asked]) => `<div class="card"><div class="row"><h2 class="grow" style="margin:0">${esc(g.type_name)}</h2></div>
         ${asked.map(deliveryItemHtml).join('')}</div>`).join('')}
       <div class="card" id="loadphotos"><h2>${photoTitle}</h2>
         ${photoItems.map((i) => `<p class="small" style="margin:0 0 8px"><strong>${esc(i.label)}</strong>${i.required ? ' <span class="muted">(required)</span>' : ''}</p>`).join('')}
         <div id="ph"></div></div>
-      ${pre ? '' : `<div class="card" id="ticketcard"><h2>${icon('clipboard')} Signed shipping ticket</h2>
-        <p class="small muted" style="margin:0 0 8px">Photograph the packing list / shipping ticket once it’s signed. It’s filed with the shipment for the office.</p>
-        <div id="tk"></div></div>
-      <div class="card" id="sigcard"><h2>${icon('pen')} Signature</h2>
+      ${pre ? '' : `<div class="card" id="sigcard"><h2>${icon('pen')} Signature</h2>
         <p class="small muted" style="margin:0 0 8px">Have the person receiving the delivery sign below.</p>
         <div id="sig"></div>
         <label for="signer">Signed by (print name)</label>
         <input id="signer" type="text" maxlength="120" autocomplete="off" autocapitalize="words"></div>`}
       <div class="card"><label for="n" style="margin-top:0">Notes</label><textarea id="n" maxlength="5000"></textarea></div>
+      </div>
+      ${askTrip ? `<div data-step="2" hidden><div class="card" id="tripcard"><h2>${icon('truck')} Is this the full trip?</h2>
+        <p class="small muted" style="margin:0 0 10px">If not everything fit on this truck, the office adds another trip for the rest, on the same day with the same details, with its own Pre-Trip and Post-Trip.</p>
+        <div class="seg two" role="radiogroup" aria-label="Is this the full trip?">
+          <label><input type="radio" name="trip" value="full"><span class="pick">${icon('check')} Full trip</span></label>
+          <label><input type="radio" name="trip" value="more"><span class="pick">${icon('truck')} Another load needed</span></label></div>
+        <div id="tripmore" hidden><label for="pn">What’s left (optional)</label>
+          <input id="pn" maxlength="500" autocomplete="off" placeholder="e.g. 2 frames and the glass"></div></div></div>` : ''}
+      ${post ? `<div data-step="3" hidden><div class="card" id="ticketcard"><h2>${icon('clipboard')} Signed packing slip</h2>
+        <p class="small muted" style="margin:0 0 8px">If you have the signed packing slip / shipping ticket, take a picture of it. It’s filed with the shipment for the office. Skip this if there isn’t one.</p>
+        <div id="tk"></div></div></div>` : ''}
       <p id="err" class="err" role="alert"></p>
-      <div class="sticky-submit"><button class="btn primary" type="submit">${pre ? 'Submit Pre-Trip' : 'Submit Post-Trip'}</button></div>
+      <div class="sticky-submit${post ? ' wiz-nav' : ''}">${post ? '<button class="btn" type="button" id="back" hidden>Back</button>' : ''}<button class="btn primary" type="submit" id="go">${pre ? 'Submit Pre-Trip' : 'Submit Post-Trip'}</button></div>
     </form>`;
   const form = document.getElementById('f');
   // One submission carries at most 30 photos; a Post-Trip keeps 4 of them for the signed ticket and 1 for the signature.
@@ -1235,17 +1259,50 @@ function viewShipmentCheck(number, phase) {
   if (ticket) bindPhotoDraft(form, ticket, 'ticket');
   if (sig) { sig.onChange(check.recheck); bindPhotoDraft(form, sig, 'signature'); }
 
+  // Post-Trip steps: one form, one step showing at a time, so the draft and the checks cover all of it.
+  const steps = post ? [...form.querySelectorAll('[data-step]')] : [];
+  const STEP_NAMES = { 1: 'Inspection & signature', 2: 'Full trip or another load', 3: 'Signed packing slip' };
+  let at = 0;
+  const showStep = (n) => {
+    at = n;
+    steps.forEach((el, i) => { el.hidden = i !== n; });
+    document.getElementById('wizstep').textContent = `Step ${n + 1} of ${steps.length} · ${STEP_NAMES[steps[n].dataset.step]}`;
+    document.getElementById('back').hidden = n === 0;
+    document.getElementById('go').textContent = n === steps.length - 1 ? 'Submit Post-Trip' : 'Next';
+    document.getElementById('err').textContent = '';
+    window.scrollTo(0, 0);
+  };
+  if (post) {
+    showStep(0);
+    document.getElementById('back').addEventListener('click', () => showStep(at - 1));
+    form.addEventListener('change', (e) => {
+      if (e.target.name === 'trip') document.getElementById('tripmore').hidden = e.target.value !== 'more';
+    });
+  }
+
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
-    if (!check.valid()) return;
-    if (ticket && !ticket.get().length
-      && !confirm('No photo of the signed shipping ticket. Submit the Post-Trip without it?')) {
-      document.getElementById('ticketcard').scrollIntoView({ behavior: 'smooth', block: 'center' });
-      return;
+    if (post && at < steps.length - 1) {          // "Next" (or Enter in a field) on an earlier step
+      const step = steps[at].dataset.step;
+      if (step === '1') {
+        if (!check.valid()) return;
+        if (!sig.get().length
+          && !(await confirmSheet('No signature', 'Nobody has signed for this delivery. Go on without a signature?', 'Go on without'))) {
+          document.getElementById('sigcard').scrollIntoView({ behavior: 'smooth', block: 'center' });
+          return;
+        }
+      }
+      if (step === '2' && !form.querySelector('input[name=trip]:checked')) {
+        const tripCard = document.getElementById('tripcard');
+        tripCard.classList.add('missing');
+        document.getElementById('err').textContent = 'Say whether this is the full trip.';
+        toast('Say whether this is the full trip.');
+        return;
+      }
+      return showStep(at + 1);
     }
-    if (sig && !sig.get().length
-      && !(await confirmSheet('No signature', 'Nobody has signed for this delivery. Submit the Post-Trip without a signature?', 'Submit without'))) {
-      document.getElementById('sigcard').scrollIntoView({ behavior: 'smooth', block: 'center' });
+    if (!check.valid()) {
+      if (post && at) { showStep(0); check.valid(); }
       return;
     }
     const photos = pics.get();
@@ -1269,6 +1326,13 @@ function viewShipmentCheck(number, phase) {
       return go(card);
     }
     const kind = pre ? 'shipment_precheck' : 'shipment_inspection';
+    // "Another load needed": queued just before the Post-Trip so ForgeDesk adds the trip while the shipment is still
+    // open (the Post-Trip moves it on to verification, after which no trip can be added).
+    const anotherLoad = askTrip && form.querySelector('input[name=trip]:checked')?.value === 'more' && canAskPartial(now);
+    if (anotherLoad) {
+      const note = document.getElementById('pn').value.trim();
+      await enqueue('shipment_partial', sh.shipment_number, note ? { note } : {}, []);
+    }
     // Ticket photos go after the load photos, then the signature; their positions tell ForgeDesk which ones they are.
     const ticketPhotos = ticket ? ticket.get() : [];
     const ticketAt = ticketPhotos.map((_, n) => photos.length + n);
@@ -1281,7 +1345,7 @@ function viewShipmentCheck(number, phase) {
     await clearDraft();
     justSent = `${kind}:${sh.shipment_number}`;
     await sleep(150);
-    toast(`${pre ? 'Pre-Trip' : 'Post-Trip'} saved${failed ? ' with problems. The office will be notified.' : '.'}${state.online ? '' : ' It will send when you’re online.'}`);
+    toast(`${pre ? 'Pre-Trip' : 'Post-Trip'} saved${failed ? ' with problems. The office will be notified.' : '.'}${anotherLoad ? ' Another trip will be added for the rest.' : ''}${state.online ? '' : ' It will send when you’re online.'}`);
     go(card);
   });
 }
@@ -1349,8 +1413,17 @@ function viewShipment(number) {
   });
 }
 
+/** Whether this phone can still ask for another trip for the rest of this load. */
+function canAskPartial(sh) {
+  if (!['draft', 'pre_check_done', 'shipped'].includes(sh.status) || !(canInspect() || canManage())) return false;
+  if (sentFor('shipment_partial').has(sh.shipment_number)) return false;
+  const elevations = (sh.work_orders || []).flatMap((w) => w.elevations || []);
+  return !(elevations.length && elevations.every((e) => e.partial));
+}
+
 /**
  * "This load is a partial": when the work order won't fit on one truck, the crew asks for another trip for the rest.
+ * The card is for before the truck leaves; once the shipment is shipped the Post-Trip asks instead (dev item #73).
  * Hidden once sent, or once ForgeDesk has tagged every elevation on this load partial (e.g. from another phone).
  */
 function partialLoadHtml(sh) {
@@ -1362,6 +1435,7 @@ function partialLoadHtml(sh) {
   if (elevations.length && elevations.every((e) => e.partial)) {
     return '<div class="card"><h2>Partial load</h2><p class="small muted" style="margin:0">This load is marked partial. The rest is on another trip.</p></div>';
   }
+  if (sh.status === 'shipped') return '';
   return `<form id="partial" class="card"><h2>Partial load</h2>
     <p class="small muted" style="margin:0 0 8px">Not everything fits on this truck? Add another trip for the rest. It gets the same details and date, and its own Pre-Trip and Post-Trip.</p>
     <label for="pn" style="margin-top:0">What’s left (optional)</label><input id="pn" maxlength="500" autocomplete="off" placeholder="e.g. 2 frames and the glass">

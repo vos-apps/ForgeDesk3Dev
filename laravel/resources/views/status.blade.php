@@ -132,6 +132,23 @@
         </div>
       </div>
 
+      <!-- Mounted Volumes -->
+      <div class="row row-cards mb-3">
+        <div class="col-12">
+          <div class="card">
+            <div class="card-header">
+              <h3 class="card-title"><i class="ti ti-database-cog me-2"></i>Mounted Volumes</h3>
+            </div>
+            <div class="table-responsive">
+              <table class="table table-vcenter card-table">
+                <thead><tr><th>Volume</th><th>Type</th><th style="width:30%">Used</th><th class="text-end">Used</th><th class="text-end">Free</th><th class="text-end">Size</th></tr></thead>
+                <tbody id="volumeRows"><tr><td colspan="6" class="text-muted text-center">-</td></tr></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </div>
+
       <!-- Database Info -->
       <div class="row row-deck row-cards mb-3">
         <div class="col-lg-4">
@@ -580,6 +597,19 @@
       bar.className = 'progress-bar' + (svc.storage.disk_used_percent > 90 ? ' bg-danger' : svc.storage.disk_used_percent > 75 ? ' bg-warning' : ' bg-primary');
       document.getElementById('diskFree').textContent = svc.storage.disk_free_human;
       document.getElementById('diskTotal').textContent = svc.storage.disk_total_human;
+
+      // Mounted volumes
+      const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+      const vols = data.volumes || [];
+      document.getElementById('volumeRows').innerHTML = vols.length ? vols.map((v) => {
+        const color = v.used_percent > 90 ? 'bg-danger' : v.used_percent > 75 ? 'bg-warning' : 'bg-primary';
+        return '<tr><td><div class="fw-medium">' + esc(v.label) + (v.read_only ? ' <span class="badge bg-secondary-lt ms-1">read-only</span>' : '') + '</div>'
+          + '<div class="small text-muted font-monospace">' + esc(v.mount) + '</div></td>'
+          + '<td class="text-muted">' + esc(v.type) + '</td>'
+          + '<td><div class="d-flex align-items-center gap-2"><div class="progress flex-fill"><div class="progress-bar ' + color + '" style="width:' + v.used_percent + '%"></div></div>'
+          + '<span class="small text-muted" style="min-width:3rem">' + v.used_percent + '%</span></div></td>'
+          + '<td class="text-end">' + esc(v.used_human) + '</td><td class="text-end">' + esc(v.free_human) + '</td><td class="text-end">' + esc(v.total_human) + '</td></tr>';
+      }).join('') : '<tr><td colspan="6" class="text-muted text-center">No volume information available.</td></tr>';
 
       // Database
       const db = data.database;

@@ -44,7 +44,8 @@ class WelcomeNewUserNotification extends Notification implements ShouldQueue
             ->action('Log in to ForgeDesk', $loginUrl)
             ->line("For security, you must sign in and set a new password within {$window}. After that the temporary password stops working and an administrator will need to resend your invitation.")
             ->line('If you were not expecting this email, please contact your ForgeDesk administrator.')
-            ->salutation('Regards, The ForgeDesk Team');
+            ->salutation('Regards, The ForgeDesk Team')
+            ->markdown('notifications::email', ['footerTag' => 'FD-Account']);
     }
 
     /**

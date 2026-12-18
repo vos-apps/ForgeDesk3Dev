@@ -51,7 +51,8 @@ class PasswordResetNotification extends Notification implements ShouldQueue
             ->action('Reset Password', $resetUrl)
             ->line("This password reset link will expire in {$expiryMinutes} minutes.")
             ->line('If you did not request a password reset, no further action is required.')
-            ->salutation('Regards, The ForgeDesk Team');
+            ->salutation('Regards, The ForgeDesk Team')
+            ->markdown('notifications::email', ['footerTag' => 'FD-Account']);
     }
 
     /**

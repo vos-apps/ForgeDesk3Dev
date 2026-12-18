@@ -1,4 +1,4 @@
-@component('mail::message')
+@component('mail::message', ['footerTag' => 'FD-Purchasing'])
 # Purchase Order Awaiting Your Approval
 
 **{{ $poNumber }}** has been submitted and is waiting on your approval in ForgeDesk.

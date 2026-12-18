@@ -14,8 +14,9 @@ use Illuminate\Support\Facades\DB;
 /**
  * The CNC programmers' worklist: one row per elevation (line item) that has a
  * programming step ("Program", "Programmed", "CNC Programming"... — any step
- * whose name contains "program"). Ranked like the Work Queue: in-progress
- * first, then work-order priority, then the line's requested date. A programmer can drag lines into
+ * whose name contains "program"). Ranked by work-order priority,
+ * then the line's requested date. Starting a line doesn't move it: it keeps its place so the row under
+ * the cursor doesn't change between clicks (dev item #74). A programmer can drag lines into
  * their own order (programming_rank), which takes precedence until reset; it never touches the work
  * orders' own priority, which the Work Queue owns.
  *
@@ -65,7 +66,6 @@ class ProgrammingQueueController extends Controller
             // Finished lines stay at the bottom; among the rest, hand-ordered lines come first in their dragged order.
             ->orderByRaw("CASE WHEN fd_wo_stages.status = 'complete' THEN 1 ELSE 0 END")
             ->orderByRaw('fd_wo_stages.programming_rank IS NULL, fd_wo_stages.programming_rank ASC')
-            ->orderByRaw("CASE fd_wo_stages.status WHEN 'in_progress' THEN 0 WHEN 'pending' THEN 1 ELSE 2 END")
             ->orderByRaw('w.priority IS NULL, w.priority ASC')
             ->orderByRaw('e.date_requested IS NULL, e.date_requested ASC')
             ->orderBy('fd_wo_stages.id')

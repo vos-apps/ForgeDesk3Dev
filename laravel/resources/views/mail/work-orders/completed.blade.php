@@ -1,4 +1,4 @@
-@component('mail::message')
+@component('mail::message', ['footerTag' => 'FD-WorkOrder'])
 # Work Order Completed
 
 **{{ $label }}** has been marked complete in ForgeDesk.

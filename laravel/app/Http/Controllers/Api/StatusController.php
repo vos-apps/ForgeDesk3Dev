@@ -30,6 +30,7 @@ class StatusController extends Controller
             'application' => $this->getApplicationInfo($startTime),
             'database' => $this->getDatabaseInfo(),
             'services' => $this->getServicesStatus(),
+            'volumes' => $this->getVolumes(),
             'inventory' => $this->getInventoryStats(),
             'operations' => $this->getOperationsStats(),
             'users' => $this->getUserStats(),
@@ -368,6 +369,75 @@ class StatusController extends Controller
         $parts[] = $minutes.'m';
 
         return implode(' ', $parts);
+    }
+
+    /**
+     * Size and usage of each mounted volume the app container sees: its own root plus the bind, NFS and
+     * named-volume mounts (dev item #72). Virtual filesystems and single-file mounts (/etc/hosts, php.ini)
+     * are left out. Server addresses and export paths aren't returned: any signed-in user can open /status.
+     */
+    private function getVolumes(): array
+    {
+        $mounts = @file('/proc/mounts', FILE_IGNORE_NEW_LINES) ?: [];
+        $virtual = ['proc', 'sysfs', 'cgroup', 'cgroup2', 'devpts', 'mqueue', 'tmpfs', 'devtmpfs', 'securityfs',
+            'debugfs', 'tracefs', 'pstore', 'bpf', 'configfs', 'fusectl', 'hugetlbfs', 'autofs', 'binfmt_misc', 'nsfs', 'ramfs'];
+        $volumes = [];
+
+        foreach ($mounts as $line) {
+            $parts = explode(' ', $line);
+            if (count($parts) < 3) {
+                continue;
+            }
+            // /proc/mounts writes spaces and other specials in paths as octal escapes (\040).
+            $path = preg_replace_callback('/\\\\([0-7]{3})/', fn ($m) => chr(octdec($m[1])), $parts[1]);
+            $type = $parts[2];
+            if (in_array($type, $virtual, true) || isset($volumes[$path])
+                || str_starts_with($path, '/proc') || str_starts_with($path, '/sys') || str_starts_with($path, '/dev')
+                || ! @is_dir($path)) {
+                continue;
+            }
+
+            $total = @disk_total_space($path);
+            $free = @disk_free_space($path);
+            if (! $total) {
+                continue;
+            }
+            $used = $total - (float) $free;
+
+            $volumes[$path] = [
+                'mount' => $path,
+                'label' => $this->volumeLabel($path),
+                'type' => $type,
+                'read_only' => in_array('ro', explode(',', $parts[3] ?? ''), true),
+                'total' => $total,
+                'used' => $used,
+                'free' => $free,
+                'total_human' => $this->formatBytes($total),
+                'used_human' => $this->formatBytes($used),
+                'free_human' => $this->formatBytes($free),
+                'used_percent' => round($used / $total * 100, 1),
+            ];
+        }
+
+        // Container root first, then by mount point.
+        uksort($volumes, fn ($a, $b) => ($a !== '/') <=> ($b !== '/') ?: strcmp($a, $b));
+
+        return array_values($volumes);
+    }
+
+    private function volumeLabel(string $path): string
+    {
+        $base = rtrim(base_path(), '/');
+
+        return match (true) {
+            $path === '/' => 'Container disk',
+            $path === $base => 'Application code',
+            $path === storage_path('app/private') => 'Private files',
+            $path === storage_path('app/public') => 'Public uploads',
+            $path === storage_path() => 'Storage',
+            $path === public_path() => 'Public assets',
+            default => ucwords(str_replace(['-', '_'], ' ', basename($path))),
+        };
     }
 
     private function formatBytes($bytes)

@@ -71,7 +71,8 @@ class ProgrammingQueueTest extends TestCase
         $this->assertNotContains($d['Cut']->id, $ids);
     }
 
-    public function test_in_progress_ranks_before_pending_then_by_work_order_priority(): void
+    // Dev item #74: starting a line must not move it, or the next click lands on a different row.
+    public function test_ranked_by_work_order_priority_and_starting_a_line_does_not_move_it(): void
     {
         $low = $this->wo(['priority' => 5]);
         $high = $this->wo(['priority' => 1]);
@@ -82,7 +83,7 @@ class ProgrammingQueueTest extends TestCase
         $ids = $this->ids($this->getJson('/api/v1/programming-queue')->json());
 
         $this->assertSame(
-            [$busy['Programmed']->id, $highLine['Programmed']->id, $lowLine['Programmed']->id],
+            [$highLine['Programmed']->id, $lowLine['Programmed']->id, $busy['Programmed']->id],
             $ids
         );
     }
