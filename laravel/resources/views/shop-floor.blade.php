@@ -9,6 +9,8 @@
   {{-- Apply the persisted/OS theme before first paint to avoid a flash of light. --}}
   <script src="{{ asset('assets/tabler/js/tabler-theme.min.js') }}"></script>
   <link href="{{ asset('assets/tabler/css/tabler.min.css') }}" rel="stylesheet">
+  {{-- Colour fallbacks for Safari before 15.4 (older iPads); newer browsers skip it. --}}
+  <link href="{{ asset('assets/tabler/css/tabler-compat.css') }}" rel="stylesheet">
   <link href="{{ asset('assets/tabler/css/tabler-themes.min.css') }}" rel="stylesheet">
   <link href="https://cdn.jsdelivr.net/npm/@tabler/icons-webfont@3.49.0/dist/tabler-icons.min.css" rel="stylesheet">
   <style>
@@ -186,6 +188,16 @@
     .stage-btn.blocked,      .sf-chip.blocked      { --sf-c: var(--tblr-red); }
     .stage-btn.not_required, .sf-chip.not_required { --sf-c: var(--tblr-blue); }
     .stage-btn.on_hold,      .sf-chip.on_hold      { --sf-c: var(--tblr-orange); }
+    /* Safari before 16.2 (older iPads) has no color-mix(): tint with the status colour's rgb channels instead. */
+    @supports not (color: color-mix(in oklab, red 50%, blue)) {
+      .stage-btn, .sf-chip { background: rgba(var(--sf-rgb, var(--tblr-secondary-rgb)), .18); color: var(--tblr-body-color); }
+      .stage-btn.pending,      .sf-chip.pending      { --sf-rgb: var(--tblr-secondary-rgb); }
+      .stage-btn.in_progress,  .sf-chip.in_progress  { --sf-rgb: var(--tblr-yellow-rgb); }
+      .stage-btn.complete,     .sf-chip.complete     { --sf-rgb: var(--tblr-green-rgb); }
+      .stage-btn.blocked,      .sf-chip.blocked      { --sf-rgb: var(--tblr-red-rgb); }
+      .stage-btn.not_required, .sf-chip.not_required { --sf-rgb: var(--tblr-blue-rgb); }
+      .stage-btn.on_hold,      .sf-chip.on_hold      { --sf-rgb: var(--tblr-orange-rgb); }
+    }
     .stage-btn.on_hold { border: 2px dashed var(--sf-c); }
 
     /* ── Status summary chips ── */
@@ -199,7 +211,7 @@
 
     /* ── PIN overlay ── */
     .sf-pin-overlay {
-      position: fixed; inset: 0; z-index: 9999;
+      position: fixed; top: 0; right: 0; bottom: 0; left: 0; z-index: 9999;
       background: rgba(0,0,0,.55); backdrop-filter: blur(3px);
       display: flex; align-items: center; justify-content: center;
     }
@@ -222,7 +234,7 @@
 
     /* ── Shared prompt overlay ── */
     .sf-prompt {
-      position: fixed; inset: 0; z-index: 4000;
+      position: fixed; top: 0; right: 0; bottom: 0; left: 0; z-index: 4000;
       background: rgba(0,0,0,.5);
       align-items: center; justify-content: center;
     }
@@ -354,6 +366,10 @@
     <span id="sf-summary" class="d-none d-md-inline"></span>
     <span class="text-secondary" id="sf-wo-count"></span>
     <span class="text-secondary small d-none d-lg-inline" id="sf-updated" title="Board refreshes every minute"></span>
+    <label class="d-none align-items-center gap-1 mb-0" id="sf-printer-wrap" title="Labels from this tablet print here">
+      <i class="ti ti-printer text-secondary"></i>
+      <select class="form-select form-select-sm" id="sf-printer" onchange="sfSetPrinter(this.value)" aria-label="Label printer for this tablet"></select>
+    </label>
     <button type="button" class="sf-theme-toggle" id="sf-theme-toggle" onclick="sfToggleTheme()" title="Toggle light / dark" aria-label="Toggle light / dark">
       <i class="ti ti-sun-moon"></i>
     </button>
@@ -450,6 +466,7 @@ const API = (path, opts = {}) =>
     credentials: 'include',
     headers: {
       'Content-Type': 'application/json',
+      'Accept': 'application/json',
       'X-CSRF-TOKEN': document.querySelector('meta[name="csrf-token"]')?.content || '',
       // Proves the PIN sign-in happened on this device; the server only honours
       // a manager/admin gate override when this matches the fab_user_id sent.
@@ -554,7 +571,37 @@ async function init() {
   sfLoadSession();
   sfApplySession();
   if (sfPref.get('hide_done') === '1') { hideDone = true; document.getElementById('btn-hide-done').classList.add('active'); }
+  sfLoadPrinters();
   await reload();
+}
+
+// ── Label printer ──────────────────────────────────────────────────────────
+// Labels go to the PIN-signed-in fab user's printer (Admin > Fab Users). With no one signed in, or a
+// fab user without one, they go to this tablet's choice here, kept on the device. Blank = company default.
+async function sfLoadPrinters() {
+  try {
+    const r = await API('/shop/printers');
+    if (!r.ok) return;
+    const { printers = [], default_printer } = await r.json();
+    if (!printers.length) return;
+    const saved = sfPref.get('printer');
+    // A printer removed in Admin falls back to the default rather than failing every print.
+    if (saved && !printers.some(p => String(p.id) === saved)) sfPref.set('printer', '');
+    const def = printers.find(p => p.id === default_printer);
+    const select = document.getElementById('sf-printer');
+    select.innerHTML = `<option value="">${esc(def ? `Default (${def.name})` : 'Default printer')}</option>` +
+      printers.map(p => `<option value="${p.id}">${esc(p.name)}</option>`).join('');
+    select.value = sfPref.get('printer') || '';
+    document.getElementById('sf-printer-wrap').classList.replace('d-none', 'd-flex');
+  } catch (e) {
+    console.error('Could not load printers', e);
+  }
+}
+
+function sfSetPrinter(id) {
+  sfPref.set('printer', id || '');
+  const name = document.getElementById('sf-printer').selectedOptions[0]?.textContent || '';
+  fabToast(`Labels from this tablet now print to ${name}.`, 'success');
 }
 
 async function sfLoadUsers() {
@@ -743,7 +790,8 @@ function elevBlock(e) {
 
   const allStages = e.stages || [];
   const stagesBtns = allStages.map(s => {
-    const who = s.completed_by_name || s.assigned_name || '';
+    // Only a completer is named as such; an assignee is labelled, not credited with the work.
+    const who = s.completed_by_name || (s.assigned_name ? `Assigned: ${s.assigned_name}` : '');
     const blocker = sfStageBlocker(s, allStages);
     const tip  = blocker
       ? `Blocked by “${blocker.name}” · hold for options`
@@ -782,9 +830,12 @@ function elevBlock(e) {
 async function sfPrintLabel(btn, elevId) {
   btn.disabled = true;
   try {
-    const r = await API(`/shop/elevations/${elevId}/label`, { method: 'POST' });
+    // A PIN-signed-in fab user's own printer wins on the server; else this tablet's choice; else the company default.
+    const printer = sfPref.get('printer');
+    const body = { ...(printer ? { printer } : {}), ...(sfFabUser ? { fab_user_id: sfFabUser.user_id } : {}) };
+    const r = await API(`/shop/elevations/${elevId}/label`, { method: 'POST', body: JSON.stringify(body) });
     const data = await r.json().catch(() => ({}));
-    const sent = data.fake ? 'Simulated print (printer disabled).' : 'Label sent to the shop printer.';
+    const sent = data.fake ? 'Simulated print (printer disabled).' : `Label sent to ${data.printer_name || 'the shop printer'}.`;
     fabToast(r.ok ? sent : (data.message || 'Could not print the label.'), r.ok ? 'success' : 'error');
   } catch (e) {
     console.error(e);
@@ -1222,6 +1273,7 @@ function sfCheckElevationCompletionById(elevId) {
   if (!elev || !(elev.stages || []).length) return;
   const TERMINAL = ['complete', 'not_required'];
   const allTerminal = elev.stages.every(s => TERMINAL.includes(s.status));
+  // The server completes it with its last step; ask only when every step was "not required".
   if (allTerminal && !elev.date_completed) {
     sfShowElevCompletePrompt(elev);
   }

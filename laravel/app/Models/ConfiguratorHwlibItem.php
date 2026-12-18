@@ -31,6 +31,29 @@ class ConfiguratorHwlibItem extends Model
         'replaces_strike_for' => 'array',
     ];
 
+    /** "Von Duprin", "VonDuprin" and "VON-DUPRIN" are the same maker. */
+    public static function manufacturerKey(?string $name): string
+    {
+        return preg_replace('/[^\p{L}\p{N}]/u', '', mb_strtolower((string) $name));
+    }
+
+    /**
+     * The spelling to store for a typed manufacturer: the one other items already use most, else as typed.
+     * `$exceptId` leaves out the item being saved, so the only item of a maker can still be corrected.
+     */
+    public static function canonicalManufacturer(?string $name, ?int $exceptId = null): ?string
+    {
+        $name = trim(preg_replace('/\s+/u', ' ', (string) $name));
+        if ($name === '') {
+            return null;
+        }
+        $key = self::manufacturerKey($name);
+
+        return self::whereNotNull('manufacturer')->when($exceptId, fn ($q) => $q->whereKeyNot($exceptId))
+            ->selectRaw('manufacturer, count(*) as uses')->groupBy('manufacturer')->orderByDesc('uses')->orderBy('manufacturer')
+            ->pluck('manufacturer')->first(fn ($m) => $key !== '' && self::manufacturerKey($m) === $key) ?? $name;
+    }
+
     public function category()
     {
         return $this->belongsTo(ConfiguratorHwlibCategory::class, 'category_id');

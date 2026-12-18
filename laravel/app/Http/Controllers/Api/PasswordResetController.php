@@ -39,24 +39,8 @@ class PasswordResetController extends Controller
             ], 200);
         }
 
-        // Delete any existing reset tokens for this user
-        DB::table('password_reset_tokens')
-            ->where('email', $request->email)
-            ->delete();
-
-        // Generate reset token
-        $token = Str::random(64);
-
-        // Store reset token in database
-        DB::table('password_reset_tokens')->insert([
-            'email' => $request->email,
-            'token' => Hash::make($token),
-            'created_at' => now(),
-        ]);
-
-        // Send reset email
         try {
-            $user->notify(new PasswordResetNotification($token));
+            self::sendResetLink($user);
         } catch (\Exception $e) {
             \Log::error('Failed to send password reset email: '.$e->getMessage());
             // Continue anyway to not reveal if email exists
@@ -193,5 +177,23 @@ class PasswordResetController extends Controller
             'valid' => true,
             'message' => 'Token is valid.',
         ], 200);
+    }
+
+    /**
+     * Replace any earlier reset token with a new one and email the user the link to choose a new password.
+     * Shared by "Forgot password?" and the admin's "Send reset email". Throws if the mail can't be sent.
+     */
+    public static function sendResetLink(User $user): void
+    {
+        DB::table('password_reset_tokens')->where('email', $user->email)->delete();
+
+        $token = Str::random(64);
+        DB::table('password_reset_tokens')->insert([
+            'email' => $user->email,
+            'token' => Hash::make($token),
+            'created_at' => now(),
+        ]);
+
+        $user->notify(new PasswordResetNotification($token));
     }
 }

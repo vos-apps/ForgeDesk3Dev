@@ -143,6 +143,9 @@ class UserController extends Controller
             'role_display_name' => $user->roleModel?->display_name ?? ucfirst($user->role),
             'is_active' => $user->is_active,
             'is_disabled' => (bool) $user->is_disabled,
+            'mobile_app_access' => (bool) $user->mobile_app_access,
+            'door_label_printer_id' => $user->door_label_printer_id,
+            'box_label_printer_id' => $user->box_label_printer_id,
             'must_change_password' => $user->must_change_password,
             'password_expires_at' => optional($user->passwordExpiresAt())->toIso8601String(),
             'temp_password_expired' => $user->temporaryPasswordExpired(),
@@ -381,6 +384,9 @@ class UserController extends Controller
             'is_active' => 'sometimes|boolean',
             'is_disabled' => 'sometimes|boolean',
             'mobile_app_access' => 'sometimes|boolean',
+            // Blank = follow the company default
+            'door_label_printer_id' => ['sometimes', 'nullable', 'integer', 'exists:label_printers,id'],
+            'box_label_printer_id' => ['sometimes', 'nullable', 'integer', 'exists:label_printers,id'],
         ]);
 
         if (array_key_exists('mobile_app_access', $validated)
@@ -533,6 +539,32 @@ class UserController extends Controller
         return response()->json([
             'message' => 'Password reset successfully. The user must set a new password on next sign-in.',
         ]);
+    }
+
+    /**
+     * Admin: email the user a link to choose their own new password (the same email as "Forgot password?").
+     */
+    public function sendResetEmail(Request $request, $id)
+    {
+        $user = User::findOrFail($id);
+
+        if ($denied = $this->denyUnlessMayManage($request, $user)) {
+            return $denied;
+        }
+        if (! $user->is_active || $user->is_disabled || blank($user->email)) {
+            return response()->json(['message' => 'This user is inactive or has no email, so a reset email cannot be sent.'], 422);
+        }
+
+        try {
+            PasswordResetController::sendResetLink($user);
+        } catch (\Throwable $e) {
+            report($e);
+
+            return response()->json(['message' => 'The reset email could not be sent. Check the mail settings, or set a temporary password instead.'], 500);
+        }
+
+        return response()->json(['message' => "Password reset email sent to {$user->email}. The link works for "
+            .config('auth.passwords.users.expire', 60).' minutes.']);
     }
 
     /**

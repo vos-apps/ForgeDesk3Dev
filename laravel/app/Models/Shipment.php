@@ -16,7 +16,7 @@ class Shipment extends Model
 
     protected $fillable = [
         'shipment_number', 'status', 'ship_date', 'destination', 'custom_jobs', 'carrier', 'notes',
-        'created_by', 'work_order_id', 'shipped_at', 'cancel_reason', 'cancelled_at', 'cancelled_by', 'verified_at', 'verified_by', 'verification_notes',
+        'created_by', 'work_order_id', 'trip_group_id', 'shipped_at', 'cancel_reason', 'cancelled_at', 'cancelled_by', 'verified_at', 'verified_by', 'verification_notes',
         'pickup_location_id', 'pickup_address', 'pickup_lat', 'pickup_lng',
         'dropoff_location_id', 'dropoff_address', 'dropoff_lat', 'dropoff_lng',
         'pickup_by_others', 'picked_up_by', 'picked_up_at',
@@ -46,7 +46,12 @@ class Shipment extends Model
             if ($s->wasChanged('status') && in_array($s->status, ['shipped', 'picked_up'], true)
                 && in_array($s->getOriginal('status'), \App\Services\Shipping\WorkOrderShipmentService::EDITABLE, true)) {
                 try {
-                    app(\App\Services\Shipping\WorkOrderShipmentService::class)->scheduleRemaining($s, auth()->id());
+                    $svc = app(\App\Services\Shipping\WorkOrderShipmentService::class);
+                    // What the work order doesn't have complete only partly left: the rest goes on the next trip.
+                    if ($svc->tagIncomplete($s)) {
+                        $svc->carryOverPartials($s, auth()->id());
+                    }
+                    $svc->scheduleRemaining($s, auth()->id());
                 } catch (\Throwable $e) {
                     \Illuminate\Support\Facades\Log::error('Failed to create follow-up shipment', ['shipment_id' => $s->id, 'message' => $e->getMessage()]);
                 }
@@ -74,7 +79,7 @@ class Shipment extends Model
     public function elevations()
     {
         return $this->belongsToMany(FdWoElevation::class, 'shipment_elevations', 'shipment_id', 'elevation_id')
-            ->withPivot(['partial', 'partial_note'])->withTimestamps()->orderBy('fd_wo_elevations.id');
+            ->withPivot(['quantity', 'partial', 'partial_note'])->withTimestamps()->orderBy('fd_wo_elevations.id');
     }
 
     public function pickupLocation()

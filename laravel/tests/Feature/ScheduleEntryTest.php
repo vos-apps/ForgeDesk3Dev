@@ -119,6 +119,7 @@ class ScheduleEntryTest extends TestCase
 
     public function test_work_queue_payload_carries_schedule_fields(): void
     {
+        $this->travelTo('2026-10-28 09:00:00');   // the queue only returns entries from the last 45 days
         $this->wo->update(['planned_start_date' => '2026-10-27', 'planned_start_quarter' => 2, 'planned_completion_date' => '2026-10-28', 'planned_completion_quarter' => 1]);
         $this->stage('Cut', $this->alice, 'SF');
         $this->stage('Cut', $this->alice, 'Door');

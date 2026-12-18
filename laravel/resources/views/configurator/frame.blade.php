@@ -593,7 +593,7 @@
                     <div class="col-12 small">
                       <a href="#" onclick="event.preventDefault(); fbToggleHwQuickAdd()">+ Add new part</a>
                       <div id="fb-hw-quickadd-form" class="d-none d-flex gap-2 mt-1 align-items-center">
-                        <input type="text" class="form-control form-control-sm" id="fb-hw-qa-mfr" placeholder="Manufacturer" style="max-width:180px">
+                        <select class="form-select form-select-sm" id="fb-hw-qa-mfr" aria-label="Manufacturer" style="max-width:200px"></select>
                         <input type="text" class="form-control form-control-sm" id="fb-hw-qa-name" placeholder="Part name" style="max-width:220px">
                         <input type="text" class="form-control form-control-sm" id="fb-hw-qa-pn" placeholder="PN" style="max-width:140px">
                         <button type="button" class="btn btn-sm btn-outline-primary" onclick="fbHwQuickAddSave()">Add</button>
@@ -955,6 +955,7 @@
   @media (max-width: 991.98px) { .fb-pane { position: static; height: 360px; } }
 </style>
 @endif
+@include('configurator.partials.manufacturer-select')
 <script>
 const FB_SPLIT = @json($split);
 let fbConfigs = [];
@@ -1251,7 +1252,7 @@ function fbToggleHwQuickAdd() {
   const opening = form.classList.contains('d-none');
   form.classList.toggle('d-none');
   if (opening) {
-    document.getElementById('fb-hw-qa-mfr').value = document.getElementById('fb-hw-manufacturer').value || '';
+    fillManufacturerSelect(document.getElementById('fb-hw-qa-mfr'), fbHwCategories.flatMap(c => c.items || []), document.getElementById('fb-hw-manufacturer').value);
     document.getElementById('fb-hw-qa-name').focus();
   }
 }
@@ -1284,7 +1285,7 @@ async function fbHwQuickAddSave() {
     // Custom so the part just created is actually selectable.
     document.getElementById('fb-hw-scope').value = 'custom';
     fbRenderHwCategorySelect();
-    document.getElementById('fb-hw-manufacturer').value = manufacturer;
+    document.getElementById('fb-hw-manufacturer').value = res.item.manufacturer || '';
     fbOnHwManufacturerChange();
     document.getElementById('fb-hw-item').value = res.item.id;
     fbRenderHwFunctionPicker();
@@ -1886,7 +1887,9 @@ async function fbLoadList() {
   const jobId = FB_SPLIT ? '' : document.getElementById('fb-list-job-filter').value;
   const qs = jobId ? `?business_job_id=${jobId}&archived=0` : '?archived=0';
   const data = await authenticatedFetch(`/door-frame-configurations${qs}`);
-  fbConfigs = data.configurations || [];
+  // Job number in natural order, then the job's entries as the tree lists them (fbCompareEntries).
+  fbConfigs = (data.configurations || []).slice().sort((a, b) =>
+    fbNat(a.job_number, b.job_number) || fbCompareEntries(a, b));
   fbRenderList();
 }
 
@@ -1942,6 +1945,17 @@ function fbToggleJob(jobId) {
   fbRenderTree();
 }
 
+// Natural order: numbers compare as numbers ("2" before "10", "A2" before "A10", 1131A before 1131B).
+const fbNat = (x, y) => String(x || '').localeCompare(String(y || ''), undefined, { numeric: true, sensitivity: 'base' });
+const fbEntryName = e => (e.door_tags && String(e.door_tags).trim()) || e.scope_label || '';
+// Entries in a job: by status as work moves along (draft, then reserved, then the released stages),
+// then by name; id breaks ties.
+const FB_STATUS_ORDER = ['draft', 'reserved', 'pre_released', 'cut_released', 'released', 'in_progress', 'on_hold', 'completed', 'cancelled'];
+const fbStatusRank = s => { const i = FB_STATUS_ORDER.indexOf(s); return i < 0 ? FB_STATUS_ORDER.length : i; };
+function fbCompareEntries(a, b) {
+  return fbStatusRank(a.status) - fbStatusRank(b.status) || fbNat(fbEntryName(a), fbEntryName(b)) || a.id - b.id;
+}
+
 function fbRenderTree() {
   const host = document.getElementById('fb-tree');
   if (!host) return;
@@ -1970,12 +1984,8 @@ function fbRenderTree() {
   host.innerHTML = list.map(j => {
     const open = filtering || fbOpenJobs.has(String(j.id));
     const hasActive = j.entries.some(e => e.id == fbSelectedId);
-    // Door tags sort as numbers where they can ("2" before "10", "A2" before "A10"), else alphabetically.
-    const entryName = e => (e.door_tags && String(e.door_tags).trim()) || e.scope_label || '';
-    const entries = [...j.entries].sort((a, b) =>
-      entryName(a).localeCompare(entryName(b), undefined, { numeric: true, sensitivity: 'base' }) || a.id - b.id
-    ).map(e => {
-      const name = entryName(e);
+    const entries = [...j.entries].sort(fbCompareEntries).map(e => {
+      const name = fbEntryName(e);
       return `<div class="fb-row ${e.id == fbSelectedId ? 'active' : ''}" onclick="fbSelect(${e.id})">
         <div class="fb-entry-name text-truncate" title="${esc(fbEntryLabel(e, false))}">${esc(name)}
           <span class="text-muted small">${esc(e.scope_label)}</span></div>
@@ -2088,15 +2098,20 @@ function fbRenderDetail() {
   document.getElementById('fb-reserve-btn').style.display = (c.status === 'released' && !c.job_reservation) ? '' : 'none';
   const unreleaseBtn = document.getElementById('fb-unrelease-btn');
   unreleaseBtn.style.display = (c.status === 'released' || isCutReleased) ? '' : 'none';
-  const cutStarted = !!(c.cut_list && c.cut_list.cut_started);
+  // Locked only once one of this opening's own pieces is cut; other openings on the list being cut is a warning.
+  const cutStarted = !!(c.cut_list && c.cut_list.opening_cut_started);
+  const listCutting = !cutStarted && !!(c.cut_list && c.cut_list.cut_started);
   unreleaseBtn.disabled = cutStarted;
-  unreleaseBtn.title = cutStarted ? 'Cutting has started on this work order — it can no longer be un-released.' : 'Unlock this opening for edits (before cutting starts)';
+  unreleaseBtn.title = cutStarted ? 'Parts of this opening have been cut — it can no longer be un-released.' : 'Unlock this opening for edits (until its own parts are cut)';
 
   const errBox = document.getElementById('fb-validation-errors');
   errBox.innerHTML = (c.validation_errors && c.validation_errors.length)
     ? `<div class="alert alert-warning mb-0"><strong>Incomplete:</strong> ${c.validation_errors.map(esc).join(', ')}</div>` : '';
   if (c.status === 'released') {
-    errBox.innerHTML += `<div class="alert alert-secondary mb-0 mt-2"><i class="ti ti-lock me-1"></i>Released and locked. ${cutStarted ? 'Cutting has started.' : 'Un-release to edit (until cutting starts).'}</div>`;
+    errBox.innerHTML += `<div class="alert alert-secondary mb-0 mt-2"><i class="ti ti-lock me-1"></i>Released and locked. ${cutStarted ? 'Its parts are being cut.' : 'Un-release to edit (until one of its parts is cut).'}</div>`;
+  }
+  if (listCutting && (c.status === 'released' || isCutReleased)) {
+    errBox.innerHTML += `<div class="alert alert-warning mb-0 mt-2"><i class="ti ti-alert-triangle me-1"></i><strong>The work order's cut list is being cut.</strong> ${c.cut_list.opening_on_saw ? 'Parts of this opening are on the stick loaded at the saw right now.' : 'No parts of this opening are logged as cut yet.'} Check with the saw before un-releasing it.</div>`;
   }
   if (isPreReleased) {
     const where = awaiting
@@ -3223,6 +3238,10 @@ async function fbConfirmRelease() {
   if (fbReleaseMode === 'options') {
     if (discard && !confirm('The work order\'s cut list has hand edits. Rebuilding discards edits to the generated lines. Continue?')) return;
     payload.confirm_discard_cut_edits = discard;
+    if (fbSelectedDetail.cut_list?.cut_started) {
+      if (!confirm(fbCutInProgressText())) return;
+      payload.confirm_cut_in_progress = true;
+    }
   }
   try {
     const res = await authenticatedFetch(`/door-frame-configurations/${fbSelectedId}/${path}`, { method, body: JSON.stringify(payload) });
@@ -3234,15 +3253,24 @@ async function fbConfirmRelease() {
   } catch (err) { showNotification(err.message, 'danger'); }
 }
 
+// The list is being cut, but nothing of this opening's has been logged yet.
+function fbCutInProgressText() {
+  return 'The work order\'s cut list is being cut right now. No parts of this opening are logged as cut, but some may already have been cut or be on the saw.'
+    + (fbSelectedDetail.cut_list.opening_on_saw ? '\n\nParts of this opening ARE on the stick loaded at the saw. Tell the operator before you continue.' : '')
+    + '\n\nOnly this opening\'s lines change; the rest of the cut list is left alone. Continue?';
+}
+
 async function fbUnrelease() {
   const diverged = fbSelectedDetail.cut_list && fbSelectedDetail.cut_list.diverged;
+  const cutting = !!(fbSelectedDetail.cut_list && fbSelectedDetail.cut_list.cut_started);
   const msg = (fbSelectedDetail.doors_pre_released_at
       ? 'Un-release this opening? It goes back to pre-released: the frame becomes editable again, the doors stay locked, and the frame\'s cut-list lines are rebuilt.'
       : 'Un-release this opening? It becomes fully editable again (still reserved) and its generated cut-list lines are rebuilt.')
     + (diverged ? '\n\nThe work order\'s cut list has hand edits — rebuilding discards edits to the generated lines.' : '');
   if (!confirm(msg)) return;
+  if (cutting && !confirm(fbCutInProgressText())) return;
   try {
-    await authenticatedFetch(`/door-frame-configurations/${fbSelectedId}/unrelease`, { method: 'POST', body: JSON.stringify({ confirm_discard_cut_edits: !!diverged }) });
+    await authenticatedFetch(`/door-frame-configurations/${fbSelectedId}/unrelease`, { method: 'POST', body: JSON.stringify({ confirm_discard_cut_edits: !!diverged, confirm_cut_in_progress: cutting }) });
     showNotification(fbSelectedDetail.doors_pre_released_at ? 'Back to pre-released — the frame is editable again' : 'Configuration is editable again (reserved)', 'success');
     await fbLoadList();
     await fbLoadDetail();

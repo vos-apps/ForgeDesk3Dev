@@ -85,6 +85,7 @@
             <select class="form-select" id="dType"><option value="bug">Bug</option><option value="feature">Feature</option><option value="note">Note</option></select></div>
           <div class="col-12"><label class="form-label">Title</label><input type="text" class="form-control" id="dTitleInput" maxlength="255"></div>
           <div class="col-12"><label class="form-label">Description</label><textarea class="form-control" id="dDescription" rows="5"></textarea></div>
+          <div class="col-12" id="dShots"></div>
           <div class="col-12"><label class="form-label">Console output</label><textarea class="form-control font-monospace small" id="dConsole" rows="6"></textarea></div>
           <div class="col-12"><label class="form-label">Resolution notes</label><textarea class="form-control" id="dResolution" rows="3" placeholder="What was changed / why it was closed"></textarea></div>
         </div>
@@ -136,13 +137,37 @@
       return '<tr role="button" data-id="' + i.id + '">'
         + '<td class="text-muted">' + i.id + '</td>'
         + '<td><span class="badge ' + t[0] + '">' + t[1] + '</span>' + (i.source === 'field_app' ? ' <i class="ti ti-device-mobile text-muted" title="Reported from the field app"></i>' : '') + '</td>'
-        + '<td>' + escapeHtml(i.title) + (i.console_output ? ' <i class="ti ti-terminal-2 text-muted" title="Has console output"></i>' : '') + '</td>'
+        + '<td>' + escapeHtml(i.title) + (i.console_output ? ' <i class="ti ti-terminal-2 text-muted" title="Has console output"></i>' : '') + ((i.images || []).length ? ' <i class="ti ti-photo text-muted" title="' + i.images.length + ' screenshot(s)"></i>' : '') + '</td>'
         + '<td><span class="badge ' + (PRIO[i.priority] || '') + '">' + escapeHtml(i.priority) + '</span></td>'
         + '<td><span class="badge ' + s[0] + '">' + s[1] + '</span></td>'
         + '<td class="text-muted small">' + escapeHtml(i.page_url || '') + '</td>'
         + '<td class="text-muted small">' + new Date(i.created_at).toLocaleDateString() + (i.creator ? ' · ' + escapeHtml(i.creator.name) : '') + '</td>'
         + '</tr>';
     }).join('');
+  }
+
+  // Screenshots on an existing item are added and removed right away, not with Save.
+  let shotBox = null;
+  const shotError = (ex) => { $('dError').textContent = ex.message; $('dError').style.display = 'block'; };
+  const drawShots = () => shotBox.render((current.images || []).map((i) => ({ id: i.id, name: i.original_name, src: '/api/v1/dev-items/' + current.id + '/images/' + i.id })));
+  const gotImages = (id, body) => {
+    const item = items.find((i) => i.id === id);
+    if (item) item.images = body.images;
+    if (current.id === id) { current.images = body.images; drawShots(); }
+    render();
+  };
+  async function addShots(files) {
+    const id = current.id;
+    try { gotImages(id, await uploadDevShots(id, files)); } catch (ex) { shotError(ex); }
+  }
+  async function removeShot(s) {
+    if (!confirm('Remove this picture?')) return;
+    const id = current.id;
+    try {
+      const res = await apiCall('/dev-items/' + id + '/images/' + s.id, { method: 'DELETE' });
+      if (!res.ok) throw new Error('Could not remove the picture (HTTP ' + res.status + ')');
+      gotImages(id, await res.json());
+    } catch (ex) { shotError(ex); }
   }
 
   $('devRows').addEventListener('click', (e) => {
@@ -156,6 +181,8 @@
     $('dTitleInput').value = current.title; $('dDescription').value = current.description || '';
     $('dConsole').value = current.console_output || ''; $('dResolution').value = current.resolution_notes || '';
     $('dError').style.display = 'none';
+    shotBox = shotBox || devShotBox($('dShots'), $('devDetailModal'), { onAdd: addShots, onRemove: removeShot });
+    drawShots();
     detailModal = detailModal || new bootstrap.Modal($('devDetailModal'));
     detailModal.show();
   });

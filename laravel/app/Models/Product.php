@@ -235,15 +235,9 @@ class Product extends Model
     public function recalculateQuantitiesFromLocations()
     {
         // Use single query for efficiency
-        $totals = $this->inventoryLocations()
-            ->selectRaw('
-                COALESCE(SUM(quantity), 0) as total_quantity,
-                COALESCE(SUM(quantity_committed), 0) as total_committed
-            ')
-            ->first();
-
-        $this->quantity_on_hand = $totals->total_quantity ?? 0;
-        $this->quantity_committed = $totals->total_committed ?? 0;
+        // Only on-hand comes from the bins; quantity_committed comes from reservations and orders
+        // (recalculateCommittedQuantity), and summing the bins' leftover per-bin figure here would wipe it.
+        $this->quantity_on_hand = $this->inventoryLocations()->sum('quantity');
         $this->save();
 
         $this->updateStatus();

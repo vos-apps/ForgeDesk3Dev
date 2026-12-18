@@ -38,7 +38,8 @@ class ShipmentFlowTest extends TestCase
 
     private function elev(FdWorkOrder $wo, string $tag, ?FdElevationType $type = null): FdWoElevation
     {
-        return FdWoElevation::create(['work_order_id' => $wo->id, 'elevation_tag' => $tag, 'quantity' => 2, 'elevation_type_id' => $type?->id]);
+        // Finished in the shop: an elevation the work order doesn't have complete leaves partial (see the shipping tests).
+        return FdWoElevation::create(['work_order_id' => $wo->id, 'elevation_tag' => $tag, 'quantity' => 2, 'elevation_type_id' => $type?->id, 'date_completed' => '2026-12-01']);
     }
 
     // ---- tagged criteria ----
@@ -201,6 +202,35 @@ class ShipmentFlowTest extends TestCase
         $this->assertEqualsCanonicalizing([$e1->id, $e2->id], $s->elevations()->pluck('fd_wo_elevations.id')->all());
         $this->assertSame([$door->id], $s->loads()->pluck('shipment_type_id')->all());
         $this->assertSame(1, Shipment::count());
+    }
+
+    public function test_the_automatic_draft_goes_from_vos_gr_to_the_jobsite(): void
+    {
+        $wo = $this->wo();
+        $s = Shipment::where('work_order_id', $wo->id)->first();
+
+        $this->assertSame('Vos - GR', \App\Models\ShipmentLocation::find($s->pickup_location_id)?->name);
+        $this->assertSame('Jobsite', \App\Models\ShipmentLocation::find($s->dropoff_location_id)?->name);
+        $this->assertSame('1 Main St', $s->dropoff_address);
+    }
+
+    public function test_load_types_are_optional_when_elevations_are_tagged_and_piece_counts_always(): void
+    {
+        $this->admin();
+        $wo = $this->wo();
+        $s = Shipment::where('work_order_id', $wo->id)->first();
+        $legs = ['pickup_location_id' => $s->pickup_location_id, 'dropoff_location_id' => $s->dropoff_location_id, 'dropoff_address' => '1 Main St'];
+
+        // No elevations tagged to the work order yet: a load type is still needed.
+        $this->putJson("/api/v1/shipments/{$s->id}", $legs + ['loads' => []])->assertStatus(422)->assertJsonValidationErrors('loads');
+
+        $this->elev($wo, 'E1');
+        $this->putJson("/api/v1/shipments/{$s->id}", $legs + ['loads' => []])->assertOk();
+
+        // A load type without a piece count is fine.
+        $type = ShipmentType::create(['name' => 'Metal X']);
+        $this->putJson("/api/v1/shipments/{$s->id}", $legs + ['loads' => [['shipment_type_id' => $type->id]]])->assertOk();
+        $this->assertNull($s->loads()->value('piece_count'));
     }
 
     public function test_jobs_starting_with_3_get_no_draft_but_can_ship_manually(): void
@@ -514,6 +544,40 @@ class ShipmentFlowTest extends TestCase
         // (flagging on an already-received shipment carries it over straight away)
         $this->assertSame(2, $target->elevations()->count());
         $this->assertSame(2, Shipment::where('work_order_id', $wo->id)->count(), 'no third trip was opened');
+    }
+
+    public function test_shipping_some_units_of_an_elevation_makes_it_partial_and_the_rest_rides_next(): void
+    {
+        $this->admin();
+        $wo = $this->wo();
+        $e = $this->elev($wo, 'E1');
+        $e->update(['quantity' => 5]);
+        $s = Shipment::where('work_order_id', $wo->id)->first();
+        $svc = app(\App\Services\Shipping\WorkOrderShipmentService::class);
+        $url = "/api/v1/shipments/{$s->id}/elevations/{$e->id}";
+
+        $this->patchJson($url, ['partial' => false, 'quantity' => 6])->assertStatus(422);
+        // 3 of 5, no note: partial, with the count as the note
+        $this->patchJson($url, ['partial' => false, 'quantity' => 3])->assertOk();
+        $pivot = $s->elevations()->first()->pivot;
+        $this->assertSame(3, (int) $pivot->quantity);
+        $this->assertTrue((bool) $pivot->partial);
+        $this->assertSame('3 of 5 shipped', $pivot->partial_note);
+        $row = collect($this->getJson("/api/v1/shipments/{$s->id}")->json('elevations'))->firstWhere('id', $e->id);
+        $this->assertSame(3, $row['ship_quantity']);
+
+        // all units back: not partial unless ticked (e.g. bottoms only)
+        $this->patchJson($url, ['partial' => false, 'quantity' => 5])->assertOk();
+        $this->assertNull($s->elevations()->first()->pivot->quantity);
+        $this->assertFalse((bool) $s->elevations()->first()->pivot->partial);
+        $this->patchJson($url, ['partial' => true, 'partial_note' => 'Bottoms only'])->assertOk();
+        $this->assertNull($s->elevations()->first()->pivot->quantity);
+
+        // received with 3 of 5: the next trip is pre-filled with the 2 still owed
+        $this->patchJson($url, ['partial' => false, 'quantity' => 3, 'partial_note' => ''])->assertOk();
+        $s->update(['status' => 'awaiting_verification']);
+        $target = $svc->carryOverPartials($s->fresh());
+        $this->assertSame(2, (int) $target->elevations()->first()->pivot->quantity);
     }
 
     public function test_partial_on_a_shipped_truck_can_be_added_to_another_shipment(): void

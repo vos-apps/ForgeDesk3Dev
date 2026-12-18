@@ -1,4 +1,4 @@
-# Field app ⇄ ForgeDesk sync contract (v3)
+# Field app ⇄ ForgeDesk sync contract (v14)
 
 `schema_version: 3`. Two codebases depend on this; change it deliberately.
 
@@ -260,3 +260,73 @@ Existing field databases are upgraded with `field-app/db/upgrades/008-shipment-n
 `fa_shipments` gains `notes text` (nullable, read-only for the field app): the notes on the shipment's details, shown on the phone's shipment card. Verification notes are not published.
 
 The phone also takes photos in one place per inspection (the load or delivery photos) instead of per question. Payloads keep their shape: those photos are listed on the first `photo` question, if any; other photo-required answers carry no photo indices.
+
+## Box labels (v10)
+
+Existing field databases are upgraded with `field-app/db/upgrades/009-box-labels.sql`, run **before** deploying the matching field app release. ForgeDesk checks for `fa_box_labels` on each publish and, without it, publishes everything else and logs a warning.
+
+Administrators get an extra **Boxes** tab: list recent boxes, see a box's contents, make or edit one, and print its label on the office or shop label printer. Printing happens in ForgeDesk when the submission is ingested (≤ 2 min).
+
+**Published by ForgeDesk (read-only for the field app)**
+- `fa_users.permissions` may contain the pseudo-permission `box.labels`, published **only for administrators** (like `dev.report`). The field server returns the three tables below in `/bootstrap` only to users holding it.
+- `fa_box_labels(box_number PK, name, notes, location_id, location_label, shipment_number, items, created_at, is_active, synced_at)`: boxes updated in the last 120 days or on an open shipment (max 500). `items` is JSON `[{"sku":"E9-2217"|null,"description":"...","quantity":4}]`; `sku` null is a free-text line. Deleted or aged-out boxes are flagged `is_active=false`, never deleted.
+- `fa_products(sku PK, description, is_active, synced_at)`: active products, part number and description only (no stock, costs or suppliers).
+- `fa_storage_locations(location_id PK, code, path, is_active, synced_at)`: active storage locations, code and path only.
+
+Grants: `field_app` SELECT; `forgedesk_sync` SELECT/INSERT/UPDATE.
+
+**New submission kinds** (administrators only: the field server answers 403 to anyone else, and ForgeDesk re-checks that `submitted_by_user_id` is an active, mobile-enabled admin and otherwise `rejected`s)
+
+| kind | `asset_number` | payload |
+|---|---|---|
+| `box_label_save` | box number to edit, or `NEW-xxxxxxxx` (client reference) to create | `{"items":[{"sku":"A-1","quantity":2},{"description":"Shims","quantity":10}],"name":"","notes":"","location_id":4,"shipment_number":"SHP-00001","print":"office|shop"}` (all but `items` optional; no `print` = save only) |
+| `box_label_print` | box number | `{"printer":"office|shop"}` |
+
+Outcomes: a SKU that no longer matches a product becomes a free-text line; an unknown location or shipment is left off and noted in `field_sync_log.error`; a print failure still ingests the box and is noted the same way. An unknown box number => `rejected`. An edit replaces the box's lines with the payload's. Nothing touches inventory quantities.
+
+Printers: since label printers became a list in Admin > System Settings (Dec 2026), `office` and `shop` mean the two printers that existed then (renaming them doesn't change that), and a printer id also works. A `box_label_print` with no printer, or a printer that no longer exists, goes to the submitter's default box-label printer (their own pick, else the company default).
+
+## Direct box labels (v11)
+
+The one exception to "ForgeDesk always initiates": when an administrator's phone can reach ForgeDesk (in practice, on the shop wifi), it sends box-label submissions straight to ForgeDesk so the label prints at once instead of after the next sync. The phone can't print by itself: the label printers speak plain IPP with no cross-site access, and ForgeDesk draws the label.
+
+Turn it on at both ends:
+- ForgeDesk: `FIELDSYNC_DIRECT_ENABLED=true`. sync-out then publishes `fa_users.direct_token` for administrators who can sign in (null for everyone else, and for all when off). The token is an HMAC of the user id and password hash under ForgeDesk's app key, so a password change replaces it.
+- Field app: `FORGEDESK_DIRECT_URL` = the HTTPS address phones reach ForgeDesk at (added to the CSP's `connect-src`). The server gives `{url, token}` only to the signed-in user, and only with `box.labels`.
+- Existing field DBs: `field-app/db/upgrades/010-direct-box-labels.sql` adds the column. Without it, everything works through the sync as before.
+
+ForgeDesk endpoints (outside the web/api middleware: no session, cookies or CSRF; any origin; `Access-Control-Allow-Private-Network: true` on the preflight; 60 requests a minute; 404 while off):
+- `GET /field-direct/ping` → `{"ok": true}`. The phone calls it with a 1.5 s timeout to decide whether ForgeDesk is reachable.
+- `POST /field-direct/submissions` with headers `X-Field-User` (ForgeDesk user id) and `X-Field-Token`, and body `{submission_uuid, kind, asset_number, submitted_at, payload}`. Only `box_label_save` and `box_label_print` are accepted, from active, mobile-enabled administrators (otherwise 403). Answer: `{"status": "ingested|rejected|needs_review", "duplicate": bool, "error": "...", "box": {fa_box_labels row, items as an array} | null}`.
+
+The phone still puts the same submission (same `submission_uuid`) in its outbox and sends it through the field app. Both paths are recorded in `field_sync_log` by `submission_uuid`, so whichever arrives second is skipped: no second box and no second label. A bad token is refused before logging, so the sync copy is still processed. If ForgeDesk can't be reached or doesn't answer, nothing changes: the sync delivers it.
+
+## Partial loads (v12, no schema change)
+
+When a work order won't fit on one truck, the crew marks the load partial from the phone's shipment page, and ForgeDesk adds another trip for the rest so each load gets its own Pre-Trip and Post-Trip.
+
+| kind | `asset_number` | payload | permission |
+|---|---|---|---|
+| `shipment_partial` | shipment number | `{"note":"what's left"}` (`note` optional, ≤ 500 chars) | `shipments.inspect` or `shipments.manage` |
+
+The field server accepts it only for shipments published as `draft`, `pre_check_done` or `shipped`. ForgeDesk makes a new `draft` shipment with the same work order, jobs, custom job names, destination, pickup/drop-off, carrier, notes, pickup-by-others flag and load categories (with their descriptions; piece counts are not copied). It goes on the same ship date (today if the shipment had none) and directly after the original in that day's queue order. Every elevation on the original is tagged partial there (note: the crew's note plus "the rest is on SHP-…") and also put on the new trip, so delivery tracking keeps it owed until the later trip arrives; the office takes off the new trip whatever went entirely on the first. A shipment that is no longer open, or whose elevations are all already partial (a second phone marking the same load), => `needs_review` and nothing is created. The new trip reaches the phone on the next publish.
+
+## Box labels for more roles, and boxes on the shipment page (v13, no schema change)
+
+Two pseudo-permissions in `fa_users.permissions` now split what v10 gave administrators:
+- `box.tab`: the Boxes tab (every box, search, new box from the tab). Administrators only, like `dev.report`.
+- `box.labels`: making, editing and printing boxes, and the v11 direct token. Users whose ForgeDesk role is `admin`, `manager`, `office_staff` or `fabricator` (`User::BOX_LABEL_ROLES`). ForgeDesk re-checks the role on ingest and on direct sends.
+
+`/bootstrap` now always returns `boxes`: every active box plus `products` and `locations` for `box.labels` holders; for everyone else only the boxes on active shipments, with empty `products` and `locations`.
+
+On a shipment's page every user sees the boxes tied to it (from `fa_box_labels.shipment_number`, plus new boxes still waiting to send) and can open one read-only. `box.labels` holders also get **New box** (it starts on that shipment), Edit and Print. Box pages show the shipment by job name and date instead of its number.
+
+## Receiver's signature at Post-Trip (v14, no schema change)
+
+The Post-Trip form always has a **Signature** card: the person receiving the delivery signs on the phone and the driver prints their name. Submitting without a signature asks for confirmation.
+
+`shipment_inspection` payload gains two optional fields, sent together:
+```json
+{ "signature_photo": 5, "signed_by": "printed name, ≤120" }
+```
+`signature_photo` is the zero-based index of the signature in the submission's `fa_photos` (a PNG, after the load and ticket photos; it counts toward the 30). The field server refuses a `signature_photo` without `signed_by`, and drops both from a `shipment_precheck`. ForgeDesk stores the image on the delivery inspection (`shipment_inspections.signature_path`, `signed_by_name`), not as an inspection photo or a ticket document, and shows it on the shipment's post-delivery inspection card. A signature that isn't a valid image is dropped; the inspection is still recorded.

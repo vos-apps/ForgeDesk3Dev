@@ -72,11 +72,31 @@ Both views call `POST /api/v1/cycle-counts/{id}/record-count` per item save.
 
 ---
 
+### Labeled boxes
+
+A box kept at a storage location has its own line per part, showing the box number and name. Box lines count in **eaches**, not packs (the guided view adds up full packs + loose pieces). Each line records how it was settled (`box_result`):
+
+| Answer | `box_result` | Effect |
+|---|---|---|
+| Sealed, matches label | `sealed` | Every part in the box is confirmed at what the system holds; counts toward Last Counted |
+| Contents counted | `counted` | An ordinary count of that part, to the piece |
+| Box not here | `missing` | Goes to variance review. On approval the stock is **held, not adjusted**, and the box is flagged missing |
+
+Missing boxes are listed on the Cycle Counting page. Their parts stay on hand but are drawn from last. Someone marks the box found (moving it clears the flag too) or writes it off, which takes the stock out and leaves the box with no location. If it turns up later, storing it somewhere puts the stock back.
+
+**Scan box** in the guided view reads the label's QR code (camera, photo, or typed box number). A box in the count at the current location opens straight away; one that belongs elsewhere can be moved here (needs `inventory.edit` or `box_labels.manage`) or counted where it belongs. Live camera scanning needs HTTPS; taking a photo works without it.
+
+A line whose stock has since gone (the box was deleted, say) has nothing to count and doesn't block completing the session.
+
+---
+
 ## 4. Variance Calculation & Classification
 
 ```
 variance = counted_quantity - system_quantity
 ```
+
+`system_quantity` is refreshed from the bin each time a line is counted, so stock moved since the session was created isn't a variance.
 
 - **Positive** variance: more stock found than system expects
 - **Negative** variance: less stock found
@@ -107,7 +127,7 @@ POST /api/v1/cycle-counts/{id}/approve-variances
 **For each approved item (`CycleCountItem::approveVariance()`):**
 
 **Location-based items (primary path):**
-1. `InventoryLocation.quantity` is updated to `counted_quantity_eaches`
+1. `InventoryLocation.quantity` changes by the **difference** found when it was counted, so picks and receipts since then are kept. Pack items keep their loose remainder. Approving twice does nothing.
 2. `Product::recalculateQuantitiesFromLocations()` is called — sums all location quantities and updates `product.quantity_on_hand`, `product.quantity_committed`, and `product.status`
 3. An `InventoryTransaction` is created (see below)
 4. Item is marked `adjustment_created = true`, `variance_status = 'approved'`

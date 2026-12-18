@@ -59,7 +59,8 @@ svg.i { width: 1.35em; height: 1.35em; flex: none; fill: none; stroke: currentCo
 
 /* ---- forms ---- */
 label { display: block; font-weight: 600; font-size: .92rem; margin: 14px 0 5px; }
-input, select, textarea {
+/* Text-style fields only: appearance:none on a checkbox hides its tick, so a tapped box looked unselected. */
+input:where(:not([type=checkbox], [type=radio])), select, textarea {
   width: 100%; font: inherit; color: var(--text); background: var(--card-2);
   border: 1px solid var(--line); border-radius: var(--radius-sm); padding: 12px 14px; min-height: 50px;
   appearance: none; -webkit-appearance: none;
@@ -197,6 +198,12 @@ button:focus-visible, a:focus-visible { outline: 3px solid color-mix(in srgb, va
 
 /* ---- sticky submit ---- */
 .sticky-submit { position: sticky; bottom: 0; padding: 14px 0 6px; margin-top: 4px; background: linear-gradient(to bottom, transparent, var(--bg) 35%); z-index: 3; }
+.sticky-submit.wiz-nav { display: grid; grid-template-columns: auto 1fr; gap: 8px; }
+.sticky-submit.wiz-nav #back[hidden] { display: none; }
+.sticky-submit.wiz-nav:has(#back[hidden]) { grid-template-columns: 1fr; }
+.wiz-step { margin: 0 0 8px; font-size: .85rem; font-weight: 650; color: var(--muted); }
+.seg.two { grid-template-columns: 1fr 1fr; }
+.seg input:checked + span.pick { background: var(--brand-soft); border-color: var(--brand); color: var(--brand); }
 
 /* ---- toast & sheets ---- */
 #toast { position: fixed; left: 50%; bottom: calc(var(--tab-h) + 18px + env(safe-area-inset-bottom)); transform: translateX(-50%) translateY(20px); background: #1b2533; color: #fff; padding: 12px 18px; border-radius: 14px; opacity: 0; transition: .25s; pointer-events: none; z-index: 80; max-width: 90vw; text-align: center; font-size: .94rem; box-shadow: 0 8px 24px rgba(0, 0, 0, .3); }
@@ -220,7 +227,7 @@ button:focus-visible, a:focus-visible { outline: 3px solid color-mix(in srgb, va
 .chips .chip button { all: unset; cursor: pointer; padding: 0 5px; font-size: 1.15rem; line-height: 1; }
 .list.pick { margin-top: 8px; max-height: 240px; overflow: auto; }
 .chk { display: flex; align-items: center; gap: 12px; font-weight: 500; margin: 0; padding: 8px 2px; min-height: 48px; }
-.chk input { width: 24px; height: 24px; min-height: 0; flex: none; accent-color: var(--brand); }
+.chk input { width: 24px; height: 24px; min-height: 0; margin: 0; flex: none; accent-color: var(--brand); }
 .loadrow { display: flex; align-items: center; gap: 10px; border-bottom: 1px solid var(--line); }
 .loadrow:last-child { border-bottom: 0; }
 .loadrow .chk { flex: 1; }
@@ -242,9 +249,26 @@ button:focus-visible, a:focus-visible { outline: 3px solid color-mix(in srgb, va
 /* Pre-Trip / Post-Trip steps on a shipment card */
 .steps .step + .step { margin-top: 14px; padding-top: 14px; border-top: 1px solid rgba(128, 128, 128, .25); }
 .steps .btn:disabled { opacity: .45; }
+/* A submitted Pre-Trip / Post-Trip: unmistakably done, with where its upload is. */
+.sent-box { display: flex; gap: 12px; align-items: flex-start; margin-top: 10px; padding: 14px; border-radius: var(--radius-sm);
+  background: var(--ok-bg); color: var(--text); border: 1.5px solid var(--ok); }
+.sent-box strong { color: var(--ok); font-size: 1.02rem; }
+.sent-box .small { margin-top: 3px; }
+.sent-check { flex: none; display: grid; place-items: center; width: 36px; height: 36px; border-radius: 50%; background: var(--ok); color: #fff; }
+.sent-check .i { width: 22px; height: 22px; }
+.sent-spin { display: inline-block; width: .8em; height: .8em; margin-right: 6px; vertical-align: -1px; border: 2px solid var(--ok); border-right-color: transparent; border-radius: 50%; animation: spin .8s linear infinite; }
+.sent-box.flash { animation: sentflash 1.2s ease-out; }
+@keyframes sentflash { 0% { transform: scale(.96); box-shadow: 0 0 0 0 color-mix(in srgb, var(--ok) 55%, transparent); } 60% { transform: scale(1); box-shadow: 0 0 0 12px transparent; } }
+@media (prefers-reduced-motion: reduce) { .sent-box.flash, .sent-spin { animation: none; } }
 
 /* Elevations on a shipment card, folded away until tapped */
 .elevs > summary { display: flex; align-items: center; gap: 10px; min-height: 52px; padding: 0 16px; cursor: pointer; list-style: none; }
 .elevs > summary::-webkit-details-marker { display: none; }
 .elevs > summary::after { content: "▸"; color: inherit; opacity: .6; }
 .elevs[open] > summary::after { content: "▾"; }
+
+/* ---- signature pad (Post-Trip) ---- */
+.sig-wrap { position: relative; border: 1px solid var(--line); border-radius: var(--radius-sm); overflow: hidden; background: #fff; }
+.sig { display: block; width: 100%; height: 180px; touch-action: none; cursor: crosshair; }
+.sig-hint { position: absolute; left: 14px; bottom: 12px; right: 14px; border-top: 1px dashed #9aa5b4; padding-top: 4px; color: #7a8696; font-size: .85rem; pointer-events: none; }
+.sig-clear { margin-top: 8px; }

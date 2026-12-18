@@ -8,7 +8,7 @@
     <div class="container-xl">
       <div class="row g-2 align-items-center">
         <div class="col">
-          <div class="page-pretitle"><a href="/shipments">Shipments</a></div>
+          <div class="page-pretitle"><a href="/shipments/queue" class="js-queue-link">Shipping Queue</a> · <a href="/shipments">All shipments</a></div>
           <h1 class="page-title"><span id="hdrNumber">Loading…</span> <span id="hdrStatus" class="ms-2"></span></h1>
           <div class="text-muted" id="hdrJob"></div>
         </div>
@@ -32,6 +32,7 @@
           <div data-section="post" class="d-none"><div id="postCard"></div><div id="postResults"></div></div>
           <div data-section="post-photos" class="d-none"></div>
           <div data-section="tickets" class="d-none"></div>
+          <div data-section="boxes" class="d-none"></div>
         </div>
       </div>
     </div>
@@ -48,19 +49,46 @@
   let section = (location.hash || '#details').slice(1);
   let preFiles = [];            // {file, itemId|null}
 
+  // A new shipment whose date went for approval (see shipment form): say so once on arrival.
+  if (sessionStorage.getItem('shDateAsked')) {
+    const when = sessionStorage.getItem('shDateAsked'); sessionStorage.removeItem('shDateAsked');
+    setTimeout(() => showNotification(`Created unscheduled. Ship date ${when} was sent to a manager for approval.`, 'info'), 300);
+  }
   async function load() {
     S = await flApi('/shipments/' + SHIPMENT_ID);
+    // Box labels need inventory access; without it the section simply isn't shown.
+    S.boxes = hasPermission('inventory.view')
+      ? await authenticatedFetch(`/box-labels?shipment_id=${SHIPMENT_ID}&per_page=200`).then(d => d.data || []).catch(() => null) : null;
     render();
   }
 
+  /**
+   * Where "Back to queue" goes: the queue as this tab last left it (its week and search), or else the queue
+   * at the week this shipment ships, so it's on screen. Unscheduled shipments show on any week.
+   */
+  function queueUrl() {
+    try {
+      const kept = sessionStorage.getItem('fd.shippingQueueUrl');
+      if (kept && kept.startsWith('/shipments/queue')) return kept;
+    } catch (e) { /* storage off */ }
+    if (!S?.ship_date) return '/shipments/queue';
+    const d = new Date(S.ship_date.slice(0, 10) + 'T00:00:00');
+    d.setDate(d.getDate() - ((d.getDay() + 6) % 7));
+    const start = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    return '/shipments/queue?start=' + start;
+  }
+
   function render() {
-    document.getElementById('hdrNumber').textContent = S.shipment_number + (S.trip ? ' · ' + S.trip : '');
+    // Like the queue's cards: "WO# - Job name" as the title, the SHP number underneath.
+    const names = S.jobs.map(j => j.job_name).concat(S.custom_jobs || []).join(', ') || S.dropoff_location?.name || '';
+    document.getElementById('hdrNumber').textContent = [(S.work_orders || []).join(', '), names].filter(Boolean).join(' - ') || S.shipment_number;
     document.getElementById('hdrStatus').innerHTML = shStatus(S.status, S.pickup_by_others);
-    document.getElementById('hdrJob').textContent = S.jobs.map(j => `${j.job_name} (${j.job_number})`).concat(S.custom_jobs || []).join(', ');
+    document.getElementById('hdrJob').textContent = [S.shipment_number, S.trip, S.jobs.length ? 'Job ' + S.jobs.map(j => j.job_number).join(', ') : ''].filter(Boolean).join(' - ');
     renderDetails();
     renderElevations();
     renderVerifyBanner();
     renderTickets();
+    renderBoxes();
 
     const acts = [];
     if (S.status === 'awaiting_verification') acts.push(`<button class="btn btn-success" data-permission="shipments.manage" onclick="verifyDelivery()"><i class="ti ti-circle-check me-1"></i>Verify delivery</button>`);
@@ -70,7 +98,9 @@
     if (!['awaiting_verification', 'delivered', 'delivered_issues', 'picked_up', 'cancelled'].includes(S.status)) acts.push(`<button class="btn btn-outline-danger" data-permission="shipments.manage" onclick="cancelShipment()">Cancel</button>`);
     if (!['awaiting_verification', 'delivered', 'delivered_issues', 'picked_up', 'cancelled'].includes(S.status)) acts.unshift(`<button class="btn" data-permission="shipments.manage" onclick="shipmentForm(S)"><i class="ti ti-edit me-1"></i>Edit</button>`);
     acts.unshift(`<button class="btn" onclick="openReport(this)"><i class="ti ti-file-type-pdf me-1"></i>Report PDF</button>`);
+    acts.unshift(`<a class="btn btn-outline-secondary js-queue-link" href="${queueUrl()}" title="Back to the shipping queue"><i class="ti ti-arrow-left me-1"></i>Queue</a>`);
     document.getElementById('hdrActions').innerHTML = acts.join('');
+    document.querySelectorAll('.js-queue-link').forEach(a => { a.href = queueUrl(); });
 
     renderInspectForm('pre');
     renderInspectForm('post');
@@ -94,11 +124,47 @@
       <div class="card-body">${checklist.flatMap(g => g.items).map(itemHtml).join('')}
         <div class="mt-3"><label class="form-label">${phase === 'pre' ? 'Other photos (whole load, strapping, labels…)' : 'Delivery photos (load as delivered, any damage, signed paperwork…)'}</label>${photoBtn(null)}<div class="d-flex flex-wrap gap-2 mt-2" id="thumbs-general"></div></div>
         <div class="mt-3"><label class="form-label">Notes</label><textarea class="form-control" name="notes" rows="2"></textarea></div>
+        ${phase === 'post' ? `<div class="mt-3" id="sigBox"><label class="form-label">Signature <span class="text-muted fw-normal small">(person receiving the delivery)</span></label>
+          <div class="border rounded bg-white position-relative" style="max-width:480px"><canvas id="sigPad" style="display:block;width:100%;height:160px;touch-action:none;cursor:crosshair"></canvas>
+            <span id="sigHint" class="position-absolute small" style="left:12px;right:12px;bottom:10px;border-top:1px dashed #9aa5b4;color:#7a8696;pointer-events:none">Sign here</span></div>
+          <button type="button" class="btn btn-sm mt-2" id="sigClear"><i class="ti ti-eraser me-1"></i>Clear signature</button>
+          <div class="mt-2" style="max-width:480px"><label class="form-label">Signed by (print name)</label><input type="text" class="form-control" name="signed_by" maxlength="120" autocomplete="off"></div></div>` : ''}
       </div>
       <div class="card-footer text-end"><button type="submit" class="btn btn-primary">${phase === 'pre' ? 'Save inspection' : 'Save delivery inspection'}</button></div></form>`;
+    if (phase === 'post') sigPad = signaturePad(document.getElementById('sigPad'), document.getElementById('sigHint'), document.getElementById('sigClear'));
     el.querySelectorAll('.photo-input').forEach(inp => inp.addEventListener('change', onPhotos));
     el.querySelector('form').addEventListener('submit', ev => submitInspection(ev, phase));
     el.querySelectorAll('[data-item-id] input[type=radio]').forEach(r => r.addEventListener('change', () => { r.closest('[data-item-id]').classList.remove('border-danger'); }));
+  }
+
+  // Delivery signature: drawn dark on white with mouse, finger or pen; sent as a PNG.
+  let sigPad = null;
+  function signaturePad(canvas, hint, clearBtn) {
+    const ctx = canvas.getContext('2d');
+    let last = null, signed = false;
+    const reset = () => {
+      const r = canvas.getBoundingClientRect(), k = window.devicePixelRatio || 1;
+      canvas.width = Math.max(1, Math.round(r.width * k)); canvas.height = Math.max(1, Math.round(r.height * k));
+      ctx.setTransform(k, 0, 0, k, 0, 0);
+      ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, r.width, r.height);
+      ctx.strokeStyle = '#111'; ctx.fillStyle = '#111'; ctx.lineWidth = 2.4; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+      signed = false; hint.hidden = false;
+    };
+    const at = e => { const r = canvas.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
+    canvas.addEventListener('pointerdown', e => {
+      e.preventDefault(); canvas.setPointerCapture(e.pointerId); last = at(e);
+      ctx.beginPath(); ctx.arc(last[0], last[1], 1.2, 0, Math.PI * 2); ctx.fill();
+      signed = true; hint.hidden = true;
+      document.getElementById('sigBox').classList.remove('border', 'border-danger', 'rounded', 'p-2');
+    });
+    canvas.addEventListener('pointermove', e => {
+      if (!last) return;
+      const p = at(e); ctx.beginPath(); ctx.moveTo(last[0], last[1]); ctx.lineTo(p[0], p[1]); ctx.stroke(); last = p;
+    });
+    ['pointerup', 'pointercancel'].forEach(t => canvas.addEventListener(t, () => { last = null; }));
+    clearBtn.addEventListener('click', reset);
+    requestAnimationFrame(reset);
+    return { signed: () => signed, blob: () => new Promise(r => canvas.toBlob(r, 'image/png')) };
   }
 
   function photoBtn(itemId) {
@@ -176,6 +242,22 @@
     fd.append('answers', JSON.stringify(answers));
     fd.append('notes', form.elements.notes.value);
     preFiles.forEach(p => fd.append('photos[]', p.file, 'photo.jpg'));
+    if (phase === 'post' && sigPad) {
+      const name = form.elements.signed_by.value.trim();
+      if (sigPad.signed()) {
+        if (!name) {
+          showNotification('Print the name of the person who signed.', 'danger');
+          document.getElementById('sigBox').classList.add('border', 'border-danger', 'rounded', 'p-2');
+          form.elements.signed_by.focus();
+          return;
+        }
+        fd.append('signature', await sigPad.blob(), 'signature.png');
+        fd.append('signed_by', name);
+      } else if (!confirm('Nobody has signed for this delivery. Save it without a signature?')) {
+        document.getElementById('sigBox').scrollIntoView({ behavior: 'smooth', block: 'center' });
+        return;
+      }
+    }
     const btn = form.querySelector('[type=submit]'); btn.disabled = true;
     try {
       await authenticatedUpload(`/shipments/${SHIPMENT_ID}/${phase}-inspection`, fd);
@@ -201,7 +283,25 @@
     btn.disabled = false;
   }
 
-  async function markShipped() { await flApi(`/shipments/${SHIPMENT_ID}/ship`, 'POST'); showNotification('Marked shipped. The crew can now inspect it on delivery in the field app.', 'success'); load(); }
+  // "Assemble (on hold), CNC": what the work order still has open on an elevation.
+  const openSteps = e => (e.open_steps || []).map(s => s.name + (s.status === 'pending' ? '' : ' (' + s.status.replace(/_/g, ' ') + ')')).join(', ');
+  const canCompleteElevs = () => hasPermission('fabrication.work-orders.edit');
+
+  async function markShipped() {
+    const ship = async ids => {
+      await flApi(`/shipments/${SHIPMENT_ID}/ship`, 'POST', { complete_elevation_ids: ids });
+      showNotification('Marked shipped. The crew can now inspect it on delivery in the field app.', 'success');
+      load();
+    };
+    // Settle what the work order doesn't show as complete now, not when the delivery is verified.
+    const behind = (S.elevations || []).filter(e => !e.partial && !e.complete);
+    if (!behind.length) return ship([]);
+    flModal('Ship ' + S.shipment_number,
+      `<div class="col-12"><div class="fw-bold">Not complete on the work order</div>
+        <div class="form-hint mb-2">${canCompleteElevs() ? 'Tick the ones that are finished and all on this truck: they are marked complete on the work order.' : 'Ask the office to complete any that are finished before you ship.'} The others ship as <b>partial</b> and the rest goes on a follow-up delivery.</div>
+        ${behind.map(e => `<label class="form-check mb-1">${canCompleteElevs() ? `<input type="checkbox" class="form-check-input" data-finished="${e.id}">` : ''}<span class="form-check-label">${esc(e.tag || '#' + e.id)}${e.type ? ` <span class="text-muted">${esc(e.type)}</span>` : ''}<span class="form-check-description">${openSteps(e) ? 'Still open: ' + esc(openSteps(e)) : 'All steps done'}</span></span></label>`).join('')}</div>`,
+      f => ship([...f.querySelectorAll('[data-finished]:checked')].map(c => +c.dataset.finished)), 'Mark shipped');
+  }
   function cancelShipment() {
     flModal('Cancel ' + S.shipment_number,
       `<div class="col-12"><div class="alert alert-warning mb-0">This takes the shipment off the queue and hides it from the field app.</div></div>` +
@@ -236,14 +336,35 @@
 
   function verifyDelivery() {
     const none = !(S.documents || []).length;
+    const elevs = S.elevations || [];
+    const name = e => esc(e.tag || '#' + e.id) + (e.type ? ` <span class="text-muted">${esc(e.type)}</span>` : '');
+    // Partial ones carry over; incomplete-but-untagged ones are the office's call (ticked = not fully delivered).
+    // Ones the system tagged by itself when the truck left are still a question, not a fact.
+    const partial = elevs.filter(e => e.partial && !e.auto_partial);
+    const unsure = elevs.filter(e => e.auto_partial || (!e.partial && !e.complete));
+    const why = e => e.complete ? `Completed on the work order ${flDate(e.completed_on)}` : openSteps(e) ? 'Still open: ' + esc(openSteps(e)) : 'Not marked complete';
+    const going = e => (e.continues_on || []).length ? `<span class="text-muted">→ ${e.continues_on.map(x => esc(x.number)).join(', ')}</span>` : '<span class="text-muted">→ new delivery card</span>';
+    const partialHtml = partial.length ? `<div class="col-12"><div class="alert alert-warning mb-0">
+        <div class="fw-bold mb-1">These elevations are incomplete and will be added to a new delivery card:</div>
+        <ul class="mb-0 ps-3">${partial.map(e => `<li>${name(e)} ${going(e)}${e.partial_note ? `<div class="small text-muted">${esc(e.partial_note)}</div>` : ''}</li>`).join('')}</ul></div></div>` : '';
+    const unsureHtml = unsure.length ? `<div class="col-12"><div class="fw-bold">Not complete on the work order when it shipped</div>
+        <div class="form-hint mb-1">Ticked ones count as partly delivered and go on a follow-up delivery. Untick any that were fully delivered.</div>
+        ${unsure.map(e => `<label class="form-check mb-1"><input type="checkbox" class="form-check-input" data-incomplete="${e.id}" checked><span class="form-check-label">${name(e)}<span class="form-check-description">${why(e)}</span></span></label>`).join('')}
+        ${canCompleteElevs() && unsure.some(e => !e.complete) ? '<label class="form-check mt-2"><input type="checkbox" class="form-check-input" name="complete_unticked" checked><span class="form-check-label">Also mark the unticked ones complete on the work order</span></label>' : ''}</div>` : '';
     flModal('Verify ' + S.shipment_number,
       `<div class="col-12"><p class="mb-0">Confirm the delivery has been reviewed. The shipment will be closed out as ${byPhase('post')[0] && byPhase('post')[0].result !== 'pass' ? '<b>delivered with issues</b>' : '<b>delivered</b>'}.</p></div>` +
       (none ? `<div class="col-12"><div class="alert alert-warning mb-0">No signed shipping ticket has been uploaded for this shipment.</div></div>` : '') +
+      partialHtml + unsureHtml +
       flText('notes', 'Verification notes (optional)', '', 3),
       async f => {
-        await flApi(`/shipments/${SHIPMENT_ID}/verify`, 'POST', { notes: (f.querySelector('[name=notes]').value || '').trim() || null });
-        showNotification('Delivery verified.', 'success');
+        const ids = [...f.querySelectorAll('[data-incomplete]:checked')].map(c => +c.dataset.incomplete);
+        const whole = unsure.filter(e => !ids.includes(e.id));
+        const complete = f.querySelector('[name=complete_unticked]')?.checked ? whole.filter(e => !e.complete).map(e => e.id) : [];
+        await flApi(`/shipments/${SHIPMENT_ID}/verify`, 'POST', { notes: (f.querySelector('[name=notes]').value || '').trim() || null, partial_elevation_ids: ids,
+          delivered_elevation_ids: whole.filter(e => e.auto_partial).map(e => e.id), complete_elevation_ids: complete });
         await load();
+        const cards = [...new Set((S.elevations || []).filter(e => e.partial).flatMap(e => (e.continues_on || []).map(x => x.number)))];
+        showNotification('Delivery verified.' + (cards.length ? ` Incomplete elevations are on ${cards.join(', ')}.` : ''), 'success');
       }, 'Verify delivery');
   }
 
@@ -317,10 +438,11 @@
 
   const SECTIONS = [['details', 'Details', 'ti-info-circle'], ['elevations', 'Elevations', 'ti-building'], ['pre', 'Pre-shipment inspection', 'ti-clipboard-check'],
     ['pre-photos', 'Pre-shipment photos', 'ti-camera'], ['post', 'Post-delivery inspection', 'ti-truck-delivery'],
-    ['post-photos', 'Post-delivery photos', 'ti-photo'], ['tickets', 'Signed tickets', 'ti-file-certificate']];
+    ['post-photos', 'Post-delivery photos', 'ti-photo'], ['tickets', 'Signed tickets', 'ti-file-certificate'], ['boxes', 'Boxes', 'ti-package']];
 
   // Pickups by others have no inspections: only details, elevations and photos/documents.
-  const sectionsNow = () => S && S.pickup_by_others ? SECTIONS.filter(x => ['details', 'elevations', 'tickets'].includes(x[0])) : SECTIONS;
+  const sectionsNow = () => (S && S.pickup_by_others ? SECTIONS.filter(x => ['details', 'elevations', 'tickets', 'boxes'].includes(x[0])) : SECTIONS)
+    .filter(x => x[0] !== 'boxes' || (S && S.boxes));
   const byPhase = ph => S.inspections.filter(n => n.phase === ph);
   const photoCount = ph => byPhase(ph).reduce((t, n) => t + n.photos.length, 0);
 
@@ -331,6 +453,7 @@
     }
     if (key.endsWith('-photos')) return flBadge(photoCount(key.replace('-photos', '')), 'secondary');
     if (key === 'elevations') return flBadge((S.elevations || []).length, (S.elevations || []).length ? 'azure' : 'secondary');
+    if (key === 'boxes') return flBadge(S.boxes.length, S.boxes.length ? 'azure' : 'secondary');
     if (key === 'tickets') return flBadge((S.documents || []).length, (S.documents || []).length ? 'success' : 'secondary');
     return '';
   }
@@ -349,6 +472,17 @@
   }
 
   const placeLine = (loc, addr) => !loc ? '—' : esc(loc.name) + (addr ? ` <span class="text-muted">· ${esc(addr)}</span>` : '');
+
+  /** Box labels going out on this shipment (made on the Box Labels page, which links back here). */
+  function renderBoxes() {
+    if (!S.boxes) return;
+    document.querySelector('[data-section="boxes"]').innerHTML = `<div class="card"><div class="card-header"><h3 class="card-title">Boxes</h3>
+      <div class="card-actions"><a class="btn btn-sm" href="/box-labels?shipment_id=${SHIPMENT_ID}">Open in Box Labels</a></div></div>
+      ${S.boxes.length ? `<div class="list-group list-group-flush">${S.boxes.map(b => `<a class="list-group-item list-group-item-action d-flex align-items-center gap-2" href="/box-labels/${b.id}">
+        <i class="ti ti-package"></i><span class="flex-grow-1"><strong>${esc(b.box_number)}</strong>${b.name ? ' · ' + esc(b.name) : ''}</span>
+        <span class="text-muted small">${b.items_count} line${b.items_count === 1 ? '' : 's'}</span></a>`).join('')}</div>`
+        : '<div class="card-body text-muted">No boxes on this shipment. Pick this shipment when you make a box label.</div>'}</div>`;
+  }
 
   function renderDetails() {
     document.querySelector('[data-section="details"]').innerHTML = `<div class="card"><div class="card-header"><h3 class="card-title">Details</h3></div><div class="card-body"><dl class="row mb-0">
@@ -378,9 +512,12 @@
         <button class="btn btn-sm" onclick="splitShipment()" ${rows.length ? '' : 'disabled'}><i class="ti ti-arrows-split me-1"></i>Split into another trip</button>` : ''}
         ${canFlagElevs() ? `<button class="btn btn-sm" onclick="previouslyDelivered()"><i class="ti ti-truck-delivery me-1"></i>Previously delivered…</button>` : ''}</div></div>
       <div class="table-responsive"><table class="table card-table table-vcenter"><thead><tr><th>Elevation</th><th>Type</th><th>Qty</th><th>Delivery</th><th></th></tr></thead><tbody>
-      ${rows.map(e => `<tr><td class="fw-bold">${esc(e.tag || '#' + e.id)}</td><td>${esc(e.type || '—')}</td><td>${e.quantity ?? ''}</td>
+      ${rows.map(e => `<tr><td class="fw-bold">${esc(e.tag || '#' + e.id)}</td><td>${esc(e.type || '—')}</td>
+        <td>${e.ship_quantity != null ? `<span class="fw-bold text-warning">${e.ship_quantity}</span> <span class="text-muted">of ${e.quantity}</span>` : (e.quantity ?? '')}</td>
         <td>${e.partial ? flBadge('Partial', 'warning') + `<div class="small text-muted">${esc(e.partial_note || '')}</div>` : '<span class="text-muted">Complete</span>'}
-          ${(e.outstanding || []).map(o => `<div class="small text-warning"><i class="ti ti-corner-down-right me-1"></i>Still owed from ${esc(o.number)}: ${esc(o.note || 'partial delivery')}</div>`).join('')}</td>
+          ${!e.partial && !e.complete ? '<div class="small text-warning"><i class="ti ti-alert-triangle me-1"></i>Not complete on the work order' + (openSteps(e) ? ' <span class="text-muted">(' + esc(openSteps(e)) + ')</span>' : '') + '</div>' : ''}
+          ${e.partial && (e.continues_on || []).length ? `<div class="small"><i class="ti ti-truck me-1"></i>Rest on ${e.continues_on.map(x => `<a href="/shipments/${x.id}">${esc(x.number)}</a>`).join(', ')}</div>` : ''}
+          ${(e.outstanding || []).map(o => `<div class="small text-warning"><i class="ti ti-corner-down-right me-1"></i>Delivered as part of ${esc(o.number)}${o.note ? ` <span class="text-muted">(${esc(o.note)})</span>` : ''}</div>`).join('')}</td>
         <td class="text-end">${canFlagElevs() ? `<button class="btn btn-sm" data-permission="shipments.manage" onclick="flagElevation(${e.id})">${e.partial ? 'Edit partial' : 'Mark partial'}</button>` : ''}</td></tr>`).join('')
         || '<tr><td colspan="5" class="text-center text-muted py-4">No elevations on this shipment yet.</td></tr>'}
       </tbody></table></div>
@@ -448,12 +585,23 @@
 
   function flagElevation(id) {
     const e = S.elevations.find(x => x.id === id);
+    const total = Math.max(1, +e.quantity || 1);
+    const qtyField = total > 1
+      ? `<div class="col-sm-5"><label class="form-label">Quantity on this trip</label>
+          <div class="input-group"><input type="number" class="form-control" name="ship_quantity" min="1" max="${total}" step="1" value="${e.ship_quantity ?? total}">
+          <span class="input-group-text">of ${total}</span></div>
+          <div class="form-hint">Fewer than ${total} marks it partial; the rest goes on the next trip.</div></div>`
+      : '';
     flModal((e.tag || '#' + id) + ': partial delivery',
-      `<div class="col-12"><label class="form-check"><input type="checkbox" class="form-check-input" name="partial" ${e.partial ? 'checked' : ''}><span class="form-check-label">Partially delivered</span></label></div>` +
+      qtyField +
+      `<div class="col-12"><label class="form-check"><input type="checkbox" class="form-check-input" name="partial" ${e.partial ? 'checked' : ''}><span class="form-check-label">Partially delivered</span></label>
+        <div class="form-hint">Also for part of every unit, e.g. bottoms only. Say what is still outstanding below.</div></div>` +
       flText('partial_note', 'What was delivered, and what is still outstanding', e.partial_note || '', 3),
       async f => {
         const d = flFormData(f);
-        await flApi(`/shipments/${SHIPMENT_ID}/elevations/${id}`, 'PATCH', { partial: !!d.partial, partial_note: d.partial_note }); load();
+        const body = { partial: !!d.partial, partial_note: d.partial_note };
+        if (total > 1) body.quantity = Math.min(total, Math.max(1, parseInt(d.ship_quantity, 10) || total));
+        await flApi(`/shipments/${SHIPMENT_ID}/elevations/${id}`, 'PATCH', body); load();
       });
   }
 
@@ -479,7 +627,11 @@
         <td style="width:40%">${esc(i.label)}${i.critical ? ' <span class="badge bg-red-lt">critical</span>' : ''}</td>
         <td>${valueCell(i)}</td><td class="text-muted">${esc(i.comment || '')}</td>
         <td class="text-end text-muted small text-nowrap">${i.photos.length ? `<i class="ti ti-camera"></i> ${i.photos.length}` : ''}</td></tr>`).join('')}</tbody></table></div>`).join('')}
-        ${n.notes ? `<p class="mt-2 mb-0"><b>Notes:</b> ${esc(n.notes)}</p>` : ''}</div></div>`;
+        ${n.notes ? `<p class="mt-2 mb-0"><b>Notes:</b> ${esc(n.notes)}</p>` : ''}
+        ${n.has_signature ? `<div class="mt-3"><div class="small text-muted mb-1">Received and signed by <b>${esc(n.signed_by_name || 'unknown')}</b></div>
+          <a href="/api/v1/shipments/${S.id}/inspections/${n.id}/signature" target="_blank" rel="noopener"><img src="/api/v1/shipments/${S.id}/inspections/${n.id}/signature" alt="Signature"
+          class="rounded border bg-white" style="max-width:320px;width:100%;height:auto"></a></div>`
+          : ''}</div></div>`;
   }
 
   function renderInspections() {

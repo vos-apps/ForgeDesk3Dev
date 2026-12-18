@@ -52,7 +52,7 @@
     }
   }
 
-  let flModalEl = null, flModalInst = null;
+  let flModalEl = null, flModalInst = null, flModalHiding = false;
   // Generic form modal. onSubmit(formEl) returns a promise; the modal closes when it resolves.
   function flModal(title, bodyHtml, onSubmit, submitLabel = 'Save', size = '') {
     if (!flModalEl) {
@@ -60,6 +60,9 @@
       flModalEl.className = 'modal modal-blur fade';
       flModalEl.tabIndex = -1;
       document.body.appendChild(flModalEl);
+      // Track the fade-out: Bootstrap ignores show() while a hide is still transitioning.
+      flModalEl.addEventListener('hide.bs.modal', () => { flModalHiding = true; });
+      flModalEl.addEventListener('hidden.bs.modal', () => { flModalHiding = false; });
     }
     flModalEl.innerHTML = `<div class="modal-dialog modal-dialog-centered ${size}"><form class="modal-content" novalidate>
       <div class="modal-header"><h5 class="modal-title">${esc(title)}</h5><button type="button" class="btn-close" data-bs-dismiss="modal"></button></div>
@@ -74,7 +77,9 @@
       btn.disabled = true;
       try { await onSubmit(form); flModalInst.hide(); } catch (err) { /* flApi already showed the error */ } finally { btn.disabled = false; }
     });
-    flModalInst.show();
+    // Opened straight from another flModal (e.g. "Reject…" in a request's details): wait for it to close.
+    if (flModalHiding) flModalEl.addEventListener('hidden.bs.modal', () => flModalInst.show(), { once: true });
+    else flModalInst.show();
     if (typeof applyActionPermissions === 'function') applyActionPermissions();
     return form;
   }

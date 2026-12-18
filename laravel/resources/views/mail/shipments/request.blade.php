@@ -1,4 +1,4 @@
-@component('mail::message')
+@component('mail::message', ['footerTag' => 'FD-Shipping'])
 # {{ $heading }}
 
 {{ $summary }}

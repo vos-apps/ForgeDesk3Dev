@@ -4,15 +4,22 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Models\DevItem;
+use App\Models\DevItemImage;
+use App\Services\ImageSanitizer;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
+use Illuminate\Validation\ValidationException;
 
 /** Admin-only (route middleware `admin`) development tracker. */
 class DevItemController extends Controller
 {
+    private const MAX_IMAGES = 10;
+
     private function filtered(Request $request)
     {
-        $q = DevItem::with('creator:id,name');
+        $q = DevItem::with(['creator:id,name', 'images']);
 
         if ($request->filled('type')) {
             $q->where('type', $request->type);
@@ -67,12 +74,12 @@ class DevItemController extends Controller
             'created_by' => $request->user()->id,
         ]);
 
-        return response()->json($item->load('creator:id,name'), 201);
+        return response()->json($item->load(['creator:id,name', 'images']), 201);
     }
 
     public function show(DevItem $devItem)
     {
-        return response()->json($devItem->load('creator:id,name'));
+        return response()->json($devItem->load(['creator:id,name', 'images']));
     }
 
     public function update(Request $request, DevItem $devItem)
@@ -94,7 +101,7 @@ class DevItemController extends Controller
 
         $devItem->update($data);
 
-        return response()->json($devItem->load('creator:id,name'));
+        return response()->json($devItem->load(['creator:id,name', 'images']));
     }
 
     public function destroy(DevItem $devItem)
@@ -102,6 +109,52 @@ class DevItemController extends Controller
         $devItem->delete();
 
         return response()->json(['message' => 'Deleted']);
+    }
+
+    /** Screenshots: several at once, up to MAX_IMAGES per item. Stored re-encoded, so only real images get in. */
+    public function storeImages(Request $request, DevItem $devItem)
+    {
+        $request->validate([
+            'images' => 'required|array|min:1|max:'.self::MAX_IMAGES,
+            'images.*' => 'file|max:15360',
+        ]);
+        $files = $request->file('images');
+        if ($devItem->images()->count() + count($files) > self::MAX_IMAGES) {
+            throw ValidationException::withMessages(['images' => 'An item can have up to '.self::MAX_IMAGES.' images.']);
+        }
+
+        $prepared = [];   // all checked before any is stored
+        foreach ($files as $f) {
+            $bytes = (string) file_get_contents($f->getRealPath());
+            if (! $mime = ImageSanitizer::sniff($bytes)) {
+                throw ValidationException::withMessages(['images' => '"'.$f->getClientOriginalName().'" is not a JPEG, PNG or WebP image.']);
+            }
+            $prepared[] = [ImageSanitizer::reencode($bytes, $mime), $mime, Str::limit(basename($f->getClientOriginalName()), 120, '') ?: 'screenshot'];
+        }
+        foreach ($prepared as [$bytes, $mime, $name]) {
+            $path = "dev_items/{$devItem->id}/".Str::uuid().'.'.ImageSanitizer::MIMES[$mime];
+            Storage::disk(DevItemImage::DISK)->put($path, $bytes);
+            $devItem->images()->create(['original_name' => $name, 'file_path' => $path, 'file_mime' => $mime, 'file_size' => strlen($bytes), 'uploaded_by' => $request->user()->id]);
+        }
+
+        return response()->json($devItem->load(['creator:id,name', 'images']), 201);
+    }
+
+    public function image(DevItem $devItem, int $imageId)
+    {
+        $image = $devItem->images()->findOrFail($imageId);
+        abort_unless(Storage::disk(DevItemImage::DISK)->exists($image->file_path), 404);
+
+        return Storage::disk(DevItemImage::DISK)->response($image->file_path, $image->original_name, [
+            'Content-Type' => $image->file_mime, 'X-Content-Type-Options' => 'nosniff', 'Cache-Control' => 'private, max-age=86400',
+        ]);
+    }
+
+    public function destroyImage(DevItem $devItem, int $imageId)
+    {
+        $devItem->images()->findOrFail($imageId)->delete();
+
+        return response()->json($devItem->load(['creator:id,name', 'images']));
     }
 
     /** Markdown dump of the (filtered) list, ready to paste to Claude as the fix queue. */

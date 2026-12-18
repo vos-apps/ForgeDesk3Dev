@@ -25,7 +25,7 @@ class MaintenanceRecord extends Model
     ];
 
     protected $casts = [
-        'performed_at' => 'date',
+        'performed_at' => 'date:Y-m-d',
         'downtime_minutes' => 'integer',
         'labor_hours' => 'decimal:2',
         'parts_used' => 'array',
@@ -65,19 +65,15 @@ class MaintenanceRecord extends Model
 
     protected static function booted()
     {
-        static::created(function ($record) {
-            $record->machine->updateDowntime();
-            $record->machine->updateLastService();
-        });
-
-        static::updated(function ($record) {
-            $record->machine->updateDowntime();
-            $record->machine->updateLastService();
-        });
-
-        static::deleted(function ($record) {
-            $record->machine->updateDowntime();
-            $record->machine->updateLastService();
-        });
+        $refresh = function ($record) {
+            $machineIds = array_filter(array_unique([$record->machine_id, $record->getOriginal('machine_id')]));
+            foreach (Machine::whereIn('id', $machineIds)->get() as $machine) {
+                $machine->updateDowntime();
+                $machine->updateLastService();
+            }
+        };
+        static::created($refresh);
+        static::updated($refresh);   // also the machine it moved off
+        static::deleted($refresh);
     }
 }

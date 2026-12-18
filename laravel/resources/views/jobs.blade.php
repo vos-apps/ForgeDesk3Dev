@@ -1975,6 +1975,7 @@
                                     : '<span class="text-secondary">None</span>'}</td>
                                 <td class="text-end">
                                     <button class="btn btn-sm btn-icon" data-permission="configurator.catalog.manage" onclick="editJobHwSet(${jobId}, ${s.id})"><i class="ti ti-pencil"></i></button>
+                                    <button class="btn btn-sm btn-icon" data-permission="configurator.catalog.manage" title="Duplicate set" aria-label="Duplicate set" onclick="duplicateJobHwSet(${jobId}, ${s.id})"><i class="ti ti-copy"></i></button>
                                     <button class="btn btn-sm btn-icon text-danger" data-permission="configurator.catalog.manage" onclick="deleteJobHwSet(${jobId}, ${s.id})"><i class="ti ti-trash"></i></button>
                                 </td>
                             </tr>`).join('')}
@@ -2114,6 +2115,18 @@
                 // active tab stay exactly as they were (no full table reload).
                 await loadJobHwSets(jobId);
             } catch (err) { console.error(err); showNotification('Failed to save hardware set', 'danger'); }
+        }
+
+        // Copy a set (items, prep values, functions; not its openings) and open the copy to rename/adjust.
+        async function duplicateJobHwSet(jobId, setId) {
+            try {
+                const res = await jobsAPI(`/api/v1/config/hwlib-sets/${setId}/duplicate`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+                if (!res.ok) { const err = await res.json().catch(() => ({})); showNotification(err.message || 'Failed to duplicate set', 'danger'); return; }
+                const data = await res.json();
+                await loadJobHwSets(jobId);
+                showNotification(`Created "${data.set.name}" — rename it and adjust as needed`, 'success');
+                editJobHwSet(jobId, data.set.id);
+            } catch (err) { console.error(err); showNotification('Failed to duplicate hardware set', 'danger'); }
         }
 
         async function deleteJobHwSet(jobId, setId) {

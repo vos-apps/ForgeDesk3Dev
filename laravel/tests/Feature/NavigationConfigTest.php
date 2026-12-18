@@ -72,7 +72,7 @@ class NavigationConfigTest extends TestCase
             array_column($classic, 'label')
         );
         $byLabel = collect($classic)->keyBy('label');
-        $this->assertSame(['Replenishment', 'Purchase Orders', 'Cycle Counting', 'Storage Locations'],
+        $this->assertSame(['Replenishment', 'Purchase Orders', 'Cycle Counting', 'Storage Locations', 'Box Labels'],
             array_values(array_filter(array_column($byLabel['Operations']['items'], 'label'))));
         $this->assertSame('/inventory/products', $byLabel['Inventory']['items'][0]['href']);
         // Original really was original: no group headings.

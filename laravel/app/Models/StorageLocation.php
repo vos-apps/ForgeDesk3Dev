@@ -25,12 +25,14 @@ class StorageLocation extends Model
         'capacity',
         'capacity_unit',
         'is_active',
+        'marked_in_use',
         'sort_order',
         'notes',
     ];
 
     protected $casts = [
         'is_active' => 'boolean',
+        'marked_in_use' => 'boolean',
         'capacity' => 'decimal:2',
         'sort_order' => 'integer',
         'depth' => 'integer',

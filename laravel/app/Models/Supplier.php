@@ -26,12 +26,14 @@ class Supplier extends Model
         'notes',
         'default_lead_time_days',
         'minimum_order_amount',
+        'tax_rate',
         'is_active',
     ];
 
     protected $casts = [
         'is_active' => 'boolean',
         'minimum_order_amount' => 'decimal:2',
+        'tax_rate' => 'decimal:3',
     ];
 
     /**

@@ -2,7 +2,9 @@
                     <div class="tab-pane" id="tab-calendar" role="tabpanel">
                       <div class="d-flex align-items-center mb-3">
                         <h3 class="mb-0">Company Calendar</h3>
-                        <button class="btn btn-primary ms-auto" data-permission="calendar.manage" onclick="calForm(null)"><i class="ti ti-plus me-1"></i>Add day</button>
+                        <button class="btn ms-auto me-2" data-permission="calendar.manage" onclick="calAddHolidays()"
+                          title="New Year's Day, Memorial Day, July 4th, Labor Day, Thanksgiving and Christmas; Saturday holidays are observed Friday, Sunday ones Monday. This year's and next year's are added automatically."><i class="ti ti-calendar-star me-1"></i>Add holidays for <span id="calHolidayYear"></span></button>
+                        <button class="btn btn-primary" data-permission="calendar.manage" onclick="calForm(null)"><i class="ti ti-plus me-1"></i>Add day</button>
                       </div>
       <div class="card">
         <div class="card-header gap-2 flex-wrap">
@@ -34,13 +36,22 @@
     calEvents = await flApi('/calendar-events');
     const sel = document.getElementById('calYear'), now = String(new Date().getFullYear());
     const keep = sel.value || now;
-    const years = [...new Set([now, ...calEvents.flatMap(e => [e.start_date.slice(0, 4), e.end_date.slice(0, 4)])])].sort();
+    const years = [...new Set([now, String(Number(now) + 1), ...calEvents.flatMap(e => [e.start_date.slice(0, 4), e.end_date.slice(0, 4)])])].sort();
     sel.innerHTML = flOpts(years, years.includes(keep) ? keep : now);
     calRender();
   }
 
+  // Adds the year's observed company holidays; ones already listed, or deleted by hand, are skipped.
+  async function calAddHolidays() {
+    const year = Number(document.getElementById('calYear').value);
+    const r = await flApi('/calendar-events/holidays', 'POST', { year });
+    showNotification(r.added ? `Added ${r.added} holiday${r.added === 1 ? '' : 's'} for ${year}.` : `${year}'s holidays are already listed.`, 'success');
+    await calLoad();
+  }
+
   function calRender() {
     const year = document.getElementById('calYear').value, type = document.getElementById('calType').value;
+    document.getElementById('calHolidayYear').textContent = year;
     const today = calYmd(new Date());
     const rows = calEvents.filter(e => e.start_date.slice(0, 4) <= year && e.end_date.slice(0, 4) >= year && (!type || e.type === type));
     document.getElementById('calRows').innerHTML = rows.map(e => `<tr class="${e.end_date < today ? 'text-secondary' : ''}">

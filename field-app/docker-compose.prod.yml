@@ -46,6 +46,8 @@ services:
       # Cookies are Secure (HTTPS-only) unless you explicitly turn this off for a plain-HTTP test.
       COOKIE_SECURE: ${COOKIE_SECURE:-true}
       SESSION_DAYS: ${SESSION_DAYS:-30}
+      # Address phones on the shop wifi reach ForgeDesk at, for direct box labels (blank = always use the sync).
+      FORGEDESK_DIRECT_URL: ${FORGEDESK_DIRECT_URL:-}
     expose:
       - "3000"
     healthcheck:

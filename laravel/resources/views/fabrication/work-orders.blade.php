@@ -1014,6 +1014,8 @@ const API = (path, opts = {}) => fetch('/api/v1' + path, {
     ...opts,
     credentials: 'include',
     headers: {
+        // JSON, so a failed validation comes back as a 422 with errors, not a 302 to an HTML page
+        'Accept': 'application/json',
         'X-CSRF-TOKEN': document.querySelector('meta[name="csrf-token"]')?.content || '',
         ...(opts.headers || {}),
     },
@@ -2308,7 +2310,12 @@ function archiveCurrentWO() {
         'btn-warning',
         async () => {
             try {
-                await API(`/work-orders/${currentWO.id}`, { method: 'DELETE' });
+                const r = await API(`/work-orders/${currentWO.id}`, { method: 'DELETE' });
+                if (!r.ok) {
+                    const d = await r.json().catch(() => ({}));
+                    fabToast(d.error || d.message || 'Failed to archive work order.', 'error');
+                    return;
+                }
                 closeOffcanvas('wo-detail');
                 await loadWorkOrders();
             } catch (e) {
@@ -3112,15 +3119,17 @@ function checkElevationCompletion(stageId, newStatus) {
     const TERMINAL = ['complete', 'not_required'];
     const allTerminal = elev.stages.every(s => TERMINAL.includes(s.status));
 
-    if (allTerminal && !elev.date_completed) {
+    if (allTerminal && elev.date_completed && newStatus === 'complete') {
+        fabToast(`"${elev.elevation_tag}" is complete — all steps are done.`, 'success');   // closed by the server
+    } else if (allTerminal && !elev.date_completed) {
         showElevCompletePrompt(elev);
     } else if (elev.date_completed && !TERMINAL.includes(newStatus)) {
         showElevReopenPrompt(elev);
     }
 }
 
-// Prompt shown after the last stage of an elevation is cycled complete one at a
-// time. No "completed by" here — a fabricator credit is only collected on the
+// The server completes an elevation with its last step; this prompt is left for one
+// whose steps are all "not required", which a person has to call finished. No "completed by" here — a fabricator credit is only collected on the
 // bulk "complete all stages" flow (openBulkCompletePrompt), and only for
 // managers/admins.
 function showElevCompletePrompt(elev) {
@@ -4098,11 +4107,26 @@ function wizDatePromptSubmit() {
     wizDatePromptResolve(val);
 }
 function promptForDate() {
+    const el = document.getElementById('wizDatePromptModal');
+    if (!el.dataset.skipOnClose) {
+        // Closed with Esc or a click outside counts as Skip, so the save that asked never hangs.
+        el.dataset.skipOnClose = '1';
+        el.addEventListener('hidden.bs.modal', () => {
+            if (_wizDatePromptResolve) { _wizDatePromptResolve(null); _wizDatePromptResolve = null; }
+        });
+    }
     return new Promise(resolve => {
         _wizDatePromptResolve = resolve;
         document.getElementById('wiz-date-prompt-value').value = '';
         showModal(document.getElementById('wizDatePromptModal'));
     });
+}
+
+/** If no row has a date requested, ask once and apply the answer to every elevation about to be created. */
+async function askSharedDate(creates) {
+    if (!creates.length || creates.some(c => c.date_requested)) return;
+    const sharedDate = await promptForDate();
+    if (sharedDate) creates.forEach(c => c.date_requested = sharedDate);
 }
 
 async function wizardSaveElevations() {
@@ -4123,12 +4147,7 @@ async function wizardSaveElevations() {
 
     if (!creates.length) { showWizardStep(3); return; }
 
-    // If every row has no date_requested, prompt once and apply to all
-    const allBlank = creates.every(c => !c.date_requested);
-    if (allBlank) {
-        const sharedDate = await promptForDate();
-        if (sharedDate) creates.forEach(c => c.date_requested = sharedDate);
-    }
+    await askSharedDate(creates);
 
     const btn = document.getElementById('wo-wizard-next');
     btn.disabled = true; btn.textContent = 'Saving…';
@@ -4186,6 +4205,7 @@ async function wizardFinishDoors() {
     });
 
     if (!creates.length) { wizardComplete(); return; }
+    await askSharedDate(creates);
 
     const btn = document.getElementById('wo-wizard-next');
     btn.disabled = true; btn.textContent = 'Saving…';
@@ -4848,6 +4868,7 @@ async function saveDoorSchedule() {
         if (!tag) return;
         creates.push(...buildDoorCreates(tag, leaves, frameChecked, doorTypeId, frameTypeId, dateRequested));
     });
+    await askSharedDate(creates);
 
     try {
         for (const body of creates) {

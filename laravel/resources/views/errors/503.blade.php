@@ -10,6 +10,8 @@
        once when `artisan down` runs (not per-request), so no dynamic app
        state (auth, DB, etc.) is available or needed here. --}}
   <link href="{{ asset('assets/tabler/css/tabler.min.css') }}" rel="stylesheet">
+  {{-- Colour fallbacks for Safari before 15.4 (older iPads); newer browsers skip it. --}}
+  <link href="{{ asset('assets/tabler/css/tabler-compat.css') }}" rel="stylesheet">
   <style>
     body { background: var(--tblr-bg-surface-secondary, #f4f6fb); }
     .maint-icon { width: 64px; height: 64px; color: var(--tblr-primary, #206bc4); }

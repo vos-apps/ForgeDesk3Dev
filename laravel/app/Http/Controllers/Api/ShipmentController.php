@@ -8,10 +8,12 @@ use App\Models\FdWoElevation;
 use App\Models\BusinessJob;
 use App\Models\Shipment;
 use App\Models\ShipmentDocument;
+use App\Models\ShipmentInspection;
 use App\Models\ShipmentInspectionPhoto;
 use App\Models\ShipmentLocation;
 use App\Services\ImageSanitizer;
 use App\Services\Shipping\ShipmentInspectionService;
+use App\Services\Shipping\ShipmentReschedule;
 use Barryvdh\DomPDF\Facade\Pdf;
 use Carbon\Carbon;
 use Illuminate\Http\Request;
@@ -24,6 +26,7 @@ use Illuminate\Support\Facades\URL;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
+
 
 /**
  * Shipments and their pre-shipment inspection. Post-delivery inspections arrive from the
@@ -82,7 +85,7 @@ class ShipmentController extends Controller
         $open = ['draft', 'pre_check_done'];
 
         $rows = Shipment::with(['jobs:id,job_number,job_name,site_address', 'loads.type:id,name', 'inspections:id,shipment_id,phase,result',
-            'workOrder', 'elevations.workOrder'])
+            'workOrder', 'elevations.workOrder', 'dropoffLocation:id,name'])
             ->where('status', '!=', 'cancelled')
             ->where(fn ($w) => $w->whereBetween('ship_date', [$from, $to])
                 ->orWhere(fn ($x) => $x->whereNull('ship_date')->whereIn('status', $open))
@@ -95,6 +98,7 @@ class ShipmentController extends Controller
             'trip' => $trips[$r->id] ?? null, 'id' => $r->id, 'shipment_number' => $r->shipment_number, 'status' => $r->status,
             'ship_date' => $r->ship_date?->format('Y-m-d'), 'destination' => $r->destination, 'carrier' => $r->carrier,
             'pickup_by_others' => (bool) $r->pickup_by_others, 'picked_up_by' => $r->picked_up_by,
+            'dropoff_name' => $r->dropoffLocation?->name,
             // The work order that created the card, plus any others with elevations on the load.
             'work_orders' => collect([$r->workOrder])->concat($r->elevations->pluck('workOrder'))
                 ->filter()->unique('id')->pluck('release_token')->unique()->values(),
@@ -120,7 +124,7 @@ class ShipmentController extends Controller
             return response()->json(['message' => 'A shipment that has shipped cannot be rescheduled.'], 422);
         }
         // Someone who requests shipments but can't approve them can't move one outright (see ShipmentRequestController::reschedule).
-        if ($moving && $request->user()->hasPermission('shipments.request') && ! $request->user()->hasPermission('shipments.approve')) {
+        if ($moving && ShipmentReschedule::needsApproval($request->user())) {
             return response()->json(['message' => 'Changing the ship date needs approval. Submit a reschedule request.'], 403);
         }
 
@@ -219,17 +223,21 @@ class ShipmentController extends Controller
         ]);
     }
 
-    /** A jobsite address searched for on a shipment is written back to the job (only if the job has none and the user may edit jobs). */
+    /**
+     * A jobsite address searched for on a shipment's pickup or drop-off (`save_site_from`, drop-off by default) is
+     * written back to the job, only if the job has none and the user may edit jobs.
+     */
     private function saveJobSite(Request $request, array $data): void
     {
         $jobId = (int) ($data['save_site_to_job_id'] ?? 0);
-        if (! $jobId || blank($data['dropoff_address'] ?? null) || ! in_array($jobId, $data['job_ids'] ?? [], true)
+        $address = $data[($data['save_site_from'] ?? 'dropoff').'_address'] ?? null;
+        if (! $jobId || blank($address) || ! in_array($jobId, $data['job_ids'] ?? [], true)
             || ! $request->user()->hasPermission('jobs.edit')) {
             return;
         }
         $job = BusinessJob::find($jobId);
         if ($job && blank($job->site_address)) {
-            $job->update(['site_address' => Str::limit($data['dropoff_address'], 500, '')]);
+            $job->update(['site_address' => Str::limit($address, 500, '')]);
         }
     }
 
@@ -273,19 +281,25 @@ class ShipmentController extends Controller
 
     public function store(Request $request)
     {
-        $validated = $this->validated($request, true);
+        $validated = $this->validated($request, true, ! empty($request->input('elevation_ids')));
         $picked = $request->validate(['elevation_ids' => 'nullable|array|max:2000', 'elevation_ids.*' => 'integer|distinct']);
         // Checked first: resolving the locations and job site below can write.
         $elevations = $this->unscheduledElevations($picked['elevation_ids'] ?? [], $validated['job_ids'] ?? []);
         $data = $this->withLocations($validated, true);
         $this->saveJobSite($request, $data);
+        // Someone who needs approval for dates creates it unscheduled, with the date as a pending request.
+        $wantedDate = null;
+        if (ShipmentReschedule::needsApproval($request->user()) && ! empty($data['ship_date'])) {
+            $wantedDate = Carbon::parse($data['ship_date'])->toDateString();
+            $data['ship_date'] = null;
+        }
 
-        $shipment = DB::transaction(function () use ($data, $request, $elevations) {
+        $shipment = DB::transaction(function () use ($data, $request, $elevations, $wantedDate) {
             $s = Shipment::create([
                 'shipment_number' => Shipment::nextNumber(), 'status' => 'draft', 'created_by' => $request->user()->id,
                 // A load can carry several work orders; like a split trip, it belongs to the first of them.
                 'work_order_id' => $elevations->min('work_order_id'),
-            ] + collect($data)->except('loads', 'job_ids', 'pickup_new_name', 'dropoff_new_name', 'save_site_to_job_id')->all());
+            ] + collect($data)->except('loads', 'job_ids', 'pickup_new_name', 'dropoff_new_name', 'save_site_to_job_id', 'save_site_from')->all());
             $s->jobs()->sync($data['job_ids'] ?? []);
             $s->loads()->createMany($data['loads'] ?? []);
             if ($elevations->isNotEmpty()) {
@@ -294,11 +308,14 @@ class ShipmentController extends Controller
                     app(\App\Services\Shipping\WorkOrderShipmentService::class)->ensureDefaultCategory($s, $e);
                 }
             }
+            if ($wantedDate) {
+                app(ShipmentReschedule::class)->request($s, $wantedDate, $request->user());
+            }
 
             return $s;
         });
 
-        return response()->json($this->detail($shipment), 201);
+        return response()->json($this->detail($shipment) + ['date_requested' => $wantedDate], 201);
     }
 
     /**
@@ -337,12 +354,27 @@ class ShipmentController extends Controller
     public function update(Request $request, int $id)
     {
         $shipment = Shipment::findOrFail($id);
-        $data = $this->withLocations($this->validated($request, false), false);
+        $data = $this->withLocations($this->validated($request, false, $this->hasElevations($shipment)), false);
+        // A date change by someone who needs approval is filed as a reschedule request, not saved.
+        $wantedDate = false;
+        if (array_key_exists('ship_date', $data) && ShipmentReschedule::needsApproval($request->user())) {
+            $new = $data['ship_date'] ? Carbon::parse($data['ship_date'])->toDateString() : null;
+            unset($data['ship_date']);
+            if ($new !== $shipment->ship_date?->toDateString()) {
+                abort_if($new === null, 422, 'Only a manager or admin can clear a ship date.');
+                abort_unless(in_array($shipment->status, ['draft', 'pre_check_done'], true), 422, 'A shipment that has shipped cannot be rescheduled.');
+                $wantedDate = $new;
+            }
+        }
         $this->saveJobSite($request, $data);
 
-        DB::transaction(function () use ($shipment, $data) {
+        DB::transaction(function () use ($shipment, $data, $wantedDate, $request) {
+            if ($wantedDate) {
+                $locked = Shipment::whereKey($shipment->id)->lockForUpdate()->first();
+                app(ShipmentReschedule::class)->request($locked, $wantedDate, $request->user());
+            }
             $before = $shipment->loads()->pluck('shipment_type_id')->sort()->values()->all();
-            $shipment->update(collect($data)->except('loads', 'job_ids', 'pickup_new_name', 'dropoff_new_name', 'save_site_to_job_id')->all());
+            $shipment->update(collect($data)->except('loads', 'job_ids', 'pickup_new_name', 'dropoff_new_name', 'save_site_to_job_id', 'save_site_from')->all());
             if (array_key_exists('job_ids', $data)) {
                 $shipment->jobs()->sync($data['job_ids'] ?? []);
             }
@@ -359,7 +391,7 @@ class ShipmentController extends Controller
             }
         });
 
-        return response()->json($this->detail($shipment->fresh()));
+        return response()->json($this->detail($shipment->fresh()) + ['date_requested' => $wantedDate ?: null]);
     }
 
     public function destroy(int $id)
@@ -425,9 +457,29 @@ class ShipmentController extends Controller
         return response()->json($this->detail($shipment->fresh()));
     }
 
-    /** Mark the truck as gone: this is what publishes it to the field app for the post-delivery check. */
-    public function ship(int $id)
+    /** Elevations the office says are finished even though the work order has steps open (shipping / verifying). */
+    private const COMPLETE_RULES = ['complete_elevation_ids' => 'nullable|array|max:2000', 'complete_elevation_ids.*' => 'integer|distinct'];
+
+    private function cannotCompleteElevations(Request $request, array $data): ?\Illuminate\Http\JsonResponse
     {
+        return ! empty($data['complete_elevation_ids']) && ! $request->user()->hasPermission('fabrication.work-orders.edit')
+            ? response()->json(['message' => 'You do not have permission to mark elevations complete on the work order.'], 403)
+            : null;
+    }
+
+    private function completeElevations(Shipment $shipment, array $data, Request $request): void
+    {
+        if (! empty($data['complete_elevation_ids'])) {
+            $on = ($shipment->shipped_at ?? now())->copy()->setTimezone(\App\Services\CutFlow\CutStationStats::SHOP_TIMEZONE)->toDateString();
+            app(\App\Services\Shipping\WorkOrderShipmentService::class)
+                ->completeFromShipment($shipment, $data['complete_elevation_ids'], $on, $request->user()->name);
+        }
+    }
+
+    /** Mark the truck as gone: this is what publishes it to the field app for the post-delivery check. */
+    public function ship(Request $request, int $id)
+    {
+        $data = $request->validate(self::COMPLETE_RULES);
         $shipment = Shipment::findOrFail($id);
         if ($shipment->pickup_by_others) {
             return response()->json(['message' => 'This shipment is picked up by others. Mark it picked up instead of shipping it.'], 422);
@@ -435,7 +487,14 @@ class ShipmentController extends Controller
         if ($shipment->status !== 'pre_check_done') {
             return response()->json(['message' => 'Complete a passing pre-shipment inspection before shipping.'], 422);
         }
-        $shipment->update(['status' => 'shipped', 'shipped_at' => now(), 'ship_date' => $shipment->ship_date ?? now()->toDateString()]);
+        if ($refused = $this->cannotCompleteElevations($request, $data)) {
+            return $refused;
+        }
+        DB::transaction(function () use ($shipment, $data, $request) {
+            // Before the status changes: what is still incomplete then is tagged partial.
+            $this->completeElevations($shipment, $data, $request);
+            $shipment->update(['status' => 'shipped', 'shipped_at' => now(), 'ship_date' => $shipment->ship_date ?? now()->toDateString()]);
+        });
 
         return response()->json($this->detail($shipment->fresh()));
     }
@@ -476,6 +535,9 @@ class ShipmentController extends Controller
             'answers' => 'required|string', 'notes' => 'nullable|string|max:5000',
             'photos' => 'nullable|array|max:'.ShipmentInspectionService::MAX_PHOTOS,
             'photos.*' => 'file|max:15360|mimes:jpg,jpeg,png,webp',
+            // Delivery only: the receiver's signature drawn on the page, and their printed name.
+            'signature' => 'nullable|file|max:2048|mimes:png',
+            'signed_by' => 'nullable|required_with:signature|string|max:120',
         ]);
         $answers = json_decode($request->input('answers'), true);
         if (! is_array($answers)) {
@@ -488,6 +550,9 @@ class ShipmentController extends Controller
         $inspection = $this->inspections->record($shipment, $phase, $answers, $photos, [
             'user_id' => $request->user()->id, 'notes' => $request->input('notes'), 'source' => 'office',
         ]);
+        if ($phase === 'post' && $request->hasFile('signature')) {
+            $this->inspections->attachSignature($inspection, (string) file_get_contents($request->file('signature')->getRealPath()), (string) $request->input('signed_by'));
+        }
 
         return response()->json($this->detail($shipment->fresh()) + ['inspection_id' => $inspection->id], 201);
     }
@@ -499,8 +564,28 @@ class ShipmentController extends Controller
         if ($shipment->status !== 'awaiting_verification') {
             return response()->json(['message' => 'Only a received delivery that is awaiting verification can be verified.'], 422);
         }
-        $data = $request->validate(['notes' => 'nullable|string|max:2000']);
-        $this->inspections->verify($shipment, $request->user()->id, $data['notes'] ?? null);
+        $data = $request->validate([
+            'notes' => 'nullable|string|max:2000',
+            // Not complete on the work order and not tagged yet: the ones the office ticked as not fully delivered.
+            'partial_elevation_ids' => 'nullable|array|max:2000', 'partial_elevation_ids.*' => 'integer|distinct',
+            // Tagged partial automatically when it shipped, but the office says all of it was delivered.
+            'delivered_elevation_ids' => 'nullable|array|max:2000', 'delivered_elevation_ids.*' => 'integer|distinct',
+        ] + self::COMPLETE_RULES);
+        if ($refused = $this->cannotCompleteElevations($request, $data)) {
+            return $refused;
+        }
+        $svc = app(\App\Services\Shipping\WorkOrderShipmentService::class);
+        DB::transaction(function () use ($shipment, $data, $request, $svc) {
+            if (! empty($data['partial_elevation_ids'])) {
+                $svc->tagIncomplete($shipment, 'Not complete on the work order when the delivery was verified.', $data['partial_elevation_ids']);
+            }
+            if (! empty($data['delivered_elevation_ids'])) {
+                $svc->confirmFullyDelivered($shipment, $data['delivered_elevation_ids']);
+            }
+            $this->completeElevations($shipment, $data, $request);
+            $this->inspections->verify($shipment, $request->user()->id, $data['notes'] ?? null);
+            $svc->carryOverPartials($shipment->fresh(), $request->user()->id);
+        });
 
         return response()->json($this->detail($shipment->fresh()));
     }
@@ -608,11 +693,34 @@ class ShipmentController extends Controller
         return Storage::disk('local')->response($photo->file_path, $photo->original_name);
     }
 
-    private function validated(Request $request, bool $creating): array
+    /** The receiver's signature from a field-app Post-Trip. */
+    public function signature(int $shipmentId, int $inspectionId)
+    {
+        $inspection = ShipmentInspection::where('shipment_id', $shipmentId)->findOrFail($inspectionId);
+        if (! $inspection->signature_path || ! Storage::disk('local')->exists($inspection->signature_path)) {
+            return response()->json(['message' => 'File not found'], 404);
+        }
+
+        return Storage::disk('local')->response($inspection->signature_path, 'signature.'.pathinfo($inspection->signature_path, PATHINFO_EXTENSION));
+    }
+
+    /** Elevations on the shipment, or tagged to its work order: they say what is on it, so no load type is needed. */
+    private function hasElevations(Shipment $shipment): bool
+    {
+        return $shipment->elevations()->exists()
+            || ($shipment->work_order_id && FdWoElevation::where('work_order_id', $shipment->work_order_id)->exists());
+    }
+
+    /**
+     * Load types are needed unless the shipment is picked up by others or carries elevations ($elevations). Piece
+     * counts behind a load type are never required.
+     */
+    private function validated(Request $request, bool $creating, bool $elevations = false): array
     {
         $req = $creating ? 'required' : 'sometimes';
         // Picked up by others: no checklist categories and no pickup/drop-off legs are needed.
         $others = $request->boolean('pickup_by_others');
+        $loadsOptional = $others || $elevations;
 
         return $request->validate([
             'pickup_by_others' => 'sometimes|boolean', 'picked_up_by' => 'nullable|string|max:255',
@@ -621,14 +729,14 @@ class ShipmentController extends Controller
             'pickup_location_id' => ($creating && ! $others ? 'required' : 'sometimes').'|nullable|integer|exists:shipment_locations,id',
             'dropoff_location_id' => ($creating && ! $others ? 'required' : 'sometimes').'|nullable|integer|exists:shipment_locations,id',
             'pickup_new_name' => 'nullable|string|max:120', 'dropoff_new_name' => 'nullable|string|max:120',
-            'save_site_to_job_id' => 'nullable|integer',
+            'save_site_to_job_id' => 'nullable|integer', 'save_site_from' => 'nullable|in:pickup,dropoff',
             'pickup_address' => 'nullable|string|max:500', 'dropoff_address' => 'nullable|string|max:500',
             'pickup_lat' => 'nullable|numeric|between:-90,90', 'pickup_lng' => 'nullable|numeric|between:-180,180',
             'dropoff_lat' => 'nullable|numeric|between:-90,90', 'dropoff_lng' => 'nullable|numeric|between:-180,180',
             'custom_jobs' => 'nullable|array|max:20', 'custom_jobs.*' => 'string|max:120',
             'ship_date' => 'nullable|date', 'destination' => 'nullable|string|max:255',
             'carrier' => 'nullable|string|max:255', 'notes' => 'nullable|string|max:5000',
-            'loads' => ($others ? 'nullable' : $req).'|array|'.($others ? '' : 'min:1|').'max:20',
+            'loads' => ($loadsOptional ? 'nullable' : $req).'|array|'.($loadsOptional ? '' : 'min:1|').'max:20',
             'loads.*.shipment_type_id' => ['required', 'distinct', Rule::exists('shipment_types', 'id')->where('is_active', true)],
             'loads.*.description' => 'nullable|string|max:255', 'loads.*.piece_count' => 'nullable|integer|min:0|max:100000',
         ]);
@@ -640,13 +748,24 @@ class ShipmentController extends Controller
             'inspections.items.photos', 'inspections.photos', 'inspections.performer:id,name', 'documents.uploader:id,name', 'verifier:id,name']);
 
         $svc = app(\App\Services\Shipping\WorkOrderShipmentService::class);
-        $elevs = $shipment->elevations()->with('elevationType:id,name')->get();
+        $elevs = $shipment->elevations()->with(['elevationType:id,name', 'workOrder:id,release_code,release_number', 'stages'])->get();
         $states = $svc->states($elevs->pluck('id'));
 
         return $shipment->toArray() + [
             'trip' => $svc->tripLabels(collect([$shipment]))[$shipment->id] ?? null,
+            // Same as the queue: the work order the shipment was made for, plus any others with elevations on the load.
+            'work_orders' => collect([$shipment->workOrder])->concat($elevs->pluck('workOrder'))
+                ->filter()->unique('id')->pluck('release_token')->unique()->values(),
             'elevations' => $elevs->map(fn ($e) => ['id' => $e->id, 'tag' => $e->elevation_tag, 'type' => $e->elevationType?->name, 'quantity' => $e->quantity,
-                'partial' => (bool) $e->pivot->partial, 'partial_note' => $e->pivot->partial_note,
+                'ship_quantity' => $e->pivot->quantity, 'partial' => (bool) $e->pivot->partial, 'partial_note' => $e->pivot->partial_note,
+                'complete' => $e->date_completed !== null || $e->previously_delivered_marked_at !== null,
+                'completed_on' => $e->date_completed?->toDateString(),
+                // Nobody said it was partial: it was tagged because the work order was behind when it shipped.
+                'auto_partial' => (bool) $e->pivot->partial && $e->pivot->partial_note === \App\Services\Shipping\WorkOrderShipmentService::INCOMPLETE_NOTE,
+                'open_steps' => $e->date_completed ? [] : $e->stages->reject(fn ($st) => $st->isTerminal())->map(fn ($st) => ['name' => $st->name, 'status' => $st->status])->values()->all(),
+                // Where the rest of it goes: the other open shipments it is on.
+                'continues_on' => collect($states[$e->id]['shipments'])->filter(fn ($x) => $x['id'] !== $shipment->id && in_array($x['status'], \App\Services\Shipping\WorkOrderShipmentService::OPEN, true))
+                    ->map(fn ($x) => ['id' => $x['id'], 'number' => $x['number']])->values()->all(),
                 // Earlier trips' "what's still outstanding" notes (excluding this shipment's own).
                 'outstanding' => collect($states[$e->id]['outstanding'])->reject(fn ($o) => $o['number'] === $shipment->shipment_number)->values()->all()])->values(),
             'pre_checklist' => $this->inspections->checklist($shipment, 'pre'),

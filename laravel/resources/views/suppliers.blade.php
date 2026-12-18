@@ -234,6 +234,14 @@
                   </div>
                   <small class="form-text">Minimum order value</small>
                 </div>
+                <div class="col-md-6">
+                  <label class="form-label">Sales Tax Rate</label>
+                  <div class="input-group">
+                    <input type="number" class="form-control" id="supplierTaxRate" name="tax_rate" min="0" max="30" step="0.001" placeholder="0">
+                    <span class="input-group-text">%</span>
+                  </div>
+                  <small class="form-text">Added to this supplier's purchase orders (e.g. 6). Leave blank if they don't charge tax.</small>
+                </div>
               </div>
 
               <div class="row mb-3">
@@ -576,6 +584,7 @@
         document.getElementById('supplierWebsite').value = supplier.supplier.website || '';
         document.getElementById('supplierLeadTime').value = supplier.supplier.default_lead_time_days || '';
         document.getElementById('supplierMinOrderAmount').value = supplier.supplier.minimum_order_amount || '';
+        document.getElementById('supplierTaxRate').value = parseFloat(supplier.supplier.tax_rate) ? parseFloat(supplier.supplier.tax_rate) : '';
         document.getElementById('supplierNotes').value = supplier.supplier.notes || '';
         document.getElementById('supplierIsActive').checked = supplier.supplier.is_active;
 
@@ -636,6 +645,7 @@
               <h6 class="text-muted mb-2">Business Terms & Statistics</h6>
               <table class="table table-sm">
                 <tr><th>Lead Time:</th><td>${supplier.default_lead_time_days ? supplier.default_lead_time_days + ' days' : '-'}</td></tr>
+                <tr><th>Sales Tax:</th><td>${parseFloat(supplier.tax_rate) ? parseFloat(supplier.tax_rate) + '%' : 'None'}</td></tr>
                 <tr class="price-only"><th>Min Order:</th><td>${supplier.minimum_order_amount ? '$' + parseFloat(supplier.minimum_order_amount).toFixed(2) : '-'}</td></tr>
                 <tr><th>Total Products:</th><td>${stats.total_products}</td></tr>
                 <tr><th>Active Products:</th><td>${stats.active_products}</td></tr>
@@ -736,6 +746,7 @@
         website: document.getElementById('supplierWebsite').value || null,
         default_lead_time_days: document.getElementById('supplierLeadTime').value ? parseInt(document.getElementById('supplierLeadTime').value) : null,
         minimum_order_amount: document.getElementById('supplierMinOrderAmount').value ? parseFloat(document.getElementById('supplierMinOrderAmount').value) : null,
+        tax_rate: parseFloat(document.getElementById('supplierTaxRate').value) || 0,
         notes: document.getElementById('supplierNotes').value || null,
         is_active: document.getElementById('supplierIsActive').checked,
       };

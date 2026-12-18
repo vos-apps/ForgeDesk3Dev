@@ -247,6 +247,24 @@ class DashboardWidgetDataTest extends TestCase
             ->assertJsonPath('total', 1)->assertJsonPath('caption', 'Waiting (unassigned)');
     }
 
+    public function test_programming_queue_unreleased_counts_drafts_on_active_jobs_not_yet_on_a_work_order(): void
+    {
+        $this->admin();
+        $active = BusinessJob::create(['job_number' => 'UR-1', 'job_name' => 'Active', 'status' => 'active']);
+        $closed = BusinessJob::create(['job_number' => 'UR-2', 'job_name' => 'Closed', 'status' => 'completed']);
+        $mk = fn ($job, $status, $archived = false) => DoorFrameConfiguration::create(['business_job_id' => $job->id, 'job_scope' => 'door_and_frame', 'status' => $status, 'quantity' => 1, 'archived' => $archived]);
+        $mk($active, 'draft');
+        $mk($active, 'draft');
+        $mk($active, 'reserved');          // already released to a work order
+        $mk($active, 'draft', true);       // archived
+        $mk($closed, 'draft');             // job no longer active
+
+        $this->getJson('/api/v1/dashboard/widgets/programming-queue?metrics[]=unreleased')->assertOk()
+            ->assertJsonPath('figures.0.key', 'unreleased')->assertJsonPath('total', 2)->assertJsonPath('caption', 'Unreleased');
+        // The page's stat counts the same list.
+        $this->assertCount(2, $this->getJson('/api/v1/programming-queue')->assertOk()->json('drafts'));
+    }
+
     public function test_quality_counts_pending_and_verified(): void
     {
         $this->admin();

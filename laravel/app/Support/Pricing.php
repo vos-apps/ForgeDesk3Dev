@@ -20,7 +20,7 @@ class Pricing
         'estimated_value_at_risk', 'total_value_at_risk', 'total_value_committed', 'total_order_value',
         'recommended_order_value', 'beginning_value', 'ending_value', 'value_change', 'total_beginning_value',
         'total_ending_value', 'total_value_change', 'available_value_list', 'available_value_net',
-        'total_value_list', 'total_value_net', 'subtotal', 'ez_list_price', 'minimum_order_amount',
+        'total_value_list', 'total_value_net', 'subtotal', 'ez_list_price', 'minimum_order_amount', 'tax_amount',
     ];
 
     /** CSV column headings that hold a price. */

@@ -23,6 +23,10 @@
 .sq-card.st-delivered { border-left-color:var(--tblr-success); }
 .sq-card.st-delivered_issues { border-left-color:var(--tblr-danger); }
 .sq-card.late { background:var(--tblr-danger-lt); }
+/* Collected by the customer or another carrier: not our truck, so it reads differently at a glance. */
+.sq-card.pickup { border-style:dashed; border-left-style:solid; border-left-color:var(--tblr-teal); background:var(--tblr-teal-lt); }
+.sq-card.pickup .sq-pickup { color:var(--tblr-teal); font-weight:600; }
+.sq-card.late.pickup { background:var(--tblr-danger-lt); }
 .sq-card strong, .sq-card small { display:block; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 .sq-card small { color:var(--tblr-secondary-color); }
 .sq-card.req { border-style:dashed; border-left-style:dashed; border-left-color:var(--tblr-yellow); background:var(--tblr-yellow-lt); cursor:context-menu; }
@@ -55,7 +59,7 @@
         <input type="date" id="sq-start" class="form-control form-control-sm" style="width:auto" onchange="sqLoad()">
         <button class="btn btn-sm btn-outline-secondary" onclick="sqShift(7)"><i class="ti ti-chevron-right"></i></button>
         <button class="btn btn-sm btn-outline-secondary" onclick="sqToday()">Today</button>
-        <input type="text" id="sq-search" class="form-control form-control-sm" style="width:14rem" placeholder="Search shipment, job, WO, destination…" oninput="sqRender()" autocomplete="off">
+        <input type="text" id="sq-search" class="form-control form-control-sm" style="width:14rem" placeholder="Search shipment, job, WO, destination…" oninput="sqRender(); sqRemember()" autocomplete="off">
         <span class="text-secondary small ms-2">Drag a shipment onto a day to set its ship date, or onto "Not scheduled" to clear it. Drag up or down within a day to set the order. Shipments that have left can only be reordered within their day. Right-click a day to request a shipment; dashed yellow cards are requests awaiting approval. <span id="sq-help-approval" class="d-none">Your date changes are sent to a manager or admin for approval; drag a pending move back to its original spot to cancel it.</span> Purple marks holidays and meetings.</span>
       </div>
     </div>
@@ -87,10 +91,33 @@ function sqShift(n) { const el = document.getElementById('sq-start'); const d = 
 function sqToday() { document.getElementById('sq-start').value = ymd(mondayOf(new Date())); sqLoad(); }
 function sqDays() { const m = parseYmd(document.getElementById('sq-start').value); return Array.from({ length: 14 }, (_, i) => { const d = new Date(m); d.setDate(d.getDate() + i); return ymd(d); }); }
 
+/**
+ * The week shown and the search live in the URL (?start=YYYY-MM-DD&q=…), so reloading, sharing the link, or
+ * coming back from a shipment opens the queue where it was. The shipment page's "Back to queue" uses the URL
+ * kept here for this tab.
+ */
+function sqRemember() {
+  const params = new URLSearchParams();
+  const start = document.getElementById('sq-start').value;
+  const q = document.getElementById('sq-search').value.trim();
+  if (start && start !== ymd(mondayOf(new Date()))) params.set('start', start);
+  if (q) params.set('q', q);
+  const url = location.pathname + (params.toString() ? '?' + params : '');
+  history.replaceState(null, '', url);
+  try { sessionStorage.setItem('fd.shippingQueueUrl', url); } catch (e) { /* storage off: the link falls back to the shipment's week */ }
+}
+(function sqRestore() {
+  const params = new URLSearchParams(location.search);
+  const start = params.get('start');
+  if (start && /^\d{4}-\d{2}-\d{2}$/.test(start)) document.getElementById('sq-start').value = start;
+  if (params.get('q')) document.getElementById('sq-search').value = params.get('q');
+})();
+
 async function sqLoad(fromPoll) {
   if (fromPoll === true && sqDragId) return;       // never redraw mid-drag
   const el = document.getElementById('sq-start');
   if (!el.value) el.value = ymd(mondayOf(new Date()));
+  if (fromPoll !== true) sqRemember();
   const days = sqDays();
   try {
     const d = await authenticatedFetch(`/shipments/queue?from=${days[0]}&to=${days[13]}`);
@@ -104,7 +131,7 @@ async function sqLoad(fromPoll) {
 
 function sqVisible(r) {
   const q = document.getElementById('sq-search').value.trim();
-  return fdSearch.match(q, r.shipment_number, r.jobs.map(j => j.job_name + ' ' + j.job_number).concat(r.custom_jobs || []), r.work_orders, r.destination, r.loads.map(l => l.type.name));
+  return fdSearch.match(q, r.shipment_number, r.jobs.map(j => j.job_name + ' ' + j.job_number).concat(r.custom_jobs || []), r.work_orders, r.destination, r.dropoff_name, r.loads.map(l => l.type.name));
 }
 
 function sqCard(r, late) {
@@ -115,14 +142,19 @@ function sqCard(r, late) {
   const inDay = r.ship_date && !late;
   const draggable = sqNeedsApproval() ? (r.movable && (!move || move.mine)) || (inDay && sqCanMove()) : (r.movable || inDay) && sqCanMove();
   // Only here when the requested date is off screen; otherwise the pending card on that date stands in for this one.
-  return `<a class="sq-card st-${r.status}${late ? ' late' : ''}${move ? ' req' : ''}" data-id="${r.id}" href="/shipments/${r.id}" ${draggable ? sqDragAttrs(r.id) : ''}${move ? ` oncontextmenu="sqReqMenu(event, ${move.id})"` : ''}
-      title="${esc(r.jobs.map(j => j.job_name).concat(r.custom_jobs || []).join(', '))} — ${esc(r.destination || '')}">
-    <strong>${esc(r.shipment_number)}${r.trip ? ' · ' + esc(r.trip) : ''} <span class="float-end">${checks}</span></strong>
-    <small>${esc((r.jobs.length || (r.custom_jobs||[]).length) ? r.jobs.map(j => j.job_name).concat(r.custom_jobs || []).join(', ') : 'No job')}</small>
-    ${r.work_orders.length ? `<small title="${esc(r.work_orders.join(', '))}">${esc(r.work_orders.join(', '))}</small>` : ''}
+  const pickup = r.pickup_by_others || r.status === 'picked_up';
+  return `<a class="sq-card st-${r.status}${pickup ? ' pickup' : ''}${late ? ' late' : ''}${move ? ' req' : ''}" data-id="${r.id}" href="/shipments/${r.id}" ${draggable ? sqDragAttrs(r.id) : ''}${move ? ` oncontextmenu="sqReqMenu(event, ${move.id})"` : ''}
+      title="${esc(r.shipment_number)} — ${esc(sqName(r) || 'No job')}${r.destination ? ' — ' + esc(r.destination) : ''}">
+    <strong>${esc(sqTitle(r))}${r.trip ? ' · ' + esc(r.trip) : ''} <span class="float-end">${checks}</span></strong>
     <small>${r.loads.map(l => esc(l.type.name)).join(', ')}${r.destination ? ' · ' + esc(r.destination) : ''}</small>
-    <small>${shStatusText(r.status)}</small>${move ? `<small class="fw-bold"><i class="ti ti-hourglass-high me-1"></i>Move to ${esc(sqShortDate(move.requested_date))} pending</small>` : ''}</a>`;
+    ${pickup
+      ? `<small class="sq-pickup"><i class="ti ti-building-store me-1"></i>${r.status === 'picked_up' ? 'Picked up' + (r.picked_up_by ? ' by ' + esc(r.picked_up_by) : ' by others') : 'Pickup by others' + (r.picked_up_by ? ': ' + esc(r.picked_up_by) : '')}</small>`
+      : `<small>${shStatusText(r.status)}</small>`}${move ? `<small class="fw-bold"><i class="ti ti-hourglass-high me-1"></i>Move to ${esc(sqShortDate(move.requested_date))} pending</small>` : ''}</a>`;
 }
+// Card title: "WO# - Job name" (job names, or the custom delivery name, else the drop-off); the SHP # only when there's nothing.
+const sqNames = r => (r.jobs || []).map(j => j.job_name).concat(r.custom_jobs || []);
+const sqName = r => sqNames(r).join(', ') || r.dropoff_name || '';
+const sqTitle = r => [(r.work_orders || []).join(', '), sqName(r)].filter(Boolean).join(' - ') || r.shipment_number;
 const sqDragAttrs = id => `draggable="true" ondragstart="sqDragStart(event, ${id})" ondragend="sqDragEnd(event)"`;
 const sqShortDate = d => d ? parseYmd(d).toLocaleDateString([], { month: 'short', day: 'numeric' }) : 'not scheduled';
 const shStatusText = s => (SH.STATUS[s] || [s])[0];
@@ -186,7 +218,7 @@ function sqReqCard(r) {
   if (r.kind === 'reschedule') {
     const drag = sqNeedsApproval() && r.mine;
     return `<div class="sq-card req" ${drag ? sqDragAttrs(r.shipment_id) : ''} oncontextmenu="sqReqMenu(event, ${r.id})" onclick="sqReqDetail(${r.id})" title="Reschedule request, awaiting approval">
-      <strong><i class="ti ti-hourglass-high me-1"></i>${esc(r.shipment?.shipment_number || '')} · Pending</strong><small>${esc(reqJob(r))}</small>
+      <strong><i class="ti ti-hourglass-high me-1"></i>${esc(sqTitle(sqRows.find(x => x.id === r.shipment_id) || { ...r.shipment, work_orders: [] }) || '')} · Pending</strong>
       <small>${esc(reqTypes(r).join(', '))}${reqDest(r) ? ' · ' + esc(reqDest(r)) : ''}</small>
       <small>Moved from ${esc(sqShortDate(r.previous_date))}</small></div>`;
   }
@@ -234,18 +266,29 @@ async function sqRequestForm(day) {
       <div id="rq-job-picked" class="small mt-1 text-muted">No job selected.</div></div>
     ${flField('custom_job', 'Or a job not in the system', '', 'text', 'maxlength="120"', 'col-12')}
     ${flField('destination', 'Destination', '', 'text', 'maxlength="255"', 'col-12')}
-    <div class="col-12"><label class="form-label">Material</label><div class="d-flex flex-wrap gap-3">${types.map(x => `<label class="form-check mb-0"><input type="checkbox" class="form-check-input" data-type="${x.id}"><span class="form-check-label">${esc(x.name)}</span></label>`).join('') || '<span class="text-muted small">No categories defined.</span>'}</div></div>
+    <div class="col-12"><label class="form-label">Material</label><div class="d-flex flex-wrap gap-3">${types.map(x => `<label class="form-check mb-0"><input type="checkbox" class="form-check-input" data-type="${x.id}"><span class="form-check-label">${esc(x.name)}</span></label>`).join('')}<label class="form-check mb-0"><input type="checkbox" class="form-check-input" id="rq-other"><span class="form-check-label">Other</span></label></div>
+      <div id="rq-other-hint" class="small text-warning mt-1 d-none">Describe the other material in the notes below (required).</div></div>
     ${flText('notes', 'What needs to ship / notes for the approver', '', 3)}
     <div class="col-12 small text-muted">A manager or admin reviews the request. Once approved it becomes a draft shipment on the requested date.</div>`,
     async f => {
-      const d = flFormData(f);
+      const d = flFormData(f), other = f.querySelector('#rq-other').checked;
+      if (other && !(d.notes || '').trim()) {
+        showNotification('Describe the other material in the notes.', 'danger');
+        f.elements.notes.focus();
+        throw new Error('notes required');                     // keeps the modal open
+      }
       await flApi('/shipment-requests', 'POST', {
         requested_date: d.requested_date, job_id: picked ? picked.id : null, custom_job: d.custom_job, destination: d.destination, notes: d.notes,
         shipment_type_ids: [...f.querySelectorAll('[data-type]:checked')].map(c => +c.dataset.type),
+        other_material: other,
       });
       showNotification('Request submitted for approval.', 'success');
       sqLoad();
     }, 'Submit request', 'modal-lg');
+  document.getElementById('rq-other').addEventListener('change', ev => {
+    document.getElementById('rq-other-hint').classList.toggle('d-none', !ev.target.checked);
+    ev.target.form.elements.notes.required = ev.target.checked;
+  });
   window.rqPick = (id, name, num) => { picked = { id }; document.getElementById('rq-job-picked').innerHTML = `<i class="ti ti-check text-success"></i> ${esc(name)} <span class="text-muted">${esc(num)}</span>`; document.getElementById('rq-job-hits').innerHTML = ''; };
   document.getElementById('rq-job-search').addEventListener('input', ev => {
     clearTimeout(t); const v = ev.target.value.trim();

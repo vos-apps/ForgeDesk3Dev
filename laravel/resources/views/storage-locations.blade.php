@@ -54,7 +54,7 @@
                       <option value="">All types</option>
                       <option value="warehouse">Warehouse</option><option value="zone">Zone</option>
                       <option value="aisle">Aisle</option><option value="rack">Rack</option>
-                      <option value="shelf">Shelf</option><option value="bin">Bin</option><option value="box">Box</option><option value="other">Other</option>
+                      <option value="shelf">Shelf</option><option value="bin">Bin</option><option value="other">Other</option>
                     </select>
                     <select class="form-select form-select-sm" id="usageFilter">
                       <option value="">In use + empty</option>
@@ -95,14 +95,7 @@
                       <div class="btn-list">
                         <button class="btn btn-sm" id="detailAddChild"><i class="ti ti-plus me-1"></i>Child</button>
                         <button class="btn btn-sm" id="detailEdit"><i class="ti ti-edit me-1"></i>Edit</button>
-                        <div class="btn-group d-none" id="boxLabelGroup">
-                          <button class="btn btn-sm btn-primary" id="printBoxLabelBtn" onclick="printBoxLabel('office')"><i class="ti ti-tag me-1"></i>Print box label</button>
-                          <button class="btn btn-sm btn-primary dropdown-toggle dropdown-toggle-split" data-bs-toggle="dropdown" aria-label="Choose printer"></button>
-                          <div class="dropdown-menu dropdown-menu-end">
-                            <button class="dropdown-item" onclick="printBoxLabel('office')">Office printer</button>
-                            <button class="dropdown-item" onclick="printBoxLabel('shop')">Shop printer</button>
-                          </div>
-                        </div>
+                        <a class="btn btn-sm" id="detailBoxes" href="/box-labels"><i class="ti ti-package me-1"></i>Boxes</a>
                         <button class="btn btn-sm" id="printShelfTagBtn" onclick="printShelfLabel()"><i class="ti ti-file-type-pdf me-1"></i>Label</button>
                         <button class="btn btn-sm btn-outline-danger" id="detailDelete"><i class="ti ti-trash"></i></button>
                       </div>
@@ -126,8 +119,8 @@
                       <table class="table table-vcenter table-sm sl-items">
                         <thead><tr>
                           <th>SKU</th><th>Description</th><th id="locColHeader" style="display:none">Location</th>
-                          <th class="text-end">Qty</th><th class="text-end">Committed</th>
-                          <th class="text-end">Available</th><th class="text-end price-only">Value</th><th></th><th></th>
+                          <th class="text-end">Qty</th>
+                          <th class="text-end price-only">Value</th><th></th><th></th>
                         </tr></thead>
                         <tbody id="locationProductsTableBody"></tbody>
                       </table>
@@ -176,12 +169,11 @@
                 <option value="rack">Rack</option>
                 <option value="shelf">Shelf</option>
                 <option value="bin" selected>Bin</option>
-                <option value="box">Box (top-of-shelf storage)</option>
                 <option value="warehouse">Warehouse</option>
                 <option value="zone">Zone</option>
                 <option value="other">Other</option>
               </select>
-              <small class="form-text">Hierarchy: Aisle → Rack → Shelf → Bin or Box</small>
+              <small class="form-text">Hierarchy: Aisle → Rack → Shelf → Bin</small>
             </div>
             <div class="mb-3">
               <label class="form-label">Description</label>
@@ -233,6 +225,15 @@
                 <input class="form-check-input" type="checkbox" id="locationActive" name="is_active" checked>
                 <span class="form-check-label">Active Location</span>
               </label>
+            </div>
+            <div class="mt-2" id="inUseSection">
+              <label class="form-check form-switch">
+                <input class="form-check-input" type="checkbox" id="locationMarkedInUse" name="marked_in_use">
+                <span class="form-check-label">Mark in use</span>
+              </label>
+              <div class="form-text mt-0 mb-2">For a location holding something ForgeDesk doesn't track as stock.</div>
+              <label class="form-label" for="locationNotes">What's here</label>
+              <input type="text" class="form-control" id="locationNotes" name="notes" maxlength="1000" placeholder="e.g., Stock touch-up paint">
             </div>
           </div>
           <div class="modal-footer">
@@ -318,7 +319,7 @@
   </style>
 
   <script>
-    const TYPE_ICONS = { warehouse: 'ti-building-warehouse', zone: 'ti-map-2', aisle: 'ti-road', rack: 'ti-columns', shelf: 'ti-layout-rows', bin: 'ti-box', box: 'ti-package', other: 'ti-dots' };
+    const TYPE_ICONS = { warehouse: 'ti-building-warehouse', zone: 'ti-map-2', aisle: 'ti-road', rack: 'ti-columns', shelf: 'ti-layout-rows', bin: 'ti-box', other: 'ti-dots' };
     let currentLocations = [];
     let locationTree = [];
     let statsById = new Map();
@@ -346,7 +347,7 @@
     }
 
     document.addEventListener('DOMContentLoaded', () => {
-      // ?location=ID deep link (the QR on box labels points here)
+      // ?location=ID deep link (QR codes on labels printed before box labels moved to /box-labels still point here)
       loadLocations().then(() => {
         const id = parseInt(new URLSearchParams(window.location.search).get('location'), 10);
         if (id) selectLocation(id, true);
@@ -395,7 +396,7 @@
         if (firstLoad) locationTree.forEach(n => expanded.add(n.id));
 
         const total = currentLocations.length;
-        const inUse = currentLocations.filter(l => l.stats && l.stats.products_count > 0).length;
+        const inUse = currentLocations.filter(isInUse).length;
         // Root totals already include descendants, so summing roots avoids double counting
         const rootIds = new Set(locationTree.map(n => n.id));
         const roots = currentLocations.filter(l => rootIds.has(l.id));
@@ -416,15 +417,19 @@
       }
     }
 
+    // In use: something is stored here (or below), or someone marked it in use by hand.
+    function isInUse(loc) {
+      return !!loc && ((loc.stats?.products_count || 0) > 0 || !!loc.marked_in_use);
+    }
+
     // ---------- Tree ----------
     function nodeMatches(node, f) {
       const loc = currentLocations.find(l => l.id === node.id) || node;
-      const st = statsById.get(node.id) || {};
       if (f.type && node.type !== f.type) return false;
-      if (f.usage === 'used' && !(st.products_count > 0)) return false;
-      if (f.usage === 'empty' && st.products_count > 0) return false;
+      if (f.usage === 'used' && !isInUse(loc)) return false;
+      if (f.usage === 'empty' && isInUse(loc)) return false;
       if (f.q) {
-        if (!fdSearch.match(f.q, node.name, node.code, loc.full_path, node.description)) return false;
+        if (!fdSearch.match(f.q, node.name, node.code, loc.full_path, node.description, loc.notes)) return false;
       }
       return true;
     }
@@ -464,7 +469,9 @@
 
     function rowHtml(node, kidsHtml, filtering, q) {
       const st = statsById.get(node.id) || {};
-      const used = st.products_count > 0;
+      const loc = currentLocations.find(l => l.id === node.id);
+      const used = isInUse(loc);
+      const marked = !!loc?.marked_in_use;
       const hasKids = kidsHtml.length > 0;
       const open = filtering || expanded.has(node.id);
       const dot = !node.is_active ? 'inactive' : (used ? 'used' : '');
@@ -476,7 +483,8 @@
             <span class="tree-label">
               <span class="name">${highlight(node.name, q)}${node.code ? ` <span class="text-muted small">${highlight(node.code, q)}</span>` : ''}</span>
             </span>
-            ${used ? `<span class="tree-count" title="Products stored (including children)">${num(st.products_count)} items</span>` : ''}
+            ${marked ? `<span class="tree-count text-truncate" style="max-width:40%" title="${escapeHtml(loc.notes || 'Marked in use')}"><i class="ti ti-pin me-1"></i>${escapeHtml(loc.notes || 'Marked in use')}</span>` : ''}
+            ${st.products_count > 0 ? `<span class="tree-count" title="Products stored (including children)">${num(st.products_count)} items</span>` : ''}
             <span class="tree-dot ${dot}" title="${!node.is_active ? 'Inactive' : used ? 'In use' : 'Empty'}"></span>
           </div>
           ${hasKids ? `<div class="tree-children">${kidsHtml.join('')}</div>` : ''}
@@ -528,12 +536,13 @@
         ? `<li class="breadcrumb-item active">${escapeHtml(l.name)}</li>`
         : `<li class="breadcrumb-item"><a href="#" data-id="${l.id}">${escapeHtml(l.name)}</a></li>`).join('');
 
-      document.getElementById('boxLabelGroup').classList.toggle('d-none', location.type !== 'box');
+      document.getElementById('detailBoxes').href = `/box-labels?storage_location_id=${location.id}`;
       document.getElementById('detailName').innerHTML = `<i class="ti ${TYPE_ICONS[location.type] || 'ti-map-pin'} me-2 text-secondary"></i>${escapeHtml(location.name)}`;
       document.getElementById('detailMeta').innerHTML = `
         <span class="badge bg-azure-lt">${escapeHtml(location.type)}</span>
         ${location.code ? `<span class="badge bg-secondary-lt">${escapeHtml(location.code)}</span>` : ''}
         ${location.is_active ? '<span class="badge bg-success-lt">Active</span>' : '<span class="badge bg-danger-lt">Inactive</span>'}
+        ${location.marked_in_use ? `<span class="badge bg-orange-lt" title="Marked in use by hand"><i class="ti ti-pin me-1"></i>In use${location.notes ? ': ' + escapeHtml(location.notes) : ''}</span>` : ''}
         ${location.description ? `<span class="text-muted small ms-1">${escapeHtml(location.description)}</span>` : ''}`;
 
       document.getElementById('detailAddChild').onclick = () => addChildLocation(id, location.name);
@@ -544,7 +553,6 @@
       document.getElementById('detailStats').innerHTML =
         tile('Products', num(st.products_count)) +
         tile('Units', num(st.total_quantity_eaches)) +
-        tile('Available', num(st.total_available_eaches), 'text-success') +
         (canViewPricing() ? tile('Value', money(st.total_value, 0)) : '');
 
       const addr = [['Aisle', location.aisle], ['Bay', location.bay], ['Level', location.level], ['Position', location.position]].filter(a => a[1]);
@@ -564,7 +572,7 @@
       document.getElementById('includeChildrenWrap').style.display = kids.length ? '' : 'none';
       document.getElementById('storedHereLabel').textContent = showSub ? 'Stored here and in child locations' : 'Stored here';
       document.getElementById('locColHeader').style.display = showSub ? '' : 'none';
-      const cols = showSub ? 9 : 8;
+      const cols = showSub ? 7 : 6;
       const tbody = document.getElementById('locationProductsTableBody');
       tbody.innerHTML = `<tr><td colspan="${cols}" class="text-center text-muted">Loading...</td></tr>`;
       try {
@@ -579,7 +587,6 @@
         tbody.innerHTML = items.map(item => {
           const p = item.product;
           const qty = parseFloat(item.quantity || 0);
-          const committed = parseFloat(item.quantity_committed || 0);
           const cost = parseFloat(p?.unit_cost || 0);
           const value = (p?.pack_size > 1 ? qty / p.pack_size : qty) * cost;
           return `<tr>
@@ -587,11 +594,9 @@
             <td class="sl-desc" title="${escapeHtml(p?.description || '')}">${escapeHtml(p?.description || '-')}</td>
             ${showSub ? `<td class="text-nowrap small sl-loc">${item.storage_location_id === id ? '<span class="text-muted">(this location)</span>' : escapeHtml(item.storage_location?.name || '')}</td>` : ''}
             <td class="text-end">${num(qty)}</td>
-            <td class="text-end">${num(committed)}</td>
-            <td class="text-end text-success">${num(qty - committed)}</td>
             <td class="price-only text-end">${money(value)}</td>
-            <td>${item.is_primary ? '<span class="badge bg-primary-lt">Primary</span>' : ''}</td>
-            <td class="text-end"><button type="button" class="btn btn-sm" data-permission="inventory.adjust" ${qty - committed > 0 ? '' : 'disabled'}
+            <td>${item.is_primary ? '<span class="badge bg-primary-lt">Primary</span>' : ''}${item.box_label ? `<a href="/box-labels/${item.box_label.id}" class="badge bg-azure-lt text-decoration-none" title="Packed in this box"><i class="ti ti-box me-1"></i>${escapeHtml(item.box_label.box_number)}</a>` : ''}</td>
+            <td class="text-end"><button type="button" class="btn btn-sm" data-permission="inventory.adjust" ${qty > 0 ? '' : 'disabled'}
                 onclick="openTransfer(${item.id})"><i class="ti ti-arrows-transfer-down me-1"></i>Move</button></td>
           </tr>`;
         }).join('');
@@ -617,22 +622,6 @@
         URL.revokeObjectURL(blobUrl);
       } catch (e) {
         showNotification(errorMsg, 'danger');
-      } finally {
-        btn.disabled = false; btn.innerHTML = original;
-      }
-    }
-
-    async function printBoxLabel(printer) {
-      if (!currentViewLocationId) return;
-      const btn = document.getElementById('printBoxLabelBtn');
-      const original = btn.innerHTML;
-      btn.disabled = true;
-      btn.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span>Printing…';
-      try {
-        const data = await authenticatedFetch(`/storage-locations/${currentViewLocationId}/box-label-print`, { method: 'POST', body: JSON.stringify({ printer }) });
-        showNotification(data.fake ? 'Simulated box label print (printer disabled).' : `Box label sent to the ${printer} printer.`, 'success');
-      } catch (e) {
-        showNotification(e.message || 'Could not print box label.', 'danger');
       } finally {
         btn.disabled = false; btn.innerHTML = original;
       }
@@ -689,6 +678,7 @@
       name.required = !on;
       name.disabled = on;
       document.getElementById('codeSection').style.display = on ? 'none' : '';
+      document.getElementById('inUseSection').style.display = on ? 'none' : '';
       if (on && resetPrefix) document.getElementById('bulkPrefix').value = bulkPrefixDefault();
       if (on) updateBulkPreview();
     }
@@ -709,13 +699,13 @@
     function openTransfer(inventoryLocationId) {
       const item = currentItems.find(i => i.id === inventoryLocationId);
       if (!item) return;
-      const available = parseFloat(item.quantity || 0) - parseFloat(item.quantity_committed || 0);
+      const available = parseFloat(item.quantity || 0);
       transferSource = { ...item, available };
       document.getElementById('transferForm').reset();
       document.getElementById('transferDestId').value = '';
       document.getElementById('transferProduct').textContent = `${item.product?.sku || ''} — ${item.product?.description || ''}`;
       const from = currentLocations.find(l => l.id === selectedId);
-      document.getElementById('transferFromInfo').textContent = `From ${from?.full_path || from?.name || ''} · ${num(available)} available`;
+      document.getElementById('transferFromInfo').textContent = `From ${from?.full_path || from?.name || ''} · ${num(available)} here`;
       const qty = document.getElementById('transferQty');
       qty.max = available;
       showModal(document.getElementById('transferModal'));
@@ -846,6 +836,8 @@
       document.getElementById('locationLevel').value = location.level || '';
       document.getElementById('locationPosition').value = location.position || '';
       document.getElementById('locationActive').checked = !!location.is_active;
+      document.getElementById('locationMarkedInUse').checked = !!location.marked_in_use;
+      document.getElementById('locationNotes').value = location.notes || '';
       showModal(document.getElementById('addLocationModal'));
     }
 
@@ -863,6 +855,8 @@
         level: fd.get('level'),
         position: fd.get('position'),
         is_active: fd.get('is_active') === 'on',
+        marked_in_use: fd.get('marked_in_use') === 'on',
+        notes: (fd.get('notes') || '').trim() || null,
       };
       if (!editingLocationId && document.getElementById('bulkEnabled').checked) {
         return submitBulk(data);
@@ -937,10 +931,11 @@
 
     function exportLocations() {
       const priced = canViewPricing();
-      const headers = ['Path', 'Name', 'Code', 'Type', 'Aisle', 'Bay', 'Level', 'Position', 'Products Stored', 'Total Quantity', ...(priced ? ['Total Value'] : []), 'Status'];
+      const headers = ['Path', 'Name', 'Code', 'Type', 'Aisle', 'Bay', 'Level', 'Position', 'Products Stored', 'Total Quantity', ...(priced ? ['Total Value'] : []), 'Status', 'Marked In Use', 'Note'];
       const rows = currentLocations.map(l => [
         l.full_path || l.name, l.name, l.code || '', l.type, l.aisle || '', l.bay || '', l.level || '', l.position || '',
-        l.stats.products_count, l.stats.total_quantity_eaches, ...(priced ? [Number(l.stats.total_value).toFixed(2)] : []), l.is_active ? 'Active' : 'Inactive'
+        l.stats.products_count, l.stats.total_quantity_eaches, ...(priced ? [Number(l.stats.total_value).toFixed(2)] : []), l.is_active ? 'Active' : 'Inactive',
+        l.marked_in_use ? 'Yes' : '', l.notes || ''
       ]);
       const csv = [headers, ...rows].map(r => r.map(c => `"${String(c).replace(/"/g, '""')}"`).join(',')).join('\n');
       const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv' }));

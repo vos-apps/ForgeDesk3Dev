@@ -29,6 +29,7 @@ return [
             'inventory.delete' => ['Delete inventory records', 'Delete products, categories, suppliers and storage locations.'],
             'inventory.adjust' => ['Adjust stock', 'Adjust quantities, move stock between locations and issue stock to jobs.'],
             'inventory.transactions.manage' => ['Change past transactions', 'Edit or delete transaction history, which changes stock to match.'],
+            'box_labels.manage' => ['Make box labels', 'Make, edit and delete box labels without editing inventory. Viewing and printing them comes with View inventory.'],
         ],
         'Cycle counting' => [
             'cycle-count.view' => ['View cycle counts', 'See count sessions and variance reports.'],

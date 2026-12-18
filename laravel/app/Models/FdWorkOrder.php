@@ -457,7 +457,22 @@ class FdWorkOrder extends Model
      */
     public function isReadyToComplete(): bool
     {
-        return $this->elevationsComplete() && $this->stepsComplete() && $this->isComplete();
+        return $this->elevationsComplete() && $this->stepsComplete() && $this->isComplete()
+            && $this->waitingPreReleaseOpenings() === 0;
+    }
+
+    /**
+     * On a job's pre-release holding work order: the openings whose doors still wait here for their real
+     * work order. While any do, the holding work order can't be completed or archived — that would archive
+     * those openings off the configurator lists with nowhere to go.
+     */
+    public function waitingPreReleaseOpenings(): int
+    {
+        if (! $this->is_pre_release) {
+            return 0;
+        }
+
+        return DoorFrameConfiguration::where('work_order_id', $this->id)->where('status', 'pre_released')->count();
     }
 
     /** Human-readable reasons the WO is not yet ready to complete. */
@@ -473,6 +488,9 @@ class FdWorkOrder extends Model
         if (! $this->stepsComplete()) {
             $open = $this->steps->filter(fn ($s) => ! in_array($s->status, FdJobStep::TERMINAL, true))->count();
             $reasons[] = "{$open} work-order step(s) still open.";
+        }
+        if ($waiting = $this->waitingPreReleaseOpenings()) {
+            $reasons[] = "{$waiting} pre-released opening(s) still waiting here for their work order — assign them first.";
         }
 
         return $reasons;

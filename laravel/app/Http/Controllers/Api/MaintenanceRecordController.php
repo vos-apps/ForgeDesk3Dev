@@ -67,9 +67,10 @@ class MaintenanceRecordController extends Controller
         return response()->json($record->load(['machine', 'task', 'asset', 'performer']), 201);
     }
 
-    public function show(MaintenanceRecord $record)
+    // Named to match the {maintenance_record} route parameter (otherwise an empty record is injected).
+    public function show(MaintenanceRecord $maintenanceRecord)
     {
-        return response()->json($record->load([
+        return response()->json($maintenanceRecord->load([
             'machine',
             'task',
             'asset',
@@ -77,7 +78,7 @@ class MaintenanceRecordController extends Controller
         ]));
     }
 
-    public function update(Request $request, MaintenanceRecord $record)
+    public function update(Request $request, MaintenanceRecord $maintenanceRecord)
     {
         $validated = $request->validate([
             'machine_id' => 'required|exists:machines,id',
@@ -92,14 +93,14 @@ class MaintenanceRecordController extends Controller
             'attachments' => 'nullable|array',
         ]);
 
-        $record->update($validated);
+        $maintenanceRecord->update($validated);
 
-        return response()->json($record->load(['machine', 'task', 'asset', 'performer']));
+        return response()->json($maintenanceRecord->load(['machine', 'task', 'asset', 'performer']));
     }
 
-    public function destroy(MaintenanceRecord $record)
+    public function destroy(MaintenanceRecord $maintenanceRecord)
     {
-        $record->delete();
+        $maintenanceRecord->delete();
 
         return response()->json(null, 204);
     }

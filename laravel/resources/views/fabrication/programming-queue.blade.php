@@ -83,6 +83,7 @@
           <div class="pq-stat"><span class="n text-primary" id="pq-s-progress">-</span><span class="l">In progress</span></div>
           <div class="pq-stat"><span class="n text-secondary" id="pq-s-locked">-</span><span class="l">Locked</span></div>
           <div class="pq-stat"><span class="n text-danger" id="pq-s-overdue">-</span><span class="l">Overdue</span></div>
+          <div class="pq-stat" title="Draft door &amp; frame configurations on active jobs, not yet on a work order"><span class="n text-warning" id="pq-s-unreleased">-</span><span class="l">Unreleased</span></div>
         </div>
       </div>
       <div id="pq-sched" style="display:none">
@@ -188,6 +189,7 @@ function pqRender() {
   document.getElementById('pq-s-progress').textContent = open.filter(r => r.status === 'in_progress').length;
   document.getElementById('pq-s-locked').textContent = open.filter(r => r.gated).length;
   document.getElementById('pq-s-overdue').textContent = open.filter(r => isPast(r.due_date)).length;
+  document.getElementById('pq-s-unreleased').textContent = pqDrafts.length;
 
   document.getElementById('pq-manual').style.display = pqRows.some(r => r.programming_rank != null) ? '' : 'none';
   const rows = pqRows.filter(pqVisible);

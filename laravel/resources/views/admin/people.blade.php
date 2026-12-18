@@ -184,8 +184,14 @@
               <input type="email" class="form-control" id="editUserEmail">
             </div>
             <div class="mb-3">
-              <label class="form-label">New Password (leave blank to keep current)</label>
-              <input type="password" class="form-control" id="editUserPassword" placeholder="New password" autocomplete="new-password">
+              <label class="form-label">Password</label>
+              <div class="d-flex gap-2 align-items-start">
+                <input type="password" class="form-control" id="editUserPassword" placeholder="Set a temporary password (leave blank to keep current)" autocomplete="new-password">
+                <button type="button" class="btn btn-outline-primary text-nowrap" onclick="sendUserResetEmail()" data-permission="users.edit">
+                  <i class="ti ti-mail me-1"></i>Send reset email
+                </button>
+              </div>
+              <small class="form-hint">Send reset email lets them choose their own new password from a link. A temporary password typed here must be changed at their next sign-in.</small>
             </div>
             <div class="mb-3">
               <label class="form-label required">Role</label>
@@ -213,6 +219,17 @@
                 <span class="form-check-label">Allow mobile app (field app) sign-in</span>
               </label>
               <div class="form-hint">Uses their ForgeDesk email and password. Administrators only. Works once they have set their own password; changing or resetting it here carries over to the app within a couple of minutes.</div>
+            </div>
+            <div class="row">
+              <div class="col-md-6 mb-3">
+                <label class="form-label">Door labels print to</label>
+                <select class="form-select" id="editUserDoorPrinter"></select>
+              </div>
+              <div class="col-md-6 mb-3">
+                <label class="form-label">Box labels print to</label>
+                <select class="form-select" id="editUserBoxPrinter"></select>
+              </div>
+              <div class="col-12 form-hint mt-n2">Their default printers. They can still pick another printer when they print.</div>
             </div>
           </div>
           <div class="modal-footer">
@@ -388,6 +405,19 @@
         }
       }
 
+      // Default-printer pickers: "Company default" plus each label printer by its current name
+      async function fillUserPrinterSelects(user) {
+        let printers = [];
+        try { printers = (await authenticatedFetch('/label-printers')).printers || []; } catch (e) { console.error(e); }
+        const opts = '<option value="">Company default</option>'
+          + printers.map(p => `<option value="${p.id}">${escapeHtml(p.name)}</option>`).join('');
+        for (const [id, field] of [['editUserDoorPrinter', 'door_label_printer_id'], ['editUserBoxPrinter', 'box_label_printer_id']]) {
+          const sel = document.getElementById(id);
+          sel.innerHTML = opts;
+          sel.value = user[field] || '';
+        }
+      }
+
       async function editUser(userId) {
         try {
           const user = await authenticatedFetch(`/users/${userId}`);
@@ -401,6 +431,7 @@
           document.getElementById('editUserActive').checked = user.is_active;
           document.getElementById('editUserDisabled').checked = !!user.is_disabled;
           document.getElementById('editUserMobile').checked = !!user.mobile_app_access;
+          await fillUserPrinterSelects(user);
 
           showModal(document.getElementById('editUserModal'));
         } catch (error) {
@@ -449,7 +480,9 @@
             role: role,
             is_active: active,
             is_disabled: disabled,
-            mobile_app_access: document.getElementById('editUserMobile').checked
+            mobile_app_access: document.getElementById('editUserMobile').checked,
+            door_label_printer_id: Number(document.getElementById('editUserDoorPrinter').value) || null,
+            box_label_printer_id: Number(document.getElementById('editUserBoxPrinter').value) || null
           };
 
           // Only include password if it was changed
@@ -468,6 +501,18 @@
         } catch (error) {
           console.error('Error updating user:', error);
           showNotification(error.message || 'Failed to update user', 'danger');
+        }
+      }
+
+      async function sendUserResetEmail() {
+        const userId = document.getElementById('editUserId').value;
+        const email = document.getElementById('editUserEmail').value;
+        if (!confirm(`Email ${email} a link to choose a new password? Their current password keeps working until they use it.`)) return;
+        try {
+          const res = await authenticatedFetch(`/users/${userId}/send-reset-email`, { method: 'POST' });
+          showNotification(res.message || 'Password reset email sent', 'success');
+        } catch (error) {
+          showNotification(error.message || 'Failed to send the reset email', 'danger');
         }
       }
 

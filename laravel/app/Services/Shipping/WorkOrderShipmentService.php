@@ -8,6 +8,7 @@ use App\Models\FdWorkOrder;
 use App\Models\Shipment;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 
 /**
  * Ties shipments to work orders: the auto-created draft, attaching elevations, splitting a work order
@@ -46,11 +47,28 @@ class WorkOrderShipmentService
                 'shipment_number' => Shipment::nextNumber(), 'status' => 'draft', 'work_order_id' => $wo->id,
                 'ship_date' => $wo->due_date?->toDateString(), 'destination' => $job->site_address ?: null,
                 'created_by' => auth()->id(),
-            ]);
+            ] + self::defaultLegs($job));
             $s->jobs()->sync([$job->id]);
 
             return $s;
         });
+    }
+
+    /**
+     * The legs an automatic work-order shipment starts with: from the shop (Vos - GR) to the jobsite at the job's site
+     * address. Empty for a leg whose place is missing or switched off in the Address Book.
+     */
+    public static function defaultLegs(?BusinessJob $job): array
+    {
+        $legs = [];
+        if ($from = \App\Models\ShipmentLocation::defaultPickup()) {
+            $legs += ['pickup_location_id' => $from->id, 'pickup_address' => $from->address];
+        }
+        if ($to = \App\Models\ShipmentLocation::jobsite()) {
+            $legs += ['dropoff_location_id' => $to->id, 'dropoff_address' => trim((string) $job?->site_address) ?: null];
+        }
+
+        return $legs;
     }
 
     /** A new elevation joins the work order's earliest still-draft shipment (and its type's default category). */
@@ -101,6 +119,137 @@ class WorkOrderShipmentService
         });
     }
 
+    /**
+     * The crew found the load won't fit on one truck: a new draft trip with the same details on the same day, placed
+     * right after this one, so each load gets its own Pre-Trip and Post-Trip. Nobody knows yet what goes on which
+     * truck, so every elevation is tagged partial here and also put on the new trip; when this one is delivered
+     * the rest is already scheduled, and the office can take off the new trip whatever went on this one.
+     */
+    public function addPartialTrip(Shipment $source, ?int $userId, ?string $note = null): Shipment
+    {
+        return DB::transaction(function () use ($source, $userId, $note) {
+            $date = $source->ship_date?->toDateString() ?? now()->toDateString();
+            $new = $this->split($source, [], $userId);
+            // One group for every trip split off this load, numbered from the first.
+            $group = $source->trip_group_id ?: $source->id;
+            if (! $source->trip_group_id) {
+                Shipment::whereKey($source->id)->update(['trip_group_id' => $group]);
+            }
+            $new->update(['ship_date' => $date, 'notes' => $source->notes, 'pickup_by_others' => $source->pickup_by_others, 'trip_group_id' => $group]);
+            foreach ($source->loads as $l) {
+                $new->loads()->where('shipment_type_id', $l->shipment_type_id)->update(['description' => $l->description]);
+            }
+
+            $partialNote = trim(($note ? trim($note).' — ' : '').'Load split on the field app; the rest is on '.$new->shipment_number.'.');
+            foreach (DB::table('shipment_elevations')->where('shipment_id', $source->id)->get() as $r) {
+                DB::table('shipment_elevations')->insert(['shipment_id' => $new->id, 'elevation_id' => $r->elevation_id, 'quantity' => null,
+                    'partial' => false, 'partial_note' => null, 'created_at' => now(), 'updated_at' => now()]);
+                if (! $r->partial) {
+                    DB::table('shipment_elevations')->where('id', $r->id)->update(['partial' => true, 'partial_note' => Str::limit($partialNote, 1000, ''), 'updated_at' => now()]);
+                }
+            }
+
+            // Right after the trip it came from in that day's order.
+            $ids = Shipment::whereDate('ship_date', $date)->where('status', '!=', 'cancelled')->where('id', '!=', $new->id)
+                ->queueOrder()->lockForUpdate()->pluck('id')->all();
+            $at = array_search($source->id, $ids, true);
+            array_splice($ids, $at === false ? count($ids) : $at + 1, 0, [$new->id]);
+            foreach ($ids as $i => $id) {
+                DB::table('shipments')->where('id', $id)->update(['queue_position' => $i + 1]);
+            }
+
+            return $new->fresh();
+        });
+    }
+
+    /** Partial note for an elevation that left before the work order had it complete. */
+    public const INCOMPLETE_NOTE = 'Not complete on the work order when it shipped.';
+
+    /**
+     * Elevations on this shipment that the work order doesn't have complete (and that weren't delivered some other
+     * way) only partly went on the truck: tag them partial so the rest is carried over. Already-partial rows keep
+     * their own note. `$only` limits it to those elevations. Returns how many were tagged.
+     *
+     * @param  int[]|null  $only
+     */
+    public function tagIncomplete(Shipment $shipment, string $note = self::INCOMPLETE_NOTE, ?array $only = null): int
+    {
+        $ids = DB::table('shipment_elevations as se')->join('fd_wo_elevations as e', 'e.id', '=', 'se.elevation_id')
+            ->where('se.shipment_id', $shipment->id)->where('se.partial', false)
+            ->whereNull('e.date_completed')->whereNull('e.previously_delivered_marked_at')
+            ->when($only !== null, fn ($q) => $q->whereIn('se.elevation_id', $only))
+            ->pluck('se.id');
+
+        return $ids->isEmpty() ? 0 : DB::table('shipment_elevations')->whereIn('id', $ids)
+            ->update(['partial' => true, 'partial_note' => $note, 'updated_at' => now()]);
+    }
+
+    /**
+     * The automatic partial tag (see tagIncomplete) only says the work order was behind. When the elevation turns
+     * out to have been complete before its truck left, take the tag off again and drop the follow-up delivery.
+     * A completion on the day it shipped or later proves nothing, so those stay for the office to settle when
+     * verifying. Verified deliveries are left as they were signed off.
+     */
+    public function clearIncompleteTags(FdWoElevation $elevation): void
+    {
+        $tz = \App\Services\CutFlow\CutStationStats::SHOP_TIMEZONE;
+        $done = $elevation->date_completed->toDateString();
+        Shipment::whereIn('status', ['shipped', 'awaiting_verification', 'picked_up'])->whereNotNull('shipped_at')
+            ->whereHas('elevations', fn ($q) => $q->where('fd_wo_elevations.id', $elevation->id)
+                ->where('shipment_elevations.partial', true)->where('shipment_elevations.partial_note', self::INCOMPLETE_NOTE))
+            ->get()
+            ->filter(fn (Shipment $s) => $done < $s->shipped_at->copy()->setTimezone($tz)->toDateString())
+            ->each(fn (Shipment $s) => $this->confirmFullyDelivered($s, [$elevation->id]));
+    }
+
+    /**
+     * Elevations that were tagged partial automatically did go out whole: untag them and take them off the draft
+     * trip they were carried over to. A follow-up that was only made for them, and nobody has touched, goes too.
+     *
+     * @param  int[]  $elevationIds
+     */
+    public function confirmFullyDelivered(Shipment $shipment, array $elevationIds): void
+    {
+        DB::transaction(function () use ($shipment, $elevationIds) {
+            $ids = DB::table('shipment_elevations')->where('shipment_id', $shipment->id)->whereIn('elevation_id', $elevationIds)
+                ->where('partial', true)->where('partial_note', self::INCOMPLETE_NOTE)->pluck('elevation_id');
+            if ($ids->isEmpty()) {
+                return;
+            }
+            DB::table('shipment_elevations')->where('shipment_id', $shipment->id)->whereIn('elevation_id', $ids)
+                ->update(['partial' => false, 'partial_note' => null, 'updated_at' => now()]);
+
+            $followUps = Shipment::where('status', 'draft')->where('id', '!=', $shipment->id)
+                ->whereHas('elevations', fn ($q) => $q->whereIn('fd_wo_elevations.id', $ids))->get();
+            foreach ($followUps as $draft) {
+                $draft->elevations()->detach($ids->all());
+                $untouched = $draft->id > $shipment->id && ! $draft->ship_date && blank($draft->notes) && ! $draft->trip_group_id
+                    && ! $draft->inspections()->exists() && ! $draft->documents()->exists();
+                if ($untouched && ! $draft->elevations()->exists()) {
+                    $draft->delete();
+                }
+            }
+        });
+    }
+
+    /**
+     * Completes elevations on the work order from their shipment. Steps still open keep their status (the line is
+     * done, the paperwork wasn't) and get a note of where it came from.
+     *
+     * @param  int[]  $elevationIds  ones not on the shipment, or complete already, are ignored
+     */
+    public function completeFromShipment(Shipment $shipment, array $elevationIds, string $date, string $by): void
+    {
+        $open = $shipment->elevations()->with('stages')->whereIn('fd_wo_elevations.id', $elevationIds)->whereNull('fd_wo_elevations.date_completed')->get();
+        foreach ($open as $row) {
+            FdWoElevation::findOrFail($row->id)->update(['date_completed' => $date]);
+            foreach ($row->stages->reject(fn ($s) => $s->isTerminal()) as $stage) {
+                \App\Models\FdStageLog::create(['stage_id' => $stage->id, 'user_id' => null,
+                    'message' => "Elevation marked complete from {$shipment->shipment_number} by {$by} with this step still open."]);
+            }
+        }
+    }
+
     /** @param int[] $elevationIds */
     public function move(Shipment $from, Shipment $to, array $elevationIds): void
     {
@@ -109,7 +258,7 @@ class WorkOrderShipmentService
             DB::table('shipment_elevations')->where('id', $r->id)->delete();
             DB::table('shipment_elevations')->updateOrInsert(
                 ['shipment_id' => $to->id, 'elevation_id' => $r->elevation_id],
-                ['partial' => false, 'partial_note' => null, 'created_at' => now(), 'updated_at' => now()],
+                ['quantity' => $r->quantity, 'partial' => false, 'partial_note' => null, 'created_at' => now(), 'updated_at' => now()],
             );
         }
     }
@@ -222,14 +371,40 @@ class WorkOrderShipmentService
             ? Shipment::where('work_order_id', $source->work_order_id)->whereIn('status', self::EDITABLE)->where('id', '!=', $source->id)->orderBy('id')->first()
             : null;
         $target ??= $this->split($source, [], $userId);
+        $owed = $this->unitsOwed($need->all());
         foreach ($need as $id) {
             DB::table('shipment_elevations')->updateOrInsert(
                 ['shipment_id' => $target->id, 'elevation_id' => $id],
-                ['partial' => false, 'partial_note' => null, 'created_at' => now(), 'updated_at' => now()],
+                ['quantity' => $owed[$id] ?? null, 'partial' => false, 'partial_note' => null, 'created_at' => now(), 'updated_at' => now()],
             );
         }
 
         return $target;
+    }
+
+    /**
+     * Units of each elevation not yet carried by a received (or on-the-road) trip, when every such trip recorded a
+     * quantity; null when unknown (a trip without one is taken to have carried them all, partially).
+     *
+     * @param  int[]  $elevationIds
+     * @return array<int, int|null>
+     */
+    public function unitsOwed(array $elevationIds): array
+    {
+        $totals = DB::table('fd_wo_elevations')->whereIn('id', $elevationIds)->pluck('quantity', 'id');
+        $trips = DB::table('shipment_elevations as se')->join('shipments as s', 's.id', '=', 'se.shipment_id')
+            ->whereIn('se.elevation_id', $elevationIds)->whereNull('s.deleted_at')->whereIn('s.status', ['shipped', ...self::RECEIVED])
+            ->get(['se.elevation_id', 'se.quantity'])->groupBy('elevation_id');
+        $out = [];
+        foreach ($elevationIds as $id) {
+            $rows = $trips->get($id, collect());
+            $total = max(1, (int) ($totals[$id] ?? 1));
+            $out[$id] = $rows->isEmpty() || $rows->contains(fn ($r) => $r->quantity === null)
+                ? null
+                : (($left = $total - (int) $rows->sum('quantity')) > 0 && $left < $total ? $left : null);
+        }
+
+        return $out;
     }
 
     /**
@@ -271,14 +446,23 @@ class WorkOrderShipmentService
         });
     }
 
-    /** "Trip n of m" for shipments of the same work order (cancelled ones don't count). */
+    /** Which trips count together: the work order's, else those split off one load by the partial-load button. */
+    private static function tripKey(Shipment $s): ?string
+    {
+        return $s->work_order_id ? 'wo:'.$s->work_order_id : ($s->trip_group_id ? 'group:'.$s->trip_group_id : null);
+    }
+
+    /** "Trip n of m" for shipments of the same work order or partial-load group (cancelled ones don't count). */
     public function tripLabels(Collection $shipments): array
     {
         $woIds = $shipments->pluck('work_order_id')->filter()->unique();
-        if ($woIds->isEmpty()) {
+        $groupIds = $shipments->whereNull('work_order_id')->pluck('trip_group_id')->filter()->unique();
+        if ($woIds->isEmpty() && $groupIds->isEmpty()) {
             return [];
         }
-        $all = Shipment::whereIn('work_order_id', $woIds)->where('status', '!=', 'cancelled')->orderBy('id')->get(['id', 'work_order_id'])->groupBy('work_order_id');
+        $all = Shipment::where('status', '!=', 'cancelled')
+            ->where(fn ($q) => $q->whereIn('work_order_id', $woIds)->orWhere(fn ($g) => $g->whereNull('work_order_id')->whereIn('trip_group_id', $groupIds)))
+            ->orderBy('id')->get(['id', 'work_order_id', 'trip_group_id'])->groupBy(fn (Shipment $s) => self::tripKey($s));
         $labels = [];
         foreach ($all as $group) {
             if ($group->count() < 2) {

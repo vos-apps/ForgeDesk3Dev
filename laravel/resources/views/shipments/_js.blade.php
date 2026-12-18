@@ -8,6 +8,8 @@
     RESULT: { pass: ['Pass', 'success'], pass_with_issues: ['Pass with issues', 'warning'], fail: ['Fail', 'danger'] },
     INPUTS: { pass_fail: 'Pass / Fail / N/A', number: 'Number', text: 'Text', choice: 'Choice list', photo: 'Photos' },
   };
+  // Can request shipments but not approve them: a ship date is sent for approval instead of saved (server enforces).
+  const shDateNeedsApproval = () => typeof hasPermission === 'function' && hasPermission('shipments.request') && !hasPermission('shipments.approve');
   const shStatus = (s, pickupByOthers) => {
     // A planned pickup by others reads as such instead of "Draft" / "Pre-check done".
     const m = pickupByOthers && ['draft', 'pre_check_done'].includes(s) ? ['Pickup by others', 'teal'] : (SH.STATUS[s] || [s, 'secondary']);
@@ -132,7 +134,7 @@
     window.jobToggle = (id, on) => {
       const j = jobs.find(x => x.id === id) || picked.get(id);
       if (on && j) picked.set(id, j); else picked.delete(id);
-      drawPicked(); drawList(jobs); drawPlace('dropoff');
+      drawPicked(); drawList(jobs); drawPlace('pickup'); drawPlace('dropoff');
     };
     let jt; window.jobSearch = v => { lastSearch = v; clearTimeout(jt); drawList(jobs); jt = setTimeout(async () => { const r = await flApi('/shipments/job-options?search=' + encodeURIComponent(v)); if (v === lastSearch) drawList(r); }, 250); };
     setTimeout(() => { drawPicked(); drawList(jobs); }, 0);
@@ -156,7 +158,7 @@
           <span class="text-muted small ms-1">(customer or another carrier collects it: no inspection, no pickup / drop-off legs or categories needed)</span></label>
           <div id="pickupBy" class="mt-2 ${S?.pickup_by_others ? '' : 'd-none'}"><label class="form-label">Picked up by <span class="text-muted small">(company / person, optional until it is collected)</span></label>
           <input type="text" class="form-control" name="picked_up_by" value="${esc(S?.picked_up_by || '')}" maxlength="255"></div></div>` +
-      flField('ship_date', 'Ship date', S ? String(S.ship_date || '').substring(0, 10) : preset?.ship_date || '', 'date') + flField('carrier', 'Carrier / driver', S?.carrier || '') +
+      flField('ship_date', shDateNeedsApproval() ? 'Ship date (a change is sent for approval)' : 'Ship date', S ? String(S.ship_date || '').substring(0, 10) : preset?.ship_date || '', 'date') + flField('carrier', 'Carrier / driver', S?.carrier || '') +
       flField('destination', 'Destination', S?.destination || preset?.destination || '', 'text', '', 'col-12') +
       `<div class="col-12"><label class="form-label">What is on this shipment?</label>` + loadRow(main) +
       (rest.length ? `<div class="mb-1"><label class="form-check mb-0"><input type="checkbox" class="form-check-input" id="otherCb" ${restOn ? 'checked' : ''}
@@ -170,12 +172,18 @@
         d.pickup_by_others = others;
         d.picked_up_by = others ? (d.picked_up_by || null) : null;
         d.loads = [...f.querySelectorAll('.load-cb:checked')].map(c => ({ shipment_type_id: +c.value, piece_count: f.querySelector(`[data-pieces="${c.value}"]`).value || null }));
-        if (!d.loads.length && !others) { showNotification('Pick at least one load type.', 'warning'); throw new Error('no loads'); }
+        // Elevations on the shipment (or its work order) already say what is on it, so a load type is optional then;
+        // the server makes the final call. Piece counts are never required.
+        const hasElevations = !!(preset?.elevation_ids?.length || S?.elevations?.length || S?.work_order_id);
+        if (!d.loads.length && !others && !hasElevations) { showNotification('Pick at least one load type.', 'warning'); throw new Error('no loads'); }
         delete d.undefined;
         d.job_ids = [...picked.keys()];
         if (preset) d.elevation_ids = preset.elevation_ids;
         d.custom_jobs = customs;
-        d.save_site_to_job_id = place.dropoff.src === 'search' && place.dropoff.saveJob ? +place.dropoff.saveJob : null;
+        // A searched jobsite address can be saved to a job from either leg (drop-off wins if both ask).
+        const saveFrom = ['dropoff', 'pickup'].find(w => place[w].src === 'search' && place[w].saveJob && isJobsite(locOf(place[w].id)));
+        d.save_site_to_job_id = saveFrom ? +place[saveFrom].saveJob : null;
+        d.save_site_from = saveFrom || null;
         for (const w of ['pickup', 'dropoff']) {
           const p = place[w], l = locOf(p.id);
           if (!l && others) { d[w + '_location_id'] = null; d[w + '_address'] = null; d[w + '_lat'] = null; d[w + '_lng'] = null; d[w + '_new_name'] = null; continue; }
@@ -185,8 +193,10 @@
           d[w + '_new_name'] = l.saves_visits ? p.newName.trim() : null;
           d[w + '_location_id'] = +p.id; d[w + '_address'] = p.address || null; d[w + '_lat'] = p.lat; d[w + '_lng'] = p.lng;
         }
-        if (S) { await flApi('/shipments/' + S.id, 'PUT', d); await load(); return; }
+        const asked = when => showNotification(`Ship date ${flDate(when)} sent to a manager for approval. The date changes once it is approved.`, 'info');
+        if (S) { const r = await flApi('/shipments/' + S.id, 'PUT', d); if (r.date_requested) asked(r.date_requested); await load(); return; }
         const s = await flApi('/shipments', 'POST', d);
+        if (s.date_requested) sessionStorage.setItem('shDateAsked', s.date_requested);
         location.href = '/shipments/' + s.id;
       }, S ? 'Save' : 'Create', 'modal-xl');
   }

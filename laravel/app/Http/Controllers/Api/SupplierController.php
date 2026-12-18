@@ -79,6 +79,7 @@ class SupplierController extends Controller
             'notes' => 'nullable|string',
             'default_lead_time_days' => 'nullable|integer|min:0',
             'minimum_order_amount' => 'nullable|numeric|min:0',
+            'tax_rate' => 'nullable|numeric|min:0|max:30',
             'is_active' => 'boolean',
         ]);
 
@@ -89,7 +90,7 @@ class SupplierController extends Controller
             ], 422);
         }
 
-        $supplier = Supplier::create($request->all());
+        $supplier = Supplier::create(['tax_rate' => (float) $request->input('tax_rate')] + $request->all());
 
         $supplier->loadCount('products');
 
@@ -145,6 +146,7 @@ class SupplierController extends Controller
             'notes' => 'nullable|string',
             'default_lead_time_days' => 'nullable|integer|min:0',
             'minimum_order_amount' => 'nullable|numeric|min:0',
+            'tax_rate' => 'nullable|numeric|min:0|max:30',
             'is_active' => 'boolean',
         ]);
 
@@ -156,7 +158,11 @@ class SupplierController extends Controller
         }
 
         // Without `pricing.view` the form can't show this amount, so it comes back empty: keep the stored one.
-        $supplier->update(Pricing::visible($request->user()) ? $request->all() : $request->except('minimum_order_amount'));
+        $data = Pricing::visible($request->user()) ? $request->all() : $request->except('minimum_order_amount');
+        if ($request->exists('tax_rate')) {
+            $data['tax_rate'] = (float) $request->input('tax_rate');   // blank = no tax
+        }
+        $supplier->update($data);
         $supplier->loadCount('products');
 
         return response()->json([

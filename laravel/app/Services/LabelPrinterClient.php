@@ -2,18 +2,20 @@
 
 namespace App\Services;
 
-use App\Models\CompanySetting;
+use App\Models\LabelPrinter;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use RuntimeException;
 use Symfony\Component\Process\Process;
 
 /**
- * Prints label PDFs on one of two printers, set up in Admin > System Settings:
+ * Prints label PDFs on a {@see LabelPrinter} set up in Admin > System Settings:
  *
- * - shop: a networked Zebra (ZD621). Each page becomes a ZPL bitmap sent straight to its raw port.
- * - office: a CUPS queue, via a minimal IPP/1.1 Print-Job request over HTTP — no cups-client binary
- *   needed in the container. Configured by services.label_printer.
+ * - zebra: a networked Zebra (ZD621). Each page becomes a ZPL bitmap sent straight to its raw port.
+ * - pi: a CUPS queue on a Raspberry Pi, via a minimal IPP/1.1 Print-Job request over HTTP — no cups-client binary
+ *   needed in the container. Queue path and media names come from services.label_printer.
+ *
+ * Every label that really goes out is added to the printer's count.
  *
  * With services.label_printer.rasterize on, office PDFs are rasterized here with Ghostscript (1-bit PWG raster at the printer's dpi) before sending: the
  * print server then only passes pixels through instead of parsing fonts and rendering the PDF itself,
@@ -26,31 +28,41 @@ class LabelPrinterClient
     /** Seconds the Zebra may go without accepting data before the job is given up on. */
     private const ZEBRA_STALL_TIMEOUT = 20;
 
-    public function printPdf(string $pdf, string $jobName, int $copies = 1, string $printer = 'office'): array
+    /** @param  int  $labels  labels in the PDF, for the printer's count */
+    public function printPdf(string $pdf, string $jobName, LabelPrinter $printer, int $labels = 1, int $copies = 1): array
+    {
+        $result = $this->send($pdf, $jobName, $printer, max(1, $copies));
+        if (! $result['fake']) {
+            $printer->recordPrinted($labels * max(1, $copies));
+        }
+
+        return $result;
+    }
+
+    private function send(string $pdf, string $jobName, LabelPrinter $printer, int $copies): array
     {
         $cfg = config('services.label_printer');
 
         if ($cfg['fake']) {
-            Log::info('LabelPrinter (fake): would print', ['printer' => $printer, 'job' => $jobName, 'bytes' => strlen($pdf)]);
+            Log::info('LabelPrinter (fake): would print', ['printer' => $printer->name, 'job' => $jobName, 'bytes' => strlen($pdf)]);
 
             return ['job_id' => null, 'fake' => true];
         }
 
-        $settings = CompanySetting::current();
+        if (! $printer->host) {
+            throw new RuntimeException("{$printer->name} has no IP address. Set it in Admin > System Settings.");
+        }
 
-        if ($printer === 'shop') {
-            if (! $settings->shop_printer_host) {
-                throw new RuntimeException('the shop printer has no IP address. Set it in Admin > System Settings.');
-            }
-            [$host, $port] = array_pad(explode(':', $settings->shop_printer_host, 2), 2, self::ZEBRA_PORT);
-            $pbm = $this->rasterize($pdf, (int) ($settings->shop_printer_dpi ?: 203), 'pbmraw');
-            $this->sendRaw($host, (int) $port, $this->zpl($pbm, max(1, $copies)));
+        if ($printer->isZebra()) {
+            [$host, $port] = array_pad(explode(':', $printer->host, 2), 2, self::ZEBRA_PORT);
+            $pbm = $this->rasterize($pdf, $printer->dpi ?: 203, 'pbmraw');
+            $this->sendRaw($host, (int) $port, $this->zpl($pbm, $copies), $printer->name);
 
             return ['job_id' => null, 'fake' => false];
         }
 
-        $media = $cfg['sizes'][$settings->labelSize()]['media'];
-        $httpUrl = $settings->labelPrinterUrl();
+        $media = $cfg['sizes'][$printer->labelSize()]['media'];
+        $httpUrl = $printer->printServerUrl();
         $printerUri = preg_replace('#^https?://#', 'ipp://', $httpUrl);
         $parts = parse_url($httpUrl);
         if (empty($parts['port'])) {
@@ -68,7 +80,7 @@ class LabelPrinterClient
             }
         }
 
-        $body = $this->buildPrintJob($printerUri, $jobName, $media, max(1, $copies), $format).$doc;
+        $body = $this->buildPrintJob($printerUri, $jobName, $media, $copies, $format).$doc;
 
         $res = Http::withBody($body, 'application/ipp')->timeout(30)->post($httpUrl);
         if (! $res->successful()) {
@@ -117,11 +129,11 @@ class LabelPrinterClient
     }
 
     /** Write to a raw TCP port, giving up if the printer stops accepting data (a plain fwrite could block forever). */
-    protected function sendRaw(string $host, int $port, string $data): void
+    protected function sendRaw(string $host, int $port, string $data, string $name = 'the Zebra'): void
     {
         $socket = @stream_socket_client("tcp://{$host}:{$port}", $errno, $error, 5);
         if (! $socket) {
-            throw new RuntimeException("no answer from the shop printer at {$host}:{$port} ({$error})");
+            throw new RuntimeException("no answer from {$name} at {$host}:{$port} ({$error})");
         }
 
         try {
@@ -132,7 +144,7 @@ class LabelPrinterClient
                 $ready = stream_select($read, $write, $except, self::ZEBRA_STALL_TIMEOUT);
                 $n = $ready ? @fwrite($socket, substr($data, $sent, 65536)) : false;
                 if ($n === false) {
-                    throw new RuntimeException('the shop printer stopped responding. Check it for paper, ribbon or an open lid; some labels may already have printed.');
+                    throw new RuntimeException("{$name} stopped responding. Check it for paper, ribbon or an open lid; some labels may already have printed.");
                 }
             }
         } finally {

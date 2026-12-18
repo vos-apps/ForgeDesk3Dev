@@ -25,11 +25,26 @@ class MaintenanceTask extends Model
     ];
 
     protected $casts = [
-        'start_date' => 'date',
+        'start_date' => 'date:Y-m-d',
         'interval_count' => 'integer',
     ];
 
-    protected $appends = ['next_due_date', 'is_overdue', 'is_due_soon'];
+    protected $appends = ['next_due_date', 'is_overdue', 'is_due_soon', 'last_performed_at', 'frequency_label'];
+
+    public const UNITS = ['day', 'week', 'month', 'year'];
+
+    /** "Every 2 weeks", "Monthly", or "As required" when the task has no repeat interval. */
+    public static function describeInterval(?int $count, ?string $unit): string
+    {
+        if (! $count || ! in_array($unit, self::UNITS, true)) {
+            return 'As required';
+        }
+        if ($count === 1) {
+            return ['day' => 'Daily', 'week' => 'Weekly', 'month' => 'Monthly', 'year' => 'Yearly'][$unit];
+        }
+
+        return "Every {$count} {$unit}s";
+    }
 
     public function machine()
     {
@@ -46,42 +61,64 @@ class MaintenanceTask extends Model
         return $this->belongsTo(User::class, 'assigned_to');
     }
 
-    public function getNextDueDateAttribute()
+    public function getFrequencyLabelAttribute(): string
     {
-        if (! $this->start_date || ! $this->interval_count || ! $this->interval_unit) {
+        return self::describeInterval($this->interval_count, $this->interval_unit);
+    }
+
+    /** Date of the latest service logged against this task (uses the loaded records when there are any). */
+    public function getLastPerformedAtAttribute(): ?string
+    {
+        $at = $this->relationLoaded('maintenanceRecords')
+            ? $this->maintenanceRecords->max('performed_at')
+            : $this->maintenanceRecords()->max('performed_at');
+
+        return $at ? Carbon::parse($at)->toDateString() : null;
+    }
+
+    /** Y-m-d: one interval after the last service, or after the start date before the first one. */
+    public function getNextDueDateAttribute(): ?string
+    {
+        if (! $this->interval_count || ! in_array($this->interval_unit, self::UNITS, true)) {
+            return null;
+        }
+        $base = $this->last_performed_at ?? $this->start_date?->toDateString() ?? $this->created_at?->toDateString();
+        if (! $base) {
             return null;
         }
 
-        $lastRecord = $this->maintenanceRecords()
-            ->orderBy('performed_at', 'desc')
-            ->first();
+        $date = Carbon::parse($base);
+        $n = $this->interval_count;
 
-        $baseDate = $lastRecord ? $lastRecord->performed_at : $this->start_date;
+        // No overflow: monthly from Jan 31 is due Feb 28, not Mar 3.
+        $due = match ($this->interval_unit) {
+            'day' => $date->addDays($n),
+            'week' => $date->addWeeks($n),
+            'month' => $date->addMonthsNoOverflow($n),
+            'year' => $date->addYearsNoOverflow($n),
+        };
 
-        return Carbon::parse($baseDate)->add($this->interval_count, $this->interval_unit.'s');
+        return $due->toDateString();
     }
 
-    public function getIsOverdueAttribute()
+    /** Only active tasks fall due; paused and retired ones never show as overdue. */
+    public function getIsOverdueAttribute(): bool
     {
         $nextDue = $this->next_due_date;
-        if (! $nextDue) {
-            return false;
-        }
 
-        return Carbon::parse($nextDue)->isPast();
+        return $this->isActive() && $nextDue !== null && $nextDue < now()->toDateString();
     }
 
-    public function getIsDueSoonAttribute()
+    public function getIsDueSoonAttribute(): bool
     {
         $nextDue = $this->next_due_date;
-        if (! $nextDue) {
-            return false;
-        }
 
-        $dueDate = Carbon::parse($nextDue);
-        $now = Carbon::now();
+        return $this->isActive() && $nextDue !== null && $nextDue >= now()->toDateString()
+            && $nextDue <= now()->addDays(14)->toDateString();
+    }
 
-        // Carbon 3 diffs are signed (later - earlier); $now -> future due date is positive.
-        return $dueDate->isFuture() && $now->diffInDays($dueDate) <= 14;
+    private function isActive(): bool
+    {
+        return ($this->status ?? 'active') === 'active';
     }
 }

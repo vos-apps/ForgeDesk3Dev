@@ -50,11 +50,13 @@ class HwlibResolver
     private array $ruleOverrides = [];
 
     /**
-     * @param bool $enteredOnly Report mode: only values someone actually entered (link override or item
-     *                          catalog value) count. Global/category defaults are ignored, and a calculated
-     *                          value is dropped if any variable it uses has no entered value.
-     * @param array|null $ruleOverrides Values set by configurator rules (code => {value, rule}). Null works
-     *                          them out from the rules; the rule engine passes [] while it is evaluating.
+     * @param  bool  $enteredOnly  Report mode: only values someone actually entered (link override or item
+     *                             catalog value) count. Global/category defaults are ignored. A calculated
+     *                             value that uses variables needs at least one entered; any other input may fall
+     *                             back to that variable's global default (a shop standard such as BOT_GAP),
+     *                             and if one has neither, the value is dropped.
+     * @param  array|null  $ruleOverrides  Values set by configurator rules (code => {value, rule}). Null works
+     *                                     them out from the rules; the rule engine passes [] while it is evaluating.
      */
     public function __construct(private DoorFrameConfiguration $config, private bool $enteredOnly = false, ?array $ruleOverrides = null)
     {
@@ -231,12 +233,21 @@ class HwlibResolver
         $anyOverridden = false;
 
         $missing = false;
-        $resolveNum = function (string $code) use ($linkId, &$seen, &$anyOverridden, &$missing) {
+        $anyEntered = false;
+        $usesVars = false;
+        $resolveNum = function (string $code) use ($linkId, &$seen, &$anyOverridden, &$missing, &$anyEntered, &$usesVars) {
+            $usesVars = true;
             $r = $this->resolveVar($code, $linkId, $seen);
             if ($r['overridden']) {
                 $anyOverridden = true;
             }
             $num = $this->toNum($r['value']);
+            if ($num !== null) {
+                $anyEntered = true;
+            } elseif ($this->enteredOnly) {
+                // Report mode skipped defaults; a standard like BOT_GAP may still complete the formula.
+                $num = $this->toNum($this->variablesByCode[$code]->default_value ?? null);
+            }
             if ($num === null) {
                 $missing = true;
             }
@@ -271,7 +282,7 @@ class HwlibResolver
             return ['value' => null, 'overridden' => false];
         }
 
-        if ($result === null || ($this->enteredOnly && $missing)) {
+        if ($result === null || ($this->enteredOnly && ($missing || ($usesVars && ! $anyEntered)))) {
             return ['value' => null, 'overridden' => false];
         }
 

@@ -145,6 +145,86 @@
         </div>
       </div>
     </div>
+
+    <!-- Boxes a count couldn't find: their stock is held until they're found or written off -->
+    <div class="row mt-3 d-none" id="missingBoxes">
+      <div class="col-12">
+        <div class="card">
+          <div class="card-status-top bg-danger"></div>
+          <div class="card-header">
+            <div>
+              <h3 class="card-title">Missing Boxes</h3>
+              <div class="card-subtitle text-muted small">Not where they should be at the last count. Their parts still count as on hand until a box is found or written off.</div>
+            </div>
+          </div>
+          <div class="table-responsive">
+            <table class="table table-vcenter card-table">
+              <thead><tr><th>Box</th><th>Should be at</th><th>Missing since</th><th>Count</th><th class="w-1"></th></tr></thead>
+              <tbody id="missingBoxRows"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Last counted (ABC) -->
+    <div class="row mt-3">
+      <div class="col-12">
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <h3 class="card-title">Last Counted</h3>
+              <div class="card-subtitle text-muted small" id="covSummary">When each active item was last counted, with its ABC class.</div>
+            </div>
+            <div class="card-actions btn-list">
+              <button class="btn btn-outline-secondary btn-sm" onclick="downloadCoverageCsv()" data-permission="cycle-count.export">
+                <i class="ti ti-download me-1"></i>Export CSV
+              </button>
+            </div>
+          </div>
+          <div class="card-body border-bottom py-2">
+            <div class="row g-2 align-items-end">
+              <div class="col-md-3">
+                <label class="form-label">Show</label>
+                <select class="form-select form-select-sm" id="covDue" onchange="loadCoverage()">
+                  <option value="overdue">Not counted in the last…</option>
+                  <option value="never">Never counted</option>
+                  <option value="">All items</option>
+                </select>
+              </div>
+              <div class="col-md-2" id="covDaysWrap">
+                <label class="form-label">Days</label>
+                <select class="form-select form-select-sm" id="covDays" onchange="loadCoverage()">
+                  <option value="30">30</option><option value="60">60</option><option value="90" selected>90</option>
+                  <option value="180">180</option><option value="365">365</option>
+                </select>
+              </div>
+              <div class="col-md-2">
+                <label class="form-label">ABC class</label>
+                <select class="form-select form-select-sm" id="covAbc" onchange="loadCoverage()">
+                  <option value="">All</option><option value="A">A: top 80% of usage value</option>
+                  <option value="B">B: next 15%</option><option value="C">C: the rest</option>
+                </select>
+              </div>
+              <div class="col-md-3">
+                <label class="form-label">Search</label>
+                <input type="text" class="form-control form-control-sm" id="covSearch" placeholder="SKU, description, category…" oninput="clearTimeout(window.covT); window.covT = setTimeout(loadCoverage, 300)">
+              </div>
+            </div>
+            <div class="form-hint mt-1">ABC ranks items by annual usage value (average daily use × 365 × cost per each). Items with no usage or cost are C.</div>
+          </div>
+          <div class="table-responsive" style="max-height: 32rem; overflow: auto;">
+            <table class="table table-vcenter card-table table-sm">
+              <thead class="sticky-top bg-body"><tr>
+                <th>SKU</th><th>Description</th><th>ABC</th><th class="text-end">Usage value / yr</th><th class="text-end">On hand</th>
+                <th>Last counted</th><th class="text-end">Days</th><th>Counted by</th><th class="text-end">Counts</th>
+              </tr></thead>
+              <tbody id="covBody"><tr><td colspan="9" class="text-center text-muted py-4">Loading…</td></tr></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </div>
   </div>
 </div>
 
@@ -330,6 +410,7 @@
                 </th>
                 <th>SKU</th>
                 <th>Description</th>
+                <th>Location</th>
                 <th class="text-end">System</th>
                 <th class="text-end">Counted</th>
                 <th class="text-end">Variance</th>
@@ -519,6 +600,12 @@
           </div>
           <div class="text-muted text-truncate" style="font-size:0.78rem;" id="guidedSessionLabel"></div>
         </div>
+        <button class="btn btn-primary d-flex align-items-center gap-1"
+                style="min-height:44px; flex-shrink:0;"
+                onclick="scanBoxLabel()" title="Scan a box label">
+          <i class="ti ti-qrcode"></i>
+          <span class="d-none d-sm-inline">Scan box</span>
+        </button>
         <button class="btn btn-outline-warning d-flex align-items-center gap-1"
                 style="min-height:44px; flex-shrink:0;"
                 onclick="showVarianceReviewFromGuided()">
@@ -554,6 +641,15 @@
       <div style="min-width:0;">
         <div style="font-size:0.7rem; opacity:0.7; text-transform:uppercase; letter-spacing:.07em; margin-bottom:2px;">Location</div>
         <div style="font-size:1.4rem; font-weight:700; line-height:1.2; word-break:break-word;" id="guidedLocation">—</div>
+        <div id="guidedBox" style="font-size:1.1rem; font-weight:600; display:none;"></div>
+      </div>
+    </div>
+
+    <!-- A scanned box that isn't where the count is: say where it is -->
+    <div class="card guided-count-card border-warning" id="guidedScanPrompt" style="display:none;">
+      <div class="card-body p-3">
+        <div class="fw-semibold mb-3" id="guidedScanText" style="font-size:1.05rem;"></div>
+        <div class="d-flex flex-wrap gap-2" id="guidedScanActions"></div>
       </div>
     </div>
 
@@ -583,12 +679,37 @@
       </div>
     </div>
 
+    <!-- Whole-box answers -->
+    <div class="card guided-count-card" id="guidedBoxActions" style="display:none;">
+      <div class="card-body p-3">
+        <div class="text-muted mb-2" id="guidedBoxNote"></div>
+        <div class="d-flex flex-wrap gap-2">
+          <button class="btn btn-success guided-nav-btn" style="min-width:200px; height:64px;" onclick="guidedBoxResult('sealed')">
+            <i class="ti ti-package me-2"></i>Sealed, matches label
+          </button>
+          <button class="btn btn-outline-danger guided-nav-btn" style="min-width:200px; height:64px;" onclick="guidedBoxResult('missing')">
+            <i class="ti ti-package-off me-2"></i>Box not here
+          </button>
+        </div>
+      </div>
+    </div>
+
     <!-- Count entry card -->
     <div class="card guided-count-card">
       <div class="card-body p-3">
         <label class="form-label fw-semibold mb-2" style="font-size:0.95rem;">
-          <i class="ti ti-123 me-1" style="color:var(--tblr-purple);"></i>How many did you count?
+          <i class="ti ti-123 me-1" style="color:var(--tblr-purple);"></i><span id="guidedCountLabel">How many did you count?</span>
         </label>
+        <div class="row g-2 mb-2" id="guidedPackEntry" style="display:none;">
+          <div class="col-6">
+            <label class="form-label small mb-1" for="guidedPacks" id="guidedPacksLabel"></label>
+            <input type="number" class="form-control form-control-lg text-center" id="guidedPacks" inputmode="numeric" min="0" oninput="guidedPackTotal()">
+          </div>
+          <div class="col-6">
+            <label class="form-label small mb-1" for="guidedLoose">Loose pieces</label>
+            <input type="number" class="form-control form-control-lg text-center" id="guidedLoose" inputmode="numeric" min="0" oninput="guidedPackTotal()">
+          </div>
+        </div>
         <div class="d-flex gap-2 mb-2">
           <input type="number"
                  id="guidedCountInput"
@@ -611,7 +732,7 @@
     <!-- Action buttons card -->
     <div class="card guided-count-card">
       <div class="card-body p-3">
-        <button class="btn btn-primary guided-save-btn mb-2" onclick="guidedSave()">
+        <button class="btn btn-primary guided-save-btn mb-2" id="guidedSaveBtn" onclick="guidedSave()">
           <i class="ti ti-check me-2"></i>Save &amp; Next
         </button>
         <div class="d-flex gap-2">
@@ -711,6 +832,7 @@
   </div>
 </div>
 
+<script src="{{ asset('js/qr-scanner.js') }}?v={{ filemtime(public_path('js/qr-scanner.js')) }}"></script>
 <script>
 let currentSession = null;
 let countSortBy = null;
@@ -780,12 +902,64 @@ function safeHideModal(modalId) {
   if (backdrop) backdrop.remove();
 }
 
+
+// ---- Last counted / ABC ---------------------------------------------------------------
+function coverageQuery(format) {
+  const due = document.getElementById('covDue').value;
+  document.getElementById('covDaysWrap').classList.toggle('d-none', due !== 'overdue');
+  const p = new URLSearchParams();
+  if (due) p.set('due', due);
+  p.set('days', document.getElementById('covDays').value);
+  const abc = document.getElementById('covAbc').value; if (abc) p.set('abc', abc);
+  const q = document.getElementById('covSearch').value.trim(); if (q) p.set('search', q);
+  if (format) p.set('format', format);
+  return '/cycle-counts-coverage?' + p.toString();
+}
+
+async function loadCoverage() {
+  const body = document.getElementById('covBody');
+  try {
+    const d = await authenticatedFetch(coverageQuery());
+    const s = d.summary;
+    document.getElementById('covSummary').textContent =
+      `${s.active_items} active items · ${s.never_counted} never counted · ${s.overdue} not counted in ${s.days} days · A ${s.by_class.A} / B ${s.by_class.B} / C ${s.by_class.C}`;
+    const tone = { A: 'red', B: 'yellow', C: 'secondary' };
+    const money = v => v > 0 ? '$' + Number(v).toLocaleString(undefined, { maximumFractionDigits: 0 }) : '—';
+    body.innerHTML = d.items.length ? d.items.map(r => `<tr>
+        <td class="text-nowrap"><strong>${escapeHtml(r.sku || '')}</strong></td>
+        <td class="text-truncate" style="max-width: 22rem" title="${escapeHtml(r.description || '')}">${escapeHtml(r.description || '')}${r.category ? ` <span class="text-muted small">· ${escapeHtml(r.category)}</span>` : ''}</td>
+        <td><span class="badge bg-${tone[r.abc]}-lt">${r.abc}</span></td>
+        <td class="text-end">${money(r.annual_usage_value)}</td>
+        <td class="text-end">${r.quantity_on_hand}</td>
+        <td class="text-nowrap">${r.last_counted_at ? new Date(r.last_counted_at).toLocaleDateString() : '<span class="badge bg-orange-lt">Never</span>'}</td>
+        <td class="text-end">${r.days_since_count ?? '—'}</td>
+        <td>${escapeHtml(r.last_counted_by || '')}</td>
+        <td class="text-end">${r.times_counted}</td></tr>`).join('')
+      : '<tr><td colspan="9" class="text-center text-muted py-4">Nothing matches. Every item in this view has been counted recently.</td></tr>';
+  } catch (e) {
+    body.innerHTML = `<tr><td colspan="9" class="text-center text-danger py-4">${escapeHtml(e.message || 'Could not load the report')}</td></tr>`;
+  }
+}
+
+async function downloadCoverageCsv() {
+  try {
+    const res = await fetch('/api/v1' + coverageQuery('csv'), { credentials: 'include', headers: { 'Accept': 'text/csv',
+      'X-CSRF-TOKEN': document.querySelector('meta[name="csrf-token"]')?.content || '' } });
+    if (!res.ok) throw new Error('Export failed (' + res.status + ')');
+    const url = URL.createObjectURL(await res.blob());
+    const a = Object.assign(document.createElement('a'), { href: url, download: `last-counted-${new Date().toISOString().slice(0, 10)}.csv` });
+    document.body.appendChild(a); a.click(); a.remove(); URL.revokeObjectURL(url);
+  } catch (e) { showNotification(e.message, 'danger'); }
+}
+
 // Initialize
 document.addEventListener('DOMContentLoaded', () => {
   loadCategories();
+  loadCoverage();
   loadProducts();
   loadUsers();
   loadCycleCounts();
+  loadMissingBoxes();
   loadStatistics();
 
   // Deep link from dashboard widgets: ?session=<id>
@@ -1123,8 +1297,11 @@ async function enterCounts(sessionId) {
       cancelButton.style.display = 'none';
     }
 
-    // Render the count items table
+    // Render the count items table, in walking order with each box's parts together
+    session.items = guidedSortItems(session.items);
+    countSortBy = null;
     renderCountItems(session);
+    updateCountSortIcons();
 
     safeShowModal('countEntryModal');
   } catch (error) {
@@ -1183,8 +1360,8 @@ function sortCountItems(column) {
         bVal = b.product?.description || '';
         break;
       case 'location':
-        aVal = a.location?.location || '';
-        bVal = b.location?.location || '';
+        aVal = countPlaceText(a);
+        bVal = countPlaceText(b);
         break;
       case 'system_quantity':
         aVal = a.system_quantity || 0;
@@ -1245,62 +1422,120 @@ function renderCountItems(session) {
     return;
   }
 
-  tbody.innerHTML = session.items.map(item => {
-    const variance = item.counted_quantity !== null
-      ? item.counted_quantity - item.system_quantity
-      : 0;
+  tbody.innerHTML = session.items.map(countRowHtml).join('');
+}
 
-    let varianceClass = '';
-    if (variance > 0) varianceClass = 'text-success';
-    else if (variance < 0) varianceClass = 'text-danger';
+// One line of the list view
+function countRowHtml(item) {
+  const variance = item.counted_quantity !== null
+    ? item.counted_quantity - item.system_quantity
+    : 0;
 
-    // Determine counting unit (packs or eaches)
-    const packSize = item.pack_size || item.product?.pack_size || 1;
-    const hasPackSize = packSize > 1;
-    const countingUnit = item.counting_unit || (hasPackSize ? 'packs' : 'EA');
-    const unitLabel = hasPackSize ? 'packs' : '';
-    const packInfo = hasPackSize ? ` <small class="text-muted">(${packSize}/pack)</small>` : '';
+  let varianceClass = '';
+  if (variance > 0) varianceClass = 'text-success';
+  else if (variance < 0) varianceClass = 'text-danger';
 
-    return `
-      <tr id="row${item.id}">
-        <td>
-          <div class="form-check">
-            <input class="form-check-input" type="checkbox" id="skip${item.id}" onchange="toggleSkip(${item.id})">
-            <label class="form-check-label" for="skip${item.id}">
-              <small class="text-muted">Skip</small>
-            </label>
-          </div>
-        </td>
-        <td><strong>${escapeHtml(item.product.sku)}</strong></td>
-        <td>${escapeHtml(item.product.description)}${packInfo}</td>
-        <td>${item.location ? (item.location.storage_location ? escapeHtml(item.location.storage_location.name) : escapeHtml(item.location.location)) : '-'}</td>
-        <td class="text-end">
-          ${item.system_quantity}${unitLabel ? ` <small class="text-muted">${unitLabel}</small>` : ''}
-        </td>
-        <td>
-          <div class="input-group input-group-sm" style="width: 140px;">
-            <input type="number" class="form-control form-control-sm" id="counted${item.id}"
-                   value="${item.counted_quantity !== null ? item.counted_quantity : ''}"
-                   min="0" inputmode="numeric" pattern="[0-9]*" onchange="recordItemCount(${item.id})"
-                   data-unit="${unitLabel}">
-            ${unitLabel ? `<span class="input-group-text">${unitLabel}</span>` : ''}
-          </div>
-        </td>
-        <td class="text-end ${varianceClass}">
-          <strong id="variance${item.id}">${item.counted_quantity !== null ? (variance > 0 ? '+' : '') + variance + (unitLabel ? ' ' + unitLabel : '') : '-'}</strong>
-        </td>
-        <td>
-          <span class="badge ${getVarianceStatusBadge(item.variance_status)}" id="status${item.id}">
-            ${formatVarianceStatus(item.variance_status)}
-          </span>
-        </td>
-        <td>
-          <input type="text" class="form-control form-control-sm" id="notes${item.id}"
-                 value="${item.count_notes || ''}" placeholder="Notes..." style="width: 150px;">
-        </td>
-      </tr>
-    `;
-  }).join('');
+  // Determine counting unit (packs or eaches)
+  const packSize = item.pack_size || item.product?.pack_size || 1;
+  const hasPackSize = packSize > 1;
+  const countingUnit = item.counting_unit || (hasPackSize ? 'packs' : 'EA');
+  const unitLabel = hasPackSize ? 'packs' : '';
+  const packInfo = hasPackSize ? ` <small class="text-muted">(${packSize}/pack)</small>` : '';
+
+  return `
+    <tr id="row${item.id}">
+      <td>
+        <div class="form-check">
+          <input class="form-check-input" type="checkbox" id="skip${item.id}" onchange="toggleSkip(${item.id})">
+          <label class="form-check-label" for="skip${item.id}">
+            <small class="text-muted">Skip</small>
+          </label>
+        </div>
+      </td>
+      <td><strong>${escapeHtml(item.product.sku)}</strong></td>
+      <td>${escapeHtml(item.product.description)}${packInfo}</td>
+      <td>${countPlaceHtml(item)}</td>
+      <td class="text-end" id="system${item.id}">
+        ${item.system_quantity}${unitLabel ? ` <small class="text-muted">${unitLabel}</small>` : ''}
+      </td>
+      <td>
+        <div class="input-group input-group-sm" style="width: 140px;">
+          <input type="number" class="form-control form-control-sm" id="counted${item.id}"
+                 value="${item.counted_quantity !== null ? item.counted_quantity : ''}"
+                 ${item.bin_gone ? 'disabled' : ''} min="0" inputmode="numeric" pattern="[0-9]*" onchange="recordItemCount(${item.id})"
+                 data-unit="${unitLabel}">
+          ${unitLabel ? `<span class="input-group-text">${unitLabel}</span>` : ''}
+        </div>
+      </td>
+      <td class="text-end ${varianceClass}">
+        <strong id="variance${item.id}">${item.counted_quantity !== null ? (variance > 0 ? '+' : '') + variance + (unitLabel ? ' ' + unitLabel : '') : '-'}</strong>
+      </td>
+      <td>
+        <span class="badge ${getVarianceStatusBadge(item.variance_status)}" id="status${item.id}">
+          ${formatVarianceStatus(item.variance_status)}
+        </span>
+        ${boxResultHtml(item)}
+      </td>
+      <td>
+        <input type="text" class="form-control form-control-sm" id="notes${item.id}"
+               value="${escapeHtml(item.count_notes || '')}" placeholder="Notes..." style="width: 150px;">
+      </td>
+    </tr>
+  `;
+}
+
+// Where a line's stock is: the storage location, then the box it's packed in
+function countPlaceText(item) {
+  const place = item.location?.storage_location?.name || (item.bin_gone ? 'No longer in stock' : '-');
+  return item.box_label ? `${place} / ${item.box_label.box_number}` : place;
+}
+
+function countPlaceHtml(item) {
+  const b = item.box_label;
+  const place = item.location?.storage_location?.name || (item.bin_gone ? 'No longer in stock' : '-');
+  return escapeHtml(place) + (b ? `
+    <div><span class="badge bg-purple-lt"><i class="ti ti-package me-1"></i>${escapeHtml(b.box_number)}</span>
+    ${b.name ? `<small class="text-muted">${escapeHtml(b.name)}</small>` : ''}</div>` : '');
+}
+
+function boxResultHtml(item, buttons = true) {
+  if (!item.box_label) return '';
+  const said = { sealed: ['Confirmed sealed', 'text-success'], counted: ['Contents counted', 'text-muted'], missing: ['Box missing', 'text-danger'] }[item.box_result];
+  const flagged = item.box_label.missing_at && item.box_result !== 'missing' ? '<div class="small text-danger">Reported missing earlier</div>' : '';
+  return (said ? `<div class="small ${said[1]}">${said[0]}</div>` : flagged) + (buttons && !item.bin_gone ? `
+    <div class="btn-list mt-1 flex-nowrap">
+      <button class="btn btn-sm btn-outline-success" onclick="listBoxResult(${item.box_label.id}, 'sealed')" title="The whole box is sealed and matches its label">Sealed</button>
+      <button class="btn btn-sm btn-outline-danger" onclick="listBoxResult(${item.box_label.id}, 'missing')" title="The box isn't here">Not here</button>
+    </div>` : '');
+}
+
+// Settle a whole box (sealed or missing), for every part in it
+async function postBoxResult(sessionId, boxId, result, notes) {
+  if (result === 'missing' && !confirm('Report this box missing? Once approved, its stock is held and the box is listed as missing until someone finds it or writes it off.')) return null;
+  return authenticatedFetch(`/cycle-counts/${sessionId}/boxes/${boxId}/result`, { method: 'POST', body: JSON.stringify({ result, notes: notes || null }) });
+}
+
+async function listBoxResult(boxId, result) {
+  try {
+    const res = await postBoxResult(document.getElementById('countSessionId').value, boxId, result);
+    if (!res) return;
+    res.items.forEach(item => {
+      const i = currentSession.items.findIndex(x => x.id === item.id);
+      if (i < 0) return;
+      currentSession.items[i] = item;
+      document.getElementById(`row${item.id}`).outerHTML = countRowHtml(item);
+    });
+    await refreshCountProgress();
+    showNotification(res.message, 'success');
+  } catch (error) {
+    showNotification(error.message || 'Error recording the box', 'danger');
+  }
+}
+
+async function refreshCountProgress() {
+  const session = await authenticatedFetch(`/cycle-counts/${document.getElementById('countSessionId').value}`);
+  document.getElementById('countProgress').textContent = `${session.counted_items} / ${session.total_items} items`;
+  document.getElementById('countVariances').textContent = `${session.variance_items} items`;
 }
 
 // Record item count
@@ -1325,8 +1560,13 @@ async function recordItemCount(itemId) {
 
     // Update only this row's variance and status without refreshing the whole table
     const item = response.item;
+    const at = currentSession?.items?.findIndex(x => x.id === item.id) ?? -1;
+    if (at >= 0) currentSession.items[at] = item;
     const variance = item.counted_quantity - item.system_quantity;
     const unitLabel = document.getElementById(`counted${itemId}`).getAttribute('data-unit');
+
+    // What the system expects is refreshed when a line is counted
+    document.getElementById(`system${itemId}`).innerHTML = `${item.system_quantity}${unitLabel ? ` <small class="text-muted">${unitLabel}</small>` : ''}`;
 
     // Update variance display
     let varianceClass = '';
@@ -1343,10 +1583,7 @@ async function recordItemCount(itemId) {
     statusCell.textContent = formatVarianceStatus(item.variance_status);
 
     // Update progress in header
-    const sessionIdValue = document.getElementById('countSessionId').value;
-    const sessionData = await authenticatedFetch(`/cycle-counts/${sessionIdValue}`);
-    document.getElementById('countProgress').textContent = `${sessionData.counted_items} / ${sessionData.total_items} items`;
-    document.getElementById('countVariances').textContent = `${sessionData.variance_items} items`;
+    await refreshCountProgress();
 
     showNotification('Count recorded successfully', 'success');
   } catch (error) {
@@ -1403,6 +1640,7 @@ async function viewVarianceReport(sessionId) {
           </td>
           <td><strong>${escapeHtml(item.product.sku)}</strong>${packInfo}</td>
           <td>${escapeHtml(item.product.description)}</td>
+          <td>${countPlaceHtml(item)}</td>
           <td class="text-end">${item.system_quantity}${unitLabel ? ` <small>${unitLabel}</small>` : ''}</td>
           <td class="text-end">${item.counted_quantity}${unitLabel ? ` <small>${unitLabel}</small>` : ''}</td>
           <td class="text-end ${item.variance > 0 ? 'text-success' : 'text-danger'}">
@@ -1415,6 +1653,7 @@ async function viewVarianceReport(sessionId) {
             <span class="badge ${getVarianceStatusBadge(item.variance_status)}">
               ${formatVarianceStatus(item.variance_status)}
             </span>
+            ${item.box_result === 'missing' ? '<div class="small text-danger">Box missing: stock held, not adjusted</div>' : boxResultHtml(item, false)}
           </td>
         </tr>
       `;
@@ -1445,7 +1684,7 @@ async function approveSelectedVariances() {
       return;
     }
 
-    if (!confirm(`Approve ${itemIds.length} variance(s)? This will create inventory adjustments.`)) return;
+    if (!confirm(`Approve ${itemIds.length} variance(s)? This adjusts inventory by the differences found. Missing boxes keep their stock and are listed as missing.`)) return;
 
     await authenticatedFetch(`/cycle-counts/${sessionId}/approve-variances`, {
       method: 'POST',
@@ -1455,6 +1694,7 @@ async function approveSelectedVariances() {
 
     showNotification('Variances approved and adjustments created', 'success');
     viewVarianceReport(sessionId); // Refresh
+    loadMissingBoxes();
   } catch (error) {
     console.error('Error approving variances:', error);
     showNotification(error.message || 'Error approving variances', 'danger');
@@ -1770,6 +2010,10 @@ function guidedSortItems(items) {
       if (keyA.name !== keyB.name) return keyA.name.localeCompare(keyB.name);
     }
 
+    // Within a location: loose stock first, then box by box
+    const boxA = a.box_label?.box_number || '', boxB = b.box_label?.box_number || '';
+    if (boxA !== boxB) return boxA.localeCompare(boxB);
+
     const skuA = (a.product?.sku || '').toLowerCase();
     const skuB = (b.product?.sku || '').toLowerCase();
     return skuA.localeCompare(skuB);
@@ -1786,13 +2030,14 @@ async function enterGuidedCount(sessionId) {
     guidedSession = session;
     guidedItems = guidedSortItems(session.items || []);
     // Start at first uncounted item
-    guidedIndex = guidedItems.findIndex(i => i.counted_quantity === null);
+    guidedIndex = guidedItems.findIndex(guidedToCount);
     if (guidedIndex < 0) guidedIndex = 0;
 
     document.getElementById('guidedSessionLabel').textContent =
       `${session.session_number} · ${session.location || 'All Locations'}`;
     document.getElementById('countSessionId').value = session.id;
 
+    hideScanPrompt();
     renderGuidedItem();
     renderGuidedList();
     updateGuidedProgress();
@@ -1822,8 +2067,28 @@ function renderGuidedItem() {
   const product = item.product || {};
 
   // Location
-  const locName = item.location?.storage_location?.name || item.location?.location || '—';
+  const locName = item.location?.storage_location?.name || (item.bin_gone ? 'No longer in stock' : '—');
   document.getElementById('guidedLocation').textContent = locName;
+
+  // Box: confirm it whole, report it missing, or count what's in it (in eaches, with packs + loose as a helper)
+  const box = item.box_label;
+  const boxEl = document.getElementById('guidedBox');
+  boxEl.style.display = box ? '' : 'none';
+  boxEl.innerHTML = box ? `<i class="ti ti-package me-1"></i>${escapeHtml(box.box_number)}${box.name ? ' · ' + escapeHtml(box.name) : ''}` : '';
+  document.getElementById('guidedBoxActions').style.display = box && !item.bin_gone ? '' : 'none';
+  if (box) {
+    const parts = guidedItems.filter(i => i.box_label?.id === box.id && !i.bin_gone);
+    document.getElementById('guidedBoxNote').innerHTML =
+      (box.missing_at ? '<div class="text-danger fw-semibold">Reported missing in an earlier count.</div>' : '')
+      + (parts.length > 1 ? `Answers for the whole box, all ${parts.length} parts in it.` : 'Answer for the whole box, or count its contents below.');
+  }
+  document.getElementById('guidedCountLabel').textContent = box ? 'Contents: how many pieces?' : 'How many did you count?';
+  const boxPack = box && Number(product.pack_size) > 1 ? Number(product.pack_size) : 0;
+  document.getElementById('guidedPackEntry').style.display = boxPack ? '' : 'none';
+  document.getElementById('guidedPacksLabel').textContent = `Full packs (${boxPack} each)`;
+  document.getElementById('guidedPacks').value = '';
+  document.getElementById('guidedLoose').value = '';
+  document.getElementById('guidedSaveBtn').disabled = !!item.bin_gone;
 
   // SKU + description
   document.getElementById('guidedSku').textContent = product.sku || '-';
@@ -1832,7 +2097,7 @@ function renderGuidedItem() {
   // Pack info
   const packSize = item.pack_size || product.pack_size || 1;
   const hasPackSize = packSize > 1;
-  const unitLabel = hasPackSize ? 'packs' : '';
+  const unitLabel = hasPackSize ? 'packs' : (box ? 'pieces' : '');
   const unitLabelEl = document.getElementById('guidedUnitLabel');
   unitLabelEl.textContent = hasPackSize ? `${packSize} per pack` : '';
   unitLabelEl.style.display = hasPackSize ? '' : 'none';
@@ -1858,7 +2123,9 @@ function renderGuidedItem() {
   // Status badge
   const statusEl = document.getElementById('guidedStatusBadge');
   if (item.counted_quantity !== null) {
-    statusEl.innerHTML = `<span class="badge ${getVarianceStatusBadge(item.variance_status)}">${formatVarianceStatus(item.variance_status)}</span>`;
+    statusEl.innerHTML = `<span class="badge ${getVarianceStatusBadge(item.variance_status)}">${formatVarianceStatus(item.variance_status)}</span>${boxResultHtml(item, false)}`;
+  } else if (item.bin_gone) {
+    statusEl.innerHTML = '<span class="badge text-bg-secondary">No longer in stock: nothing to count</span>';
   } else {
     statusEl.innerHTML = `<span class="badge text-bg-secondary">Not counted</span>`;
   }
@@ -1872,9 +2139,8 @@ function renderGuidedList() {
   const list = document.getElementById('guidedItemList');
   list.innerHTML = guidedItems.map((item, idx) => {
     const product = item.product || {};
-    const locName = item.location?.storage_location?.name || item.location?.location || '—';
     const isCurrent = idx === guidedIndex;
-    const isCounted = item.counted_quantity !== null;
+    const isCounted = !guidedToCount(item);
     return `
       <button type="button" class="list-group-item list-group-item-action py-2 px-3 ${isCurrent ? 'active' : ''}"
               onclick="guidedJumpTo(${idx})" style="${isCurrent ? 'background:var(--tblr-purple); border-color:var(--tblr-purple);' : ''}">
@@ -1882,9 +2148,9 @@ function renderGuidedList() {
           <i class="ti ${isCounted ? 'ti-circle-check text-success' : 'ti-circle'}" style="${isCurrent ? 'color:#fff' : ''}"></i>
           <div class="flex-grow-1 text-start">
             <div class="small fw-bold">${escapeHtml(product.sku || '-')}</div>
-            <div class="small opacity-75">${escapeHtml(locName)}</div>
+            <div class="small opacity-75">${escapeHtml(countPlaceText(item))}</div>
           </div>
-          ${isCounted ? `<span class="badge text-bg-success">${item.counted_quantity}</span>` : ''}
+          ${item.box_result === 'missing' ? '<span class="badge text-bg-danger">Missing</span>' : isCounted ? `<span class="badge text-bg-success">${item.counted_quantity ?? '—'}</span>` : ''}
         </div>
       </button>
     `;
@@ -1893,12 +2159,179 @@ function renderGuidedList() {
 
 function updateGuidedProgress() {
   const total = guidedItems.length;
-  const counted = guidedItems.filter(i => i.counted_quantity !== null).length;
+  const counted = guidedItems.filter(i => !guidedToCount(i)).length;
   const pct = total > 0 ? Math.round((counted / total) * 100) : 0;
   document.getElementById('guidedProgressText').textContent = `Item ${guidedIndex + 1} of ${total}`;
   document.getElementById('guidedProgressPct').textContent = `${counted} counted (${pct}%)`;
   document.getElementById('guidedProgressBar').style.width = pct + '%';
   document.getElementById('guidedCountedBadge').textContent = `${counted} counted`;
+}
+
+// A line still to count (one whose stock has since been removed has nothing to count)
+function guidedToCount(item) {
+  return item.counted_quantity === null && !item.bin_gone;
+}
+
+function guidedPackTotal() {
+  const item = guidedItems[guidedIndex];
+  const packs = document.getElementById('guidedPacks').value, loose = document.getElementById('guidedLoose').value;
+  document.getElementById('guidedCountInput').value = packs === '' && loose === '' ? ''
+    : (parseInt(packs) || 0) * Number(item.product.pack_size) + (parseInt(loose) || 0);
+}
+
+// Put lines back from the server; lines new to the session are sorted in without losing the current one
+function mergeGuidedItems(items) {
+  const currentId = guidedItems[guidedIndex]?.id;
+  items.forEach(item => {
+    const i = guidedItems.findIndex(x => x.id === item.id);
+    if (i >= 0) guidedItems[i] = item; else guidedItems.push(item);
+  });
+  guidedItems = guidedSortItems(guidedItems);
+  guidedIndex = Math.max(0, guidedItems.findIndex(x => x.id === currentId));
+}
+
+function guidedAdvance() {
+  let next = guidedItems.findIndex((x, i) => i > guidedIndex && guidedToCount(x));
+  if (next < 0) next = guidedItems.findIndex(guidedToCount);
+  if (next >= 0) guidedIndex = next;
+  else showNotification('All items counted! Review and approve variances before completing.', 'success');
+  renderGuidedItem();
+  renderGuidedList();
+  updateGuidedProgress();
+}
+
+async function guidedBoxResult(result) {
+  const box = guidedItems[guidedIndex].box_label;
+  try {
+    const res = await postBoxResult(guidedSession.id, box.id, result, document.getElementById('guidedNotes').value);
+    if (!res) return;
+    mergeGuidedItems(res.items);
+    showNotification(res.message, 'success');
+    guidedAdvance();
+    document.getElementById('guidedCountView').scrollTop = 0;
+  } catch (e) {
+    showNotification(e.message || 'Error recording the box', 'danger');
+  }
+}
+
+// ── Scanning box labels ──────────────────────────────────────────
+function scanBoxLabel() {
+  hideScanPrompt();
+  openQrScanner({
+    title: 'Scan box label',
+    hint: 'Point the camera at the QR code on the box label.',
+    placeholder: 'Or enter the box number, e.g. BOX-00019',
+    onCode: async code => {
+      const found = await authenticatedFetch(`/cycle-counts/${guidedSession.id}/scan-box?code=${encodeURIComponent(code)}`);
+      const { box } = found;
+      if (!box.has_parts && !found.items.length) return `${box.box_number} lists no inventory parts, so there is nothing to count.`;
+      showScannedBox(found);
+      return true;
+    },
+  });
+}
+
+function hideScanPrompt() {
+  document.getElementById('guidedScanPrompt').style.display = 'none';
+}
+
+// A box in this count and at the location being counted opens straight away; otherwise ask where it is
+function showScannedBox({ box, items }) {
+  const here = guidedItems[guidedIndex]?.location?.storage_location || null;
+  const atHere = here && Number(box.storage_location_id) === Number(here.id);
+  const live = items.filter(i => !i.bin_gone);
+  mergeGuidedItems(items);
+  if (live.length && (atHere || !here)) { openGuidedBox(box.id); return; }
+
+  const actions = [];
+  let text;
+  if (atHere) {
+    text = `${box.box_number} is kept here but isn't in this count.`;
+    actions.push(['Add it to this count', 'btn-primary', () => placeScannedBox(box, here.id)]);
+  } else {
+    text = box.storage_location_id ? `${box.box_number} should be at ${box.location_name}${here ? `, and you're counting ${here.name}` : ''}. Where is it?`
+      : `${box.box_number} has no storage location, so its parts aren't in stock.${here ? ` Storing it at ${here.name} adds them.` : ' Give it one on its page first.'}`;
+    if (here && (canEdit('inventory') || hasPermission('box_labels.manage'))) {
+      actions.push([box.storage_location_id ? `It's at ${here.name}: move it` : `Store it at ${here.name}`, 'btn-primary', () => placeScannedBox(box, here.id)]);
+    } else if (here) {
+      text += ' You don\'t have permission to move boxes, so tell someone who can edit box labels.';
+    }
+    if (box.storage_location_id) {
+      actions.push([`It's at ${box.location_name}: count it there`, 'btn-outline-primary',
+        () => live.length ? openGuidedBox(box.id) : placeScannedBox(box, box.storage_location_id)]);
+    }
+  }
+  actions.push(['Never mind', 'btn-outline-secondary', hideScanPrompt]);
+
+  document.getElementById('guidedScanText').textContent = text;
+  const wrap = document.getElementById('guidedScanActions');
+  wrap.replaceChildren(...actions.map(([label, cls, run]) => {
+    const b = document.createElement('button');
+    b.className = `btn ${cls}`;
+    b.style.minHeight = '48px';
+    b.textContent = label;
+    b.onclick = run;
+    return b;
+  }));
+  document.getElementById('guidedScanPrompt').style.display = '';
+  document.getElementById('guidedCountView').scrollTop = 0;
+}
+
+function openGuidedBox(boxId) {
+  hideScanPrompt();
+  const inBox = x => x.box_label?.id === boxId && !x.bin_gone;
+  let i = guidedItems.findIndex(x => inBox(x) && guidedToCount(x));
+  if (i < 0) i = guidedItems.findIndex(inBox);
+  if (i >= 0) guidedIndex = i;
+  renderGuidedItem();
+  renderGuidedList();
+  updateGuidedProgress();
+  document.getElementById('guidedCountView').scrollTop = 0;
+}
+
+async function placeScannedBox(box, locationId) {
+  try {
+    const res = await authenticatedFetch(`/cycle-counts/${guidedSession.id}/boxes/${box.id}/place`, { method: 'POST', body: JSON.stringify({ storage_location_id: locationId }) });
+    mergeGuidedItems(res.items);
+    showNotification(res.message, 'success');
+    openGuidedBox(box.id);
+  } catch (e) {
+    showNotification(e.message || 'Error moving the box', 'danger');
+  }
+}
+
+// ── Missing boxes ────────────────────────────────────────────────
+async function loadMissingBoxes() {
+  const card = document.getElementById('missingBoxes');
+  if (!hasPermission('inventory.view')) return;
+  try {
+    const rows = (await authenticatedFetch('/box-labels?missing=1&per_page=200')).data;
+    card.classList.toggle('d-none', !rows.length);
+    const canMove = canEdit('inventory') || hasPermission('box_labels.manage');
+    document.getElementById('missingBoxRows').innerHTML = rows.map(b => `<tr>
+      <td><a href="/box-labels/${b.id}"><strong>${escapeHtml(b.box_number)}</strong></a>${b.name ? `<div class="text-muted small">${escapeHtml(b.name)}</div>` : ''}</td>
+      <td>${escapeHtml(b.storage_location?.name || '—')}</td>
+      <td>${escapeHtml(new Date(b.missing_at).toLocaleDateString())}</td>
+      <td>${escapeHtml(b.missing_session || '—')}</td>
+      <td><div class="btn-list flex-nowrap">
+        ${canMove ? `<button class="btn btn-sm btn-success" onclick="resolveMissingBox(${b.id}, 'found')">Found, where it should be</button>
+        <a class="btn btn-sm" href="/box-labels/${b.id}" title="Edit the box and change where it's stored">Found elsewhere</a>` : ''}
+        ${hasPermission('cycle-count.approve') ? `<button class="btn btn-sm btn-outline-danger" onclick="resolveMissingBox(${b.id}, 'write-off')">Write off</button>` : ''}
+      </div></td></tr>`).join('');
+  } catch (e) {
+    console.error('Error loading missing boxes:', e);
+  }
+}
+
+async function resolveMissingBox(id, how) {
+  if (how === 'write-off' && !confirm('Write this box off? Its parts come out of inventory. If it turns up later, storing it at a location puts them back.')) return;
+  try {
+    await authenticatedFetch(`/box-labels/${id}/${how}`, { method: 'POST', body: JSON.stringify({}) });
+    showNotification(how === 'found' ? 'Box marked found.' : 'Box written off.', 'success');
+    loadMissingBoxes();
+  } catch (e) {
+    showNotification(e.message || 'Could not update the box.', 'danger');
+  }
 }
 
 function guidedNavigate(delta) {
@@ -1926,12 +2359,12 @@ function guidedSkip() {
   // Move to next uncounted item, or next item if none
   let nextIdx = -1;
   for (let i = guidedIndex + 1; i < guidedItems.length; i++) {
-    if (guidedItems[i].counted_quantity === null) { nextIdx = i; break; }
+    if (guidedToCount(guidedItems[i])) { nextIdx = i; break; }
   }
   if (nextIdx < 0) {
     // try from beginning
     for (let i = 0; i < guidedIndex; i++) {
-      if (guidedItems[i].counted_quantity === null) { nextIdx = i; break; }
+      if (guidedToCount(guidedItems[i])) { nextIdx = i; break; }
     }
   }
   if (nextIdx >= 0) {
@@ -1970,37 +2403,8 @@ async function guidedSave() {
       }),
     });
 
-    // Update local item data
-    guidedItems[guidedIndex].counted_quantity = parseInt(countVal);
-    guidedItems[guidedIndex].count_notes = notesInput.value || null;
-    guidedItems[guidedIndex].variance_status = response.item?.variance_status || 'pending';
-
-    renderGuidedList();
-    updateGuidedProgress();
-
-    // Auto-advance to next uncounted item
-    let nextIdx = -1;
-    for (let i = guidedIndex + 1; i < guidedItems.length; i++) {
-      if (guidedItems[i].counted_quantity === null) { nextIdx = i; break; }
-    }
-    if (nextIdx < 0) {
-      // try from beginning
-      for (let i = 0; i < guidedIndex; i++) {
-        if (guidedItems[i].counted_quantity === null) { nextIdx = i; break; }
-      }
-    }
-
-    if (nextIdx >= 0) {
-      guidedIndex = nextIdx;
-      renderGuidedItem();
-      renderGuidedList();
-    } else {
-      // All counted - update status on current item and notify
-      renderGuidedItem();
-      showNotification('All items counted! Review and approve variances before completing.', 'success');
-    }
-
-    updateGuidedProgress();
+    mergeGuidedItems([response.item]);
+    guidedAdvance();
     setTimeout(() => { document.getElementById('guidedCountInput').focus(); }, 100);
   } catch (err) {
     console.error('Error saving count:', err);

@@ -1,4 +1,4 @@
-@component('mail::message')
+@component('mail::message', ['footerTag' => 'FD-SpecialOrder'])
 # Special Orders Received
 
 All special-order items for **{{ trim(($jobNumber ?? '').' R'.($release ?? '').' '.($jobName ?? '')) }}** are now in stock.

@@ -26,7 +26,7 @@ class ShippingReportsController extends Controller
         $to = Carbon::parse($request->query('to', now()))->toDateString();
 
         $q = Shipment::with(['jobs:id,job_number,job_name', 'loads.type:id,name', 'inspections.items', 'inspections.performer:id,name'])
-            ->whereBetween('ship_date', [$from, $to])->orderBy('ship_date')->orderBy('shipment_number');
+            ->whereBetween('ship_date', [$from, $to])->orderByDesc('ship_date')->orderByDesc('shipment_number');
         if ($request->filled('status')) {
             $q->whereIn('status', array_filter(explode(',', (string) $request->query('status'))));
         }
@@ -40,6 +40,8 @@ class ShippingReportsController extends Controller
 
             return [
                 'id' => $s->id, 'shipment_number' => $s->shipment_number, 'status' => $s->status,
+                // Collected by someone else: complete without inspections (status `picked_up`).
+                'pickup_by_others' => (bool) $s->pickup_by_others, 'picked_up_by' => $s->picked_up_by,
                 'ship_date' => $s->ship_date?->format('Y-m-d'), 'destination' => $s->destination, 'carrier' => $s->carrier,
                 'jobs' => $s->jobs->map(fn ($j) => trim($j->job_number.' '.$j->job_name))->concat($s->custom_jobs ?? [])->implode('; '),
                 'loads' => $s->loads->map(fn ($l) => $l->type->name.($l->piece_count ? ' ×'.$l->piece_count : ''))->implode(', '),
@@ -60,6 +62,7 @@ class ShippingReportsController extends Controller
                 'in_transit' => $live->where('status', 'shipped')->count(),
                 'delivered' => $live->whereIn('status', ['awaiting_verification', 'delivered', 'delivered_issues'])->count(),
                 'awaiting_verification' => $live->where('status', 'awaiting_verification')->count(),
+                'picked_up' => $live->where('status', 'picked_up')->count(),
                 'delivered_issues' => $live->where('status', 'delivered_issues')->count(),
                 'pre_failed' => $live->where('pre_result', 'fail')->count(),
                 'not_pre_checked' => $live->whereIn('status', ['draft'])->count(),
@@ -82,10 +85,10 @@ class ShippingReportsController extends Controller
         }
         $rows = collect($this->shippingSummaryReport($request)->original['shipments'])->map(fn ($r) => [
             $r['shipment_number'], $r['status'], $r['ship_date'], $r['jobs'], $r['destination'], $r['carrier'], $r['loads'],
-            $r['pre_result'], $r['pre_by'], $r['post_result'], $r['post_by'], $r['post_at'], $r['delivery_issues'],
+            $r['pre_result'], $r['pre_by'], $r['post_result'], $r['post_by'], $r['post_at'], $r['delivery_issues'], $r['picked_up_by'],
         ]);
 
         return $this->generateCSV($rows, 'shipping_summary', ['Shipment', 'Status', 'Ship Date', 'Jobs', 'Destination', 'Carrier', 'Loads',
-            'Pre-check', 'Pre-check By', 'Delivery Check', 'Delivery Check By', 'Delivery Checked At', 'Delivery Issues']);
+            'Pre-check', 'Pre-check By', 'Delivery Check', 'Delivery Check By', 'Delivery Checked At', 'Delivery Issues', 'Picked Up By']);
     }
 }

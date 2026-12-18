@@ -1971,9 +1971,9 @@ class DoorFrameConfigurationController extends Controller
             return response()->json(['error' => 'Nothing to send', 'message' => 'Leave at least one of the frame or door cut lists to send.'], 422);
         }
 
-        $cut = $config->workOrder ? $cutFlow->status($config->workOrder, (int) $config->cutflow_supplement) : null;
-        if ($cut && $cut['cut_started']) {
-            return response()->json(['error' => 'Cutting has started', 'message' => 'Cutting has started on this work order, so what is sent can no longer change.'], 422);
+        $cut = $config->workOrder ? $cutFlow->statusFor($config) : null;
+        if ($refused = $this->cutListRefusal($cut, $request, 'what it sends can no longer change')) {
+            return $refused;
         }
         if ($cut && $cut['diverged'] && ! $request->boolean('confirm_discard_cut_edits')) {
             return response()->json([
@@ -1983,10 +1983,10 @@ class DoorFrameConfigurationController extends Controller
             ], 422);
         }
 
-        DB::transaction(function () use ($config, $data, $cutFlow) {
+        DB::transaction(function () use ($config, $data, $cut, $cutFlow) {
             $config->update($data);
             if ($config->workOrder) {
-                $cutFlow->rebuildWorkOrder($config->workOrder, (int) $config->cutflow_supplement);
+                $cut['cut_started'] ? $cutFlow->refreshOpening($config) : $cutFlow->rebuildWorkOrder($config->workOrder, (int) $config->cutflow_supplement);
             }
         });
 
@@ -2176,9 +2176,37 @@ class DoorFrameConfigurationController extends Controller
     }
 
     /**
+     * Why an opening's cut-list lines can't be changed right now: one of its own pieces is cut (final), or
+     * the list is being cut and the caller hasn't confirmed that yet. Null when it may go ahead.
+     */
+    private function cutListRefusal(?array $cut, Request $request, string $consequence): ?\Illuminate\Http\JsonResponse
+    {
+        if (! $cut || ! $cut['cut_started']) {
+            return null;
+        }
+        if ($cut['opening_cut_started']) {
+            return response()->json([
+                'error' => 'Cutting has started',
+                'message' => "Parts of this opening have already been cut, so {$consequence}.",
+            ], 422);
+        }
+        if (! $request->boolean('confirm_cut_in_progress')) {
+            return response()->json([
+                'error' => 'Confirmation required',
+                'code' => 'cut_in_progress',
+                'message' => 'This work order\'s cut list is being cut. None of this opening\'s parts are logged as cut yet, but check with the saw first.',
+            ], 422);
+        }
+
+        return null;
+    }
+
+    /**
      * Take a released configuration back to "reserved" (editable, still committed) — the explicit
-     * escape hatch for a mistaken release. Refused once any cut has been logged on its work order;
-     * its generated cut-list lines are rebuilt from whatever is still released.
+     * escape hatch for a mistaken release. Allowed until one of this opening's own pieces is cut. While
+     * nothing on the work order's list is cut, the generated lines are rebuilt from whatever is still
+     * released; once the saw is working on other openings only this one's lines come off, and the caller
+     * has to confirm (`confirm_cut_in_progress`).
      */
     public function unrelease(Request $request, $id, \App\Services\Configurator\ConfigurationReservationBridge $reservationBridge, \App\Services\Configurator\CutFlowExportService $cutFlow)
     {
@@ -2191,12 +2219,9 @@ class DoorFrameConfigurationController extends Controller
             ], 422);
         }
 
-        $cut = $config->workOrder ? $cutFlow->status($config->workOrder, (int) $config->cutflow_supplement) : null;
-        if ($cut && $cut['cut_started']) {
-            return response()->json([
-                'error' => 'Cutting has started',
-                'message' => 'Cutting has started on this work order, so this opening can no longer be un-released.',
-            ], 422);
+        $cut = $config->workOrder ? $cutFlow->statusFor($config) : null;
+        if ($refused = $this->cutListRefusal($cut, $request, 'it can no longer be un-released')) {
+            return $refused;
         }
         if ($cut && $cut['diverged'] && ! $request->boolean('confirm_discard_cut_edits')) {
             return response()->json([
@@ -2206,14 +2231,14 @@ class DoorFrameConfigurationController extends Controller
             ], 422);
         }
 
-        DB::transaction(function () use ($config, $reservationBridge, $cutFlow) {
+        DB::transaction(function () use ($config, $reservationBridge, $cut, $cutFlow) {
             // An opening that was never reserved goes back to plain draft, not "reserved"; one whose
             // doors were pre-released goes back to pre-released (the doors stay locked).
             $config->status = $config->unreleasedStatus();
             $config->save();
             $reservationBridge->syncJob($config->businessJob, auth()->user());
             if ($config->workOrder) {
-                $cutFlow->rebuildWorkOrder($config->workOrder, (int) $config->cutflow_supplement);
+                $cut['cut_started'] ? $cutFlow->refreshOpening($config) : $cutFlow->rebuildWorkOrder($config->workOrder, (int) $config->cutflow_supplement);
             }
         });
 
@@ -2675,7 +2700,7 @@ class DoorFrameConfigurationController extends Controller
             'cutflow_include_frame' => (bool) $config->cutflow_include_frame,
             'cutflow_include_door' => (bool) $config->cutflow_include_door,
             'applied_hardware_sets' => $config->appliedHardwareSets->map(fn ($set) => ['id' => $set->id, 'name' => $set->name, 'is_pair' => (bool) $set->is_pair])->values(),
-            'cut_list' => $config->workOrder ? app(\App\Services\Configurator\CutFlowExportService::class)->status($config->workOrder, (int) $config->cutflow_supplement) : null,
+            'cut_list' => $config->workOrder ? app(\App\Services\Configurator\CutFlowExportService::class)->statusFor($config) : null,
             'validation_errors' => $config->getValidationErrors(),
             'created_at' => $config->created_at->format('Y-m-d H:i:s'),
             'updated_at' => $config->updated_at->format('Y-m-d H:i:s'),

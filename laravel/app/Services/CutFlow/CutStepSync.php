@@ -4,9 +4,11 @@ namespace App\Services\CutFlow;
 
 use App\Models\BusinessJob;
 use App\Models\CutFlow\CutJob;
+use App\Models\CutFlow\CutLogEntry;
 use App\Models\CutFlow\CutPhaseLink;
 use App\Models\CutFlow\Part;
 use App\Models\DoorFrameConfiguration;
+use App\Models\FdUser;
 use App\Models\FdStageLog;
 use App\Models\FdWoElevation;
 use App\Models\FdWorkOrder;
@@ -16,7 +18,8 @@ use Illuminate\Support\Facades\DB;
 /**
  * Keeps an elevation's "Cut" step in step with its cut-list lines:
  *  - the first piece cut on any of the elevation's lines moves a pending Cut step to in progress;
- *  - once every one of its lines is cut, the step is completed.
+ *  - once every one of its lines is cut, the step is completed, credited to the operator who cut the last
+ *    piece (on a re-sync with no cut in hand, the operator on the latest cut-log entry for those lines).
  *
  * Lines are tied to elevations by their `phase` (the elevation / door tag on the cut list):
  *  1. the door/frame configuration's door tags joined with "/" (what the configurator export writes),
@@ -36,8 +39,12 @@ class CutStepSync
 {
     private const CUT_STEP_NAMES = ['cut', 'cutting'];
 
-    /** Call after any change that drew down a part's qty_remaining. */
-    public static function afterPartCut(?Part $part): void
+    /**
+     * Call after any change that drew down a part's qty_remaining.
+     *
+     * @param  int|null  $operatorId  the fd_users id of whoever cut this piece
+     */
+    public static function afterPartCut(?Part $part, ?int $operatorId = null): void
     {
         if (! $part || ! $part->phase) {
             return;
@@ -78,16 +85,27 @@ class CutStepSync
                 ->whereIn(DB::raw('lower(name)'), self::CUT_STEP_NAMES)
                 ->whereNotIn('status', FdWoStage::TERMINAL)
                 ->get()
-                ->each(function (FdWoStage $stage) use ($done, $started) {
+                ->each(function (FdWoStage $stage) use ($done, $started, $mine, $operatorId) {
                     if ($done) {
-                        $stage->update(['status' => 'complete', 'completed_at' => now(), 'started_at' => $stage->started_at ?? now()]);
-                        self::log($stage, 'Cut step completed automatically: cut list finished.');
+                        $by = self::operator($operatorId, $mine->pluck('id')->all());
+                        $stage->update(['status' => 'complete', 'completed_at' => now(), 'started_at' => $stage->started_at ?? now(),
+                            'completed_by_id' => $by?->id]);
+                        self::log($stage, 'Cut step completed automatically: cut list finished'.($by ? " (last piece cut by {$by->name})." : '.'));
                     } elseif ($started && $stage->status === 'pending') {
                         $stage->update(['status' => 'in_progress', 'started_at' => $stage->started_at ?? now()]);
                         self::log($stage, 'Cut step started automatically: cutting has begun on this cut list.');
                     }
                 });
         }
+    }
+
+    /** The given operator, else whoever logged the latest cut on these lines; null if neither is a fab user. */
+    private static function operator(?int $operatorId, array $partIds): ?FdUser
+    {
+        $operatorId ??= CutLogEntry::whereIn('part_id', $partIds)->whereNotNull('operator_id')
+            ->orderByDesc('id')->value('operator_id');
+
+        return $operatorId ? FdUser::find($operatorId) : null;
     }
 
     private static function log(FdWoStage $stage, string $message): void

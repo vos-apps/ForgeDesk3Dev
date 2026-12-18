@@ -116,6 +116,7 @@ Route::prefix('v1')->group(function () {
     Route::patch('/shop/stages/{id}/status', [\App\Http\Controllers\Api\ShopFloorController::class, 'setStageStatus'])->middleware('throttle:120,1');
     Route::patch('/shop/stages/{id}/assign', [\App\Http\Controllers\Api\ShopFloorController::class, 'assignStage'])->middleware('throttle:120,1');
     Route::patch('/shop/elevations/{id}', [\App\Http\Controllers\Api\ShopFloorController::class, 'updateElevation'])->middleware('throttle:120,1');
+    Route::get('/shop/printers', [\App\Http\Controllers\Api\DoorLabelController::class, 'shopPrinters']);
     Route::post('/shop/elevations/{elevation}/label', [\App\Http\Controllers\Api\DoorLabelController::class, 'printElevation'])->middleware('throttle:30,1');
     Route::patch('/shop/elevations/{id}/complete-stages', [\App\Http\Controllers\Api\ShopFloorController::class, 'bulkCompleteStages'])->middleware('throttle:120,1');
     Route::patch('/shop/work-orders/{id}/stages/bulk-complete', [\App\Http\Controllers\Api\ShopFloorController::class, 'bulkCompleteWoStage'])->middleware('throttle:120,1');
@@ -219,6 +220,7 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::delete('/users/{user}', [\App\Http\Controllers\Api\UserController::class, 'destroy'])->middleware('permission:users.delete');
         Route::post('/users/{user}/restore', [\App\Http\Controllers\Api\UserController::class, 'restore'])->middleware('permission:users.delete');
         Route::post('/users/{user}/reset-password', [\App\Http\Controllers\Api\UserController::class, 'resetPassword'])->middleware('permission:users.edit');
+        Route::post('/users/{user}/send-reset-email', [\App\Http\Controllers\Api\UserController::class, 'sendResetEmail'])->middleware(['permission:users.edit', 'throttle:10,1']);
         Route::post('/users/{user}/resend-invitation', [\App\Http\Controllers\Api\UserController::class, 'resendInvitation'])->middleware('permission:users.edit');
 
         // Self-service user endpoints
@@ -263,6 +265,9 @@ Route::middleware('auth:sanctum')->group(function () {
             Route::get('/{devItem}', [\App\Http\Controllers\Api\DevItemController::class, 'show']);
             Route::put('/{devItem}', [\App\Http\Controllers\Api\DevItemController::class, 'update']);
             Route::delete('/{devItem}', [\App\Http\Controllers\Api\DevItemController::class, 'destroy']);
+            Route::post('/{devItem}/images', [\App\Http\Controllers\Api\DevItemController::class, 'storeImages'])->middleware('throttle:60,1');
+            Route::get('/{devItem}/images/{imageId}', [\App\Http\Controllers\Api\DevItemController::class, 'image'])->whereNumber('imageId');
+            Route::delete('/{devItem}/images/{imageId}', [\App\Http\Controllers\Api\DevItemController::class, 'destroyImage'])->whereNumber('imageId');
         });
 
         // System Notifications (nav bar bell, admin-only — see NotificationController)
@@ -360,6 +365,7 @@ Route::middleware('auth:sanctum')->group(function () {
         // Company calendar, edited under Admin (holidays / meeting days shaded on the queues). Any signed-in user can read it.
         $cal = \App\Http\Controllers\Api\CompanyCalendarEventController::class;
         Route::get('/calendar-events', [$cal, 'index']);
+        Route::post('/calendar-events/holidays', [$cal, 'addHolidays'])->middleware('permission:calendar.manage');
         Route::post('/calendar-events', [$cal, 'store'])->middleware('permission:calendar.manage');
         Route::patch('/calendar-events/{id}', [$cal, 'update'])->middleware('permission:calendar.manage');
         Route::delete('/calendar-events/{id}', [$cal, 'destroy'])->middleware('permission:calendar.manage');
@@ -369,7 +375,15 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::post('/company-settings/logo', [CompanySettingController::class, 'uploadLogo'])->middleware('permission:settings.edit');
         Route::delete('/company-settings/logo', [CompanySettingController::class, 'deleteLogo'])->middleware('permission:settings.edit');
 
-        Route::put('/company-settings/label-printer', [CompanySettingController::class, 'updateLabelPrinter'])->middleware('permission:settings.edit');
+        // Label printers: print menus (anyone signed in), and setting them up (Admin > System Settings)
+        $lp = \App\Http\Controllers\Api\LabelPrinterController::class;
+        Route::get('/label-printers', [$lp, 'menu']);
+        Route::get('/company-settings/label-printers', [$lp, 'index'])->middleware('permission:settings.view');
+        Route::put('/company-settings/label-printers/defaults', [$lp, 'updateDefaults'])->middleware('permission:settings.edit');
+        Route::post('/company-settings/label-printers', [$lp, 'store'])->middleware('permission:settings.edit');
+        Route::put('/company-settings/label-printers/{labelPrinter}', [$lp, 'update'])->middleware('permission:settings.edit');
+        Route::delete('/company-settings/label-printers/{labelPrinter}', [$lp, 'destroy'])->middleware('permission:settings.edit');
+        Route::post('/company-settings/label-printers/{labelPrinter}/reset-count', [$lp, 'resetCount'])->middleware('permission:settings.edit');
 
         Route::put('/company-settings/shipment-notifications', [CompanySettingController::class, 'updateShipmentNotifications'])->middleware('permission:settings.edit');
 
@@ -411,14 +425,24 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::get('/locations', [InventoryLocationController::class, 'getAllLocations'])->middleware('permission:inventory.view');
         Route::get('/locations/products-without-storage', [InventoryLocationController::class, 'productsWithoutStorageLocation'])->middleware('permission:inventory.view');
 
+        // Box labels: parts packed in a box, not tied to a storage location (shipment / location optional).
+        $bl = \App\Http\Controllers\Api\BoxLabelController::class;
+        Route::get('/box-labels', [$bl, 'index'])->middleware('permission:inventory.view');
+        Route::post('/box-labels', [$bl, 'store'])->middleware('permission:inventory.edit,box_labels.manage');
+        Route::get('/box-labels/{id}/pdf', [$bl, 'pdf'])->middleware('permission:inventory.view');
+        Route::post('/box-labels/{id}/print', [$bl, 'print'])->middleware('permission:inventory.view');
+        Route::get('/box-labels/{id}', [$bl, 'show'])->middleware('permission:inventory.view');
+        Route::put('/box-labels/{id}', [$bl, 'update'])->middleware('permission:inventory.edit,box_labels.manage');
+        Route::delete('/box-labels/{id}', [$bl, 'destroy'])->middleware('permission:inventory.edit,box_labels.manage');
+        Route::post('/box-labels/{id}/found', [$bl, 'found'])->middleware('permission:inventory.edit,box_labels.manage');
+        Route::post('/box-labels/{id}/write-off', [$bl, 'writeOff'])->middleware('permission:cycle-count.approve');
+
         // Storage Locations (Master Location Management)
         Route::get('/storage-locations-tree', [App\Http\Controllers\Api\StorageLocationController::class, 'tree'])->middleware('permission:inventory.view');
         Route::get('/storage-locations-stats', [App\Http\Controllers\Api\StorageLocationController::class, 'withStats'])->middleware('permission:inventory.view');
         Route::get('/storage-locations-names', [App\Http\Controllers\Api\StorageLocationController::class, 'locationNames'])->middleware('permission:inventory.view');
         Route::get('/storage-locations/bulk-shelf-labels-pdf', [App\Http\Controllers\Api\StorageLocationController::class, 'bulkShelfLabelsPdf'])->middleware('permission:inventory.view');
         Route::get('/storage-locations/{storageLocation}/shelf-label-pdf', [App\Http\Controllers\Api\StorageLocationController::class, 'shelfLabelPdf'])->middleware('permission:inventory.view');
-        Route::get('/storage-locations/{storageLocation}/box-label-pdf', [App\Http\Controllers\Api\StorageLocationController::class, 'boxLabelPdf'])->middleware('permission:inventory.view');
-        Route::post('/storage-locations/{storageLocation}/box-label-print', [App\Http\Controllers\Api\StorageLocationController::class, 'boxLabelPrint'])->middleware('permission:inventory.view');
         Route::post('/inventory-locations/transfer', [InventoryLocationController::class, 'transferToStorageLocation'])->middleware('permission:inventory.adjust');
         Route::post('/storage-locations/bulk-children', [App\Http\Controllers\Api\StorageLocationController::class, 'storeBulk'])->middleware('permission:inventory.create');
         Route::apiResource('storage-locations', App\Http\Controllers\Api\StorageLocationController::class)
@@ -507,12 +531,16 @@ Route::middleware('auth:sanctum')->group(function () {
             ->middlewareFor(['store', 'update', 'destroy'], 'permission:cycle-count.create');
         Route::post('/cycle-counts/{cycleCountSession}/start', [CycleCountController::class, 'start'])->middleware('permission:cycle-count.create');
         Route::post('/cycle-counts/{cycleCountSession}/record-count', [CycleCountController::class, 'recordCount'])->middleware('permission:cycle-count.record');
+        Route::get('/cycle-counts/{cycleCountSession}/scan-box', [CycleCountController::class, 'scanBox'])->middleware('permission:cycle-count.record');
+        Route::post('/cycle-counts/{cycleCountSession}/boxes/{box}/result', [CycleCountController::class, 'recordBox'])->middleware('permission:cycle-count.record');
+        Route::post('/cycle-counts/{cycleCountSession}/boxes/{box}/place', [CycleCountController::class, 'placeBox'])->middleware('permission:cycle-count.record');
         Route::post('/cycle-counts/{cycleCountSession}/approve-variances', [CycleCountController::class, 'approveVariances'])->middleware('permission:cycle-count.approve');
         Route::post('/cycle-counts/{cycleCountSession}/complete', [CycleCountController::class, 'complete'])->middleware('permission:cycle-count.complete');
         Route::post('/cycle-counts/{cycleCountSession}/cancel', [CycleCountController::class, 'cancel'])->middleware('permission:cycle-count.cancel');
         Route::get('/cycle-counts/{cycleCountSession}/variance-report', [CycleCountController::class, 'varianceReport'])->middleware('permission:cycle-count.view');
         Route::get('/cycle-counts/{cycleCountSession}/pdf', [CycleCountController::class, 'generatePdf'])->middleware('permission:cycle-count.export');
         Route::get('/cycle-counts-active', [CycleCountController::class, 'active'])->middleware('permission:cycle-count.view');
+        Route::get('/cycle-counts-coverage', [CycleCountController::class, 'coverage'])->middleware('permission:cycle-count.view');
         Route::get('/cycle-counts-statistics', [CycleCountController::class, 'statistics'])->middleware('permission:cycle-count.view');
 
         // Orders
@@ -542,6 +570,16 @@ Route::middleware('auth:sanctum')->group(function () {
             ->middlewareFor(['index', 'show'], 'permission:maintenance.view')
             ->middlewareFor(['store', 'update', 'destroy'], 'permission:maintenance.manage');
         Route::get('/machine-types', [MachineController::class, 'getTypes'])->middleware('permission:maintenance.view');
+
+        // Calibrations
+        Route::apiResource('calibrations', \App\Http\Controllers\Api\MachineCalibrationController::class)
+            ->middlewareFor(['index', 'show'], 'permission:maintenance.view')
+            ->middlewareFor(['store', 'update', 'destroy'], 'permission:maintenance.manage');
+        Route::middleware('permission:maintenance.manage')->group(function () {
+            Route::post('/calibrations/{calibration}/runs', [\App\Http\Controllers\Api\MachineCalibrationController::class, 'storeRun']);
+            Route::put('/calibrations/{calibration}/runs/{runId}', [\App\Http\Controllers\Api\MachineCalibrationController::class, 'updateRun'])->whereNumber('runId');
+            Route::delete('/calibrations/{calibration}/runs/{runId}', [\App\Http\Controllers\Api\MachineCalibrationController::class, 'destroyRun'])->whereNumber('runId');
+        });
 
         // Assets
         Route::apiResource('assets', AssetController::class)
@@ -612,7 +650,13 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::get('/shipments', [$sh, 'index'])->middleware('permission:shipments.view');
         Route::get('/shipments/queue', [$sh, 'queue'])->middleware('permission:shipments.view');
         Route::get('/shipments/locations', [$sh, 'locations'])->middleware('permission:shipments.view');
-        Route::get('/shipments/address-search', [$sh, 'addressSearch'])->middleware(['permission:shipments.manage', 'throttle:30,1']);
+        Route::get('/shipments/address-search', [$sh, 'addressSearch'])->middleware(['permission:shipments.manage,settings.edit', 'throttle:30,1']);
+        // Shipping address book (Admin > Shipping Settings).
+        $slc = \App\Http\Controllers\Api\ShipmentLocationController::class;
+        Route::get('/shipment-locations', [$slc, 'index'])->middleware('permission:settings.edit');
+        Route::post('/shipment-locations', [$slc, 'store'])->middleware('permission:settings.edit');
+        Route::put('/shipment-locations/{id}', [$slc, 'update'])->middleware('permission:settings.edit');
+        Route::delete('/shipment-locations/{id}', [$slc, 'destroy'])->middleware('permission:settings.edit');
         Route::get('/shipments/job-options', [$sh, 'jobOptions'])->middleware('permission:shipments.view');
         $se = \App\Http\Controllers\Api\ShipmentElevationController::class;
         Route::get('/shipments/unscheduled', [$se, 'unscheduled'])->middleware('permission:shipments.view');
@@ -639,6 +683,7 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::post('/shipments/{id}/pre-inspection', [$sh, 'preInspection'])->middleware('permission:shipments.inspect');
         Route::post('/shipments/{id}/post-inspection', [$sh, 'postInspection'])->middleware('permission:shipments.inspect');
         Route::get('/shipments/{shipmentId}/photos/{photoId}', [$sh, 'photo'])->middleware('permission:shipments.view');
+        Route::get('/shipments/{shipmentId}/inspections/{inspectionId}/signature', [$sh, 'signature'])->middleware('permission:shipments.view');
         $sc = \App\Http\Controllers\Api\ShipmentCriterionController::class;
         Route::get('/shipment-criteria', [$sc, 'index'])->middleware('permission:shipments.view');
         Route::get('/shipment-criteria/tag-options', [$sc, 'tagOptions'])->middleware('permission:shipments.view');
@@ -904,7 +949,8 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::post('/config/hwlib-sets', [ConfiguratorHwlibAdminController::class, 'storeSet'])->middleware('permission:configurator.catalog.manage');
         Route::put('/config/hwlib-sets/{id}', [ConfiguratorHwlibAdminController::class, 'updateSet'])->middleware('permission:configurator.catalog.manage');
         Route::delete('/config/hwlib-sets/{id}', [ConfiguratorHwlibAdminController::class, 'destroySet'])->middleware('permission:configurator.catalog.manage');
-        Route::put('/config/hwlib-sets/{id}/items', [ConfiguratorHwlibAdminController::class, 'setSetItems'])->middleware('permission:configurator.catalog.manage');
+        Route::post('/config/hwlib-sets/{id}/duplicate', [ConfiguratorHwlibAdminController::class, 'duplicateSet'])->middleware('permission:configurator.catalog.manage');
+        Route::put('/config/hwlib-sets/{id}/items',[ConfiguratorHwlibAdminController::class, 'setSetItems'])->middleware('permission:configurator.catalog.manage');
         Route::post('/config/hwlib-sets/{id}/apply', [ConfiguratorHwlibAdminController::class, 'applySet'])->middleware('permission:configurator.edit');
         Route::delete('/config/hwlib-sets/{id}/apply/{configurationId}', [ConfiguratorHwlibAdminController::class, 'unapplySet'])->middleware('permission:configurator.edit');
 

@@ -393,8 +393,7 @@ class JobReservationController extends Controller
 
                         // Get locations ordered: primary first, then secondary by id
                         $locations = InventoryLocation::where('product_id', $productId)
-                            ->orderBy('is_primary', 'desc')
-                            ->orderBy('id', 'asc')
+                            ->drawOrder()
                             ->get();
 
                         foreach ($locations as $location) {

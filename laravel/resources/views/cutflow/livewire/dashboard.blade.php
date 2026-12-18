@@ -57,7 +57,7 @@
 
     @if ($tigerBridgeOutdated)
         <div style="padding:10px 24px;background:var(--warning-bg);border-bottom:1px solid var(--warning-border);color:var(--warning);font-size:12.5px;font-weight:600;">
-            tiger-bridge on the shop machine is out of date (running {{ $tigerBridgeVersion ?? 'an unversioned build' }}, need {{ \App\Services\CutFlow\TigerBridgeClient::MIN_BRIDGE_VERSION }} or newer) &mdash; update it so out-of-range cuts are caught.
+            tiger-bridge on the shop machine is out of date (running {{ $tigerBridgeVersion ?? 'an unversioned build' }}, need {{ \App\Services\CutFlow\TigerBridgeClient::MIN_BRIDGE_VERSION }} or newer) &mdash; update it so a bad or garbled move is stopped before the stop can crash.
         </div>
     @endif
 

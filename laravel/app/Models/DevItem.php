@@ -25,6 +25,17 @@ class DevItem extends Model
         return $this->belongsTo(User::class, 'created_by');
     }
 
+    public function images(): \Illuminate\Database\Eloquent\Relations\HasMany
+    {
+        return $this->hasMany(DevItemImage::class)->orderBy('id');
+    }
+
+    protected static function booted(): void
+    {
+        // One at a time, so each image also removes its file.
+        static::deleting(fn (DevItem $item) => $item->images->each->delete());
+    }
+
     /** Markdown block for one item — the format pasted back to Claude for fixes. */
     public function toMarkdown(): string
     {
@@ -37,6 +48,9 @@ class DevItem extends Model
         $out .= '- Reported: '.$this->created_at?->toDateTimeString().($this->creator ? ' by '.$this->creator->name : '')."\n";
         if ($this->description) {
             $out .= "\n{$this->description}\n";
+        }
+        if ($this->images->isNotEmpty()) {
+            $out .= "\nScreenshots:\n".$this->images->map(fn ($i) => '- '.url("/api/v1/dev-items/{$this->id}/images/{$i->id}")." ({$i->original_name})")->implode("\n")."\n";
         }
         if ($this->console_output) {
             $out .= "\nConsole output:\n```\n{$this->console_output}\n```\n";

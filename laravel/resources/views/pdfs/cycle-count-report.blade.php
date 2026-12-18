@@ -232,6 +232,10 @@
                         @else
                             -
                         @endif
+                        @if($item->boxLabel)
+                            <br><strong>{{ $item->boxLabel->box_number }}</strong>
+                            {{ ['sealed' => '(sealed, not opened)', 'counted' => '(contents counted)', 'missing' => '(missing)'][$item->box_result] ?? '' }}
+                        @endif
                     </td>
                     <td class="text-right">
                         {{ number_format($item->system_quantity) }}

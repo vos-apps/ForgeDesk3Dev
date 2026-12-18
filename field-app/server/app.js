@@ -3,15 +3,20 @@ const path = require('path');
 const express = require('express');
 const { query } = require('./db');
 const routes = require('./routes');
+const { readBuild } = require('./build');
 
 function createApp() {
   const app = express();
   app.disable('x-powered-by');
   app.set('trust proxy', 1); // Caddy sits in front; needed for the real client IP and Secure cookies
 
+  // Phones may also call ForgeDesk directly for box labels (FORGEDESK_DIRECT_URL, contract v11).
+  let direct = '';
+  try { if (process.env.FORGEDESK_DIRECT_URL) direct = ` ${new URL(process.env.FORGEDESK_DIRECT_URL).origin}`; } catch { /* ignored: bad URL = off */ }
+
   app.use((_req, res, next) => {
     res.set({
-      'Content-Security-Policy': "default-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; style-src 'self'; style-src-attr 'unsafe-inline'; script-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
+      'Content-Security-Policy': `default-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; style-src 'self'; style-src-attr 'unsafe-inline'; script-src 'self'; connect-src 'self'${direct}; frame-ancestors 'none'; base-uri 'none'; form-action 'self'`,
       'X-Content-Type-Options': 'nosniff',
       'Referrer-Policy': 'no-referrer',
       'Permissions-Policy': 'camera=(self), geolocation=(), microphone=()',
@@ -20,8 +25,11 @@ function createApp() {
     next();
   });
 
+  // `build` lets a phone resumed from the background notice it is running old code (see checkForUpdate in app.js).
+  const build = readBuild();
   app.get('/healthz', async (_req, res) => {
-    try { await query('SELECT 1'); res.json({ ok: true }); } catch { res.status(503).json({ ok: false }); }
+    res.set('Cache-Control', 'no-store');
+    try { await query('SELECT 1'); res.json({ ok: true, build }); } catch { res.status(503).json({ ok: false, build }); }
   });
 
   // Photos arrive base64-encoded inside the JSON body (10 x ~1 MB after the phone resizes them).

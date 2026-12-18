@@ -328,7 +328,7 @@ class CutListController extends Controller
             $part = $parts->get($partId);
             for ($i = 0; $i < $qty; $i++) {
                 $part->decrement('qty_remaining');
-                \App\Services\CutFlow\CutStepSync::afterPartCut($part);
+                \App\Services\CutFlow\CutStepSync::afterPartCut($part, $operator->id);
                 $entry = new CutLogEntry([
                     'uuid' => (string) Str::uuid(),
                     'part_id' => $part->id,

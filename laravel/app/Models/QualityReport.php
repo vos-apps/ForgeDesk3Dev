@@ -13,6 +13,50 @@ class QualityReport extends Model
     /** Lifecycle states, in order: pending_review -> verified -> reviewed (rejected is a terminal branch off pending_review). */
     public const STATUSES = ['pending_review', 'verified', 'reviewed', 'rejected'];
 
+    /** The only problem types a report can have, in the order the picker lists them. Anything else becomes "Other". */
+    public const PROBLEM_TYPES = [
+        'Framing Assembly Issue',
+        'Hardware Fitment Issue',
+        'Hardware Function Issue',
+        'Length/Size Issue',
+        'Extrusion Defect',
+        'Missing Hardware',
+        'Missing Extrusion',
+        'Missing Vinyl',
+        'Missing Accessories (Setting blocks, screws, ect)',
+        'Missing Stops',
+        'Other',
+    ];
+
+    /** Other wordings of a listed type: the paper form's "Fitment Issue" (read by the PDF import), and older labels. */
+    private const PROBLEM_TYPE_ALIASES = [
+        'fitment issue' => 'Hardware Fitment Issue',
+        'missing accessories' => 'Missing Accessories (Setting blocks, screws, ect)',
+        'hardware prep issue' => 'Hardware Fitment Issue', // offered on older versions of the form
+    ];
+
+    /** A listed problem type for any input: matched ignoring case and spacing, an alias, or "Other". Empty stays empty. */
+    public static function normalizeProblemType(?string $value): ?string
+    {
+        $key = mb_strtolower(preg_replace('/\s+/', ' ', trim((string) $value)));
+        if ($key === '') {
+            return null;
+        }
+        foreach (self::PROBLEM_TYPES as $type) {
+            if (mb_strtolower($type) === $key) {
+                return $type;
+            }
+        }
+
+        return self::PROBLEM_TYPE_ALIASES[$key] ?? 'Other';
+    }
+
+    /** Every write (the page, the PDF import, the history import) stores a listed problem type. */
+    public function setProblemTypeAttribute(?string $value): void
+    {
+        $this->attributes['problem_type'] = self::normalizeProblemType($value);
+    }
+
     protected $fillable = [
         'elevation_id', 'work_order_id', 'business_job_id', 'is_pre_forge', 'status',
         'report_date', 'pre_forge_completed_date', 'completed_at', 'inspector_name', 'problem_type', 'replacement_needed', 'issue_description',

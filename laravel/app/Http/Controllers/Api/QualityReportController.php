@@ -290,7 +290,7 @@ class QualityReportController extends Controller
             'report_date' => 'nullable|date',
             'completed_at' => 'nullable|date',
             'inspector_name' => 'nullable|string|max:255',
-            'problem_type' => 'nullable|string|max:60',
+            'problem_type' => ['nullable', 'string', \Illuminate\Validation\Rule::in(QualityReport::PROBLEM_TYPES)],
             'replacement_needed' => 'nullable|boolean',
             'issue_description' => 'nullable|string',
         ]);

@@ -38,6 +38,8 @@ class User extends Authenticatable
         'jobs_column_prefs',
         'quality_report_prefs',
         'dashboard_prefs',
+        'door_label_printer_id',
+        'box_label_printer_id',
     ];
 
     /**
@@ -223,6 +225,14 @@ class User extends Authenticatable
     public function isAdmin()
     {
         return $this->role === 'admin';
+    }
+
+    /** Roles that make and print box labels from the field app (and see boxes there). */
+    public const BOX_LABEL_ROLES = ['admin', 'manager', 'office_staff', 'fabricator'];
+
+    public function canMakeBoxLabels(): bool
+    {
+        return in_array($this->role, self::BOX_LABEL_ROLES, true);
     }
 
     /**

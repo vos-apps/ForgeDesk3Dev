@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Jobs\SendShipmentRequestNotice;
 use App\Mail\ShipmentRequestMail;
 use App\Models\BusinessJob;
 use App\Models\Permission;
@@ -11,7 +12,9 @@ use App\Models\ShipmentRequest;
 use App\Models\ShipmentType;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Mail;
+use Illuminate\Support\Facades\Queue;
 use Laravel\Sanctum\Sanctum;
 use Tests\TestCase;
 
@@ -166,5 +169,99 @@ class ShipmentRequestTest extends TestCase
         $this->postJson("/api/v1/shipment-requests/$id/reject", ['decision_note' => 'no'])->assertOk();
         $this->assertSame('rejected', ShipmentRequest::find($id)->status);
         $this->getJson('/api/v1/shipment-requests')->assertOk()->assertJsonCount(0);
+    }
+
+    public function test_other_material_needs_notes_and_is_carried_to_the_shipment(): void
+    {
+        Mail::fake();
+        $jon = User::factory()->create(['email' => 'jon@example.com', 'is_active' => true]);
+        $this->as('admin');
+        $this->putJson('/api/v1/company-settings/shipment-notifications', ['user_ids' => [$jon->id]])->assertOk();
+        $p = ['other_material' => true] + $this->payload();
+
+        $this->postJson('/api/v1/shipment-requests', ['notes' => '  '] + $p)->assertStatus(422)->assertJsonValidationErrors('notes');
+        $id = $this->postJson('/api/v1/shipment-requests', ['notes' => 'Two crates of brackets'] + $p)->assertCreated()->json('id');
+        $this->getJson('/api/v1/shipment-requests')->assertOk()
+            ->assertJsonPath('0.other_material', true)->assertJsonPath('0.notes', 'Two crates of brackets')
+            ->assertJsonPath('0.type_names', ['Metal', 'Other'])->assertJsonPath('0.load_lines', ['Metal', 'Other']);
+        $this->assertSame('Metal, Other', Mail::queued(ShipmentRequestMail::class)->last()->details['Material']);
+
+        $this->postJson("/api/v1/shipment-requests/$id/approve")->assertOk();
+        $s = ShipmentRequest::find($id)->shipment;
+        $this->assertSame('[Material: Other] Two crates of brackets', $s->notes);
+        $this->assertCount(1, $s->loads);   // Other isn't a shipment type, so it has no load
+        $this->assertSame('Metal, Other', Mail::queued(ShipmentRequestMail::class)->last()->details['Material']);
+    }
+
+    public function test_the_hotfix_notes_prefix_becomes_the_other_material_flag(): void
+    {
+        $migration = require database_path('migrations/2026_12_15_000009_add_other_material_to_shipment_requests.php');
+        $migration->down();
+        $row = ['requested_date' => '2026-12-18', 'status' => 'pending', 'custom_job' => 'Walk-in'];
+        $hot = DB::table('shipment_requests')->insertGetId($row + ['notes' => '[Material: Other] Brackets']);
+        $plain = DB::table('shipment_requests')->insertGetId($row + ['notes' => 'Call first']);
+        $migration->up();
+
+        $this->assertSame([true, 'Brackets'], [ShipmentRequest::find($hot)->other_material, ShipmentRequest::find($hot)->notes]);
+        $this->assertSame([false, 'Call first'], [ShipmentRequest::find($plain)->other_material, ShipmentRequest::find($plain)->notes]);
+    }
+
+    public function test_a_move_changed_within_the_quiet_period_emails_only_its_final_date(): void
+    {
+        Mail::fake();
+        Queue::fake();
+        $jon = User::factory()->create(['email' => 'jon@example.com', 'is_active' => true]);
+        $this->as('admin');
+        $this->putJson('/api/v1/company-settings/shipment-notifications', ['user_ids' => [$jon->id]])->assertOk();
+        $s = Shipment::create(['shipment_number' => 'SHP-00001', 'ship_date' => '2026-12-07', 'status' => 'draft']);
+        $other = Shipment::create(['shipment_number' => 'SHP-00002', 'ship_date' => '2026-12-07', 'status' => 'draft']);
+
+        $this->as('office_staff');
+        $this->postJson('/api/v1/shipment-requests/reschedule', ['shipment_id' => $s->id, 'requested_date' => '2026-12-09'])->assertCreated();   // Wednesday
+        $this->postJson('/api/v1/shipment-requests/reschedule', ['shipment_id' => $s->id, 'requested_date' => '2026-12-10'])->assertOk();        // then Thursday
+        $this->postJson('/api/v1/shipment-requests/reschedule', ['shipment_id' => $other->id, 'requested_date' => '2026-12-09'])->assertCreated();
+        $this->postJson('/api/v1/shipment-requests/reschedule', ['shipment_id' => $other->id, 'requested_date' => '2026-12-07'])->assertOk();     // dragged back: withdrawn
+
+        Queue::assertPushed(SendShipmentRequestNotice::class, 3);
+        Queue::assertPushed(SendShipmentRequestNotice::class, fn ($job) => $job->delay !== null);
+        Mail::assertNothingQueued();   // held, not sent
+
+        foreach (Queue::pushed(SendShipmentRequestNotice::class) as $job) {
+            app()->call([$job, 'handle']);
+        }
+        Mail::assertQueued(ShipmentRequestMail::class, 1);
+        $mail = Mail::queued(ShipmentRequestMail::class)->first();
+        $this->assertSame('SHP-00001', $mail->details['Shipment']);
+        $this->assertSame('Thu, Dec 10, 2026', $mail->details['Moving to']);
+    }
+
+    public function test_office_staff_date_changes_from_the_form_or_a_new_shipment_become_requests(): void
+    {
+        Permission::firstOrCreate(['name' => 'shipments.manage'], ['display_name' => 'm', 'description' => 'm', 'category' => 'shipments']);
+        $staff = $this->as('office_staff');
+        Role::where('name', 'office_staff')->first()->assignPermission('shipments.manage');
+        $type = ShipmentType::firstOrCreate(['name' => 'Metal'], ['is_active' => true, 'sort_order' => 1]);
+        $base = ['pickup_by_others' => true, 'loads' => [['shipment_type_id' => $type->id]]];
+
+        // Created with a date: unscheduled, with that date pending approval.
+        $res = $this->postJson('/api/v1/shipments', $base + ['ship_date' => '2026-12-14'])->assertCreated();
+        $res->assertJsonPath('date_requested', '2026-12-14');
+        $s = Shipment::findOrFail($res->json('id'));
+        $this->assertNull($s->ship_date);
+        $this->assertSame('2026-12-14', ShipmentRequest::where('shipment_id', $s->id)->where('status', 'pending')->first()->requested_date->toDateString());
+
+        // Editing the date on the form revises the pending move; everything else saves.
+        $this->putJson("/api/v1/shipments/{$s->id}", $base + ['ship_date' => '2026-12-15', 'notes' => 'Call first'])
+            ->assertOk()->assertJsonPath('date_requested', '2026-12-15');
+        $s->refresh();
+        $this->assertNull($s->ship_date);
+        $this->assertSame('Call first', $s->notes);
+        $this->assertSame(1, ShipmentRequest::where('shipment_id', $s->id)->where('status', 'pending')->count());
+        $this->putJson("/api/v1/shipments/{$s->id}", $base + ['ship_date' => null])->assertOk();   // unchanged (still unscheduled): fine
+
+        // A manager's edit still saves the date straight away.
+        $this->as('manager');
+        $this->putJson("/api/v1/shipments/{$s->id}", $base + ['ship_date' => '2026-12-16'])->assertOk()->assertJsonPath('date_requested', null);
+        $this->assertSame('2026-12-16', $s->fresh()->ship_date->toDateString());
     }
 }

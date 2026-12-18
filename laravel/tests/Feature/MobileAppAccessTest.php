@@ -69,6 +69,8 @@ class MobileAppAccessTest extends TestCase
         $this->assertTrue($user->fresh()->mobile_app_access);
         $row = collect($this->getJson('/api/v1/users')->json())->firstWhere('id', $user->id);
         $this->assertTrue($row['mobile_app_access']);
+        // The edit form fills its check box from the single-user response.
+        $this->getJson("/api/v1/users/{$user->id}")->assertOk()->assertJsonPath('mobile_app_access', true);
 
         $this->putJson("/api/v1/users/{$user->id}", ['mobile_app_access' => false])->assertOk();
         $this->assertFalse($user->fresh()->mobile_app_access);

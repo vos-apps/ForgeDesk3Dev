@@ -369,7 +369,7 @@ class InventoryTransactionController extends Controller
 
                     if ($validated['type'] === 'job_material_transfer' && $targetStorageLocationId) {
                         // Find or create an InventoryLocation row for this product + storage location
-                        $targetLocation = $product->inventoryLocations()
+                        $targetLocation = $product->inventoryLocations()->loose()
                             ->where('storage_location_id', $targetStorageLocationId)
                             ->first();
 
@@ -410,7 +410,7 @@ class InventoryTransactionController extends Controller
                     // Get locations ordered by primary first, then by available quantity
                     $locations = $product->inventoryLocations()
                         ->orderByRaw('is_primary DESC')
-                        ->orderByRaw('(quantity - quantity_committed) DESC')
+                        ->orderBy('quantity', 'desc')
                         ->get();
 
                     foreach ($locations as $location) {
@@ -418,7 +418,7 @@ class InventoryTransactionController extends Controller
                             break;
                         }
 
-                        $availableAtLocation = $location->quantity - $location->quantity_committed;
+                        $availableAtLocation = (float) $location->quantity;
                         $toRemoveFromLocation = min($remainingToRemove, $availableAtLocation);
 
                         if ($toRemoveFromLocation > 0) {
@@ -656,7 +656,7 @@ class InventoryTransactionController extends Controller
 
             $locations = $product->inventoryLocations()
                 ->orderByRaw('is_primary DESC')
-                ->orderByRaw('(quantity - quantity_committed) DESC')
+                ->orderBy('quantity', 'desc')
                 ->get();
 
             foreach ($locations as $location) {
@@ -664,7 +664,7 @@ class InventoryTransactionController extends Controller
                     break;
                 }
 
-                $availableAtLocation = $location->quantity - $location->quantity_committed;
+                $availableAtLocation = (float) $location->quantity;
                 $toRemoveFromLocation = min($remainingToRemove, $availableAtLocation);
 
                 if ($toRemoveFromLocation > 0) {

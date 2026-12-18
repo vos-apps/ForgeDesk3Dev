@@ -42,6 +42,11 @@ class Machine extends Model
         return $this->hasMany(MaintenanceTask::class);
     }
 
+    public function calibrations()
+    {
+        return $this->hasMany(MachineCalibration::class);
+    }
+
     public function maintenanceRecords()
     {
         return $this->hasMany(MaintenanceRecord::class);
@@ -85,9 +90,8 @@ class Machine extends Model
             ->orderBy('performed_at', 'desc')
             ->first();
 
-        if ($lastRecord) {
-            $this->last_service_at = $lastRecord->performed_at;
-            $this->save();
-        }
+        // Cleared when the last record is deleted.
+        $this->last_service_at = $lastRecord?->performed_at;
+        $this->save();
     }
 }

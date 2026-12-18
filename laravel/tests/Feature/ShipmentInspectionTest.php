@@ -397,7 +397,7 @@ class ShipmentInspectionTest extends TestCase
         $this->assertSame(['A-77'], DB::connection('fieldsync')->table('fa_jobs')->where('is_active', 1)->pluck('job_number')->all());
         $this->assertContains('Metal', DB::connection('fieldsync')->table('fa_shipment_types')->where('is_active', 1)->pluck('name')->all());
         $perms = json_decode(DB::connection('fieldsync')->table('fa_users')->where('forgedesk_user_id', $u->id)->value('permissions'), true);
-        $this->assertEqualsCanonicalizing(['shipments.view', 'shipments.manage', 'shipments.inspect'], $perms);
+        $this->assertEqualsCanonicalizing(['shipments.view', 'shipments.manage', 'shipments.inspect', 'box.labels'], $perms);
     }
 
     private function phoneSubmit(string $kind, string $number, array $payload, ?int $userId): string
@@ -510,14 +510,151 @@ class ShipmentInspectionTest extends TestCase
         $this->assertSame('ingested', \App\Models\FieldSyncLog::where('submission_uuid', $move)->value('status'));
         $s->refresh();
         $this->assertSame('shipped', $s->status);   // a completed pre-check ships the load
-        $this->assertSame('2026-12-24', $s->ship_date->toDateString());
+        // Office staff can't approve dates: the phone's move is a pending request, not a new date
+        // (shipping stamped today's date on it).
+        $this->assertNotSame('2026-12-24', $s->ship_date?->toDateString());
+        $before = $s->ship_date?->toDateString();
+        $this->assertSame('2026-12-24', \App\Models\ShipmentRequest::where('shipment_id', $s->id)->where('kind', 'reschedule')->first()->requested_date->toDateString());
         $this->assertSame('pre', $s->inspections()->first()->phase);
 
         $s->update(['status' => 'shipped']);
         $late = $this->phoneSubmit('shipment_reschedule', $s->shipment_number, ['ship_date' => '2027-01-01'], $u->id);
         $this->artisan('fleet:sync-in')->assertSuccessful();
         $this->assertSame('needs_review', \App\Models\FieldSyncLog::where('submission_uuid', $late)->value('status'));
-        $this->assertSame('2026-12-24', $s->fresh()->ship_date->toDateString());
+        $this->assertSame($before, $s->fresh()->ship_date?->toDateString());
+    }
+
+    public function test_a_load_marked_partial_on_the_phone_adds_a_draft_trip_after_it_on_the_same_day(): void
+    {
+        $u = $this->mobileUser('office_staff');
+        $s = $this->workOrderShipment();
+        $s->update(['ship_date' => '2026-12-14', 'notes' => 'Call ahead', 'carrier' => 'Dave', 'destination' => 'Site 1', 'status' => 'pre_check_done']);
+        $s->loads()->create(['shipment_type_id' => ShipmentType::where('name', 'Glass')->value('id'), 'description' => 'Crated', 'piece_count' => 6]);
+        $other = Shipment::create(['shipment_number' => Shipment::nextNumber(), 'status' => 'draft', 'ship_date' => '2026-12-14']);
+        $s->update(['queue_position' => 1]);
+        $other->update(['queue_position' => 2]);
+        $elevation = $s->elevations()->sole();
+        $s->elevations()->updateExistingPivot($elevation->id, ['partial' => false, 'partial_note' => null]);
+
+        $uuid = $this->phoneSubmit('shipment_partial', $s->shipment_number, ['note' => 'Glass left'], $u->id);
+        $this->artisan('fleet:sync-in')->assertSuccessful();
+        $this->assertSame('ingested', \App\Models\FieldSyncLog::where('submission_uuid', $uuid)->value('status'));
+
+        $new = Shipment::where('work_order_id', $s->work_order_id)->where('id', '!=', $s->id)->sole();
+        $this->assertSame('draft', $new->status);
+        $this->assertSame('2026-12-14', $new->ship_date->toDateString());
+        $this->assertSame(['Call ahead', 'Dave', 'Site 1'], [$new->notes, $new->carrier, $new->destination]);
+        $this->assertEquals($s->jobs()->pluck('business_jobs.id'), $new->jobs()->pluck('business_jobs.id'));
+        $glass = $new->loads()->where('shipment_type_id', ShipmentType::where('name', 'Glass')->value('id'))->sole();
+        $this->assertSame('Crated', $glass->description);
+        $this->assertNull($glass->piece_count);   // counts belong to the trip they were counted on
+        // Every elevation rides on both: partial here, still to come on the new trip.
+        $this->assertSame([$elevation->id], $new->elevations()->pluck('fd_wo_elevations.id')->all());
+        $pivot = $s->elevations()->sole()->pivot;
+        $this->assertTrue((bool) $pivot->partial);
+        $this->assertStringContainsString('Glass left', $pivot->partial_note);
+        $this->assertStringContainsString($new->shipment_number, $pivot->partial_note);
+        $this->assertSame('pre_check_done', $s->fresh()->status);
+        // Right after the trip it came from.
+        $this->assertSame([$s->id, $new->id, $other->id], Shipment::whereDate('ship_date', '2026-12-14')->queueOrder()->pluck('id')->all());
+        $this->assertSame(['Trip 1 of 2', 'Trip 2 of 2'], array_values(app(\App\Services\Shipping\WorkOrderShipmentService::class)->tripLabels(collect([$s, $new]))));
+
+        // A second phone marking the same load doesn't add a third trip.
+        $again = $this->phoneSubmit('shipment_partial', $s->shipment_number, [], $u->id);
+        $this->artisan('fleet:sync-in')->assertSuccessful();
+        $this->assertSame('needs_review', \App\Models\FieldSyncLog::where('submission_uuid', $again)->value('status'));
+        $this->assertSame(2, Shipment::where('work_order_id', $s->work_order_id)->count());
+
+        // When the first trip ships, nothing more is carried over: the rest is already on trip 2.
+        $s->update(['status' => 'shipped']);
+        $this->assertSame(2, Shipment::where('work_order_id', $s->work_order_id)->count());
+    }
+
+    public function test_partial_loads_without_a_work_order_are_numbered_as_trips(): void
+    {
+        $u = $this->mobileUser('office_staff');
+        $s = $this->shipment('draft', ['Glass']);
+        $s->update(['ship_date' => '2026-12-15']);
+        $this->phoneSubmit('shipment_partial', $s->shipment_number, [], $u->id);
+        $this->artisan('fleet:sync-in')->assertSuccessful();
+        $second = Shipment::where('id', '!=', $s->id)->sole();
+        // The second card can be split again: still one group, numbered from the first.
+        $this->phoneSubmit('shipment_partial', $second->shipment_number, [], $u->id);
+        $this->artisan('fleet:sync-in')->assertSuccessful();
+        $third = Shipment::whereNotIn('id', [$s->id, $second->id])->sole();
+
+        $this->assertSame([$s->id, $s->id, $s->id], [$s->fresh()->trip_group_id, $second->fresh()->trip_group_id, $third->trip_group_id]);
+        $this->assertSame('Trip 2 of 3', $this->getJson("/api/v1/shipments/{$second->id}")->assertOk()->json('trip'));
+        $queue = collect($this->getJson('/api/v1/shipments/queue?from=2026-12-14')->assertOk()->json('shipments'))->pluck('trip', 'id');
+        $this->assertSame(['Trip 1 of 3', 'Trip 2 of 3', 'Trip 3 of 3'], [$queue[$s->id], $queue[$second->id], $queue[$third->id]]);
+
+        // A cancelled trip drops out of the count; an unrelated shipment has no trip label.
+        $third->update(['status' => 'cancelled']);
+        $other = $this->shipment('draft', ['Glass']);
+        $labels = app(\App\Services\Shipping\WorkOrderShipmentService::class)->tripLabels(collect([$s->fresh(), $other]));
+        $this->assertSame('Trip 1 of 2', $labels[$s->id]);
+        $this->assertArrayNotHasKey($other->id, $labels);
+    }
+
+    public function test_marking_a_load_partial_needs_access_and_an_open_shipment(): void
+    {
+        $viewer = $this->mobileUser('viewer');
+        $s = $this->shipment('draft', ['Glass']);
+        $denied = $this->phoneSubmit('shipment_partial', $s->shipment_number, [], $viewer->id);
+        $done = $this->shipment('delivered', ['Glass']);
+        $closed = $this->phoneSubmit('shipment_partial', $done->shipment_number, [], $this->mobileUser('office_staff')->id);
+        $this->artisan('fleet:sync-in')->assertSuccessful();
+        $this->assertSame('rejected', \App\Models\FieldSyncLog::where('submission_uuid', $denied)->value('status'));
+        $this->assertSame('needs_review', \App\Models\FieldSyncLog::where('submission_uuid', $closed)->value('status'));
+        $this->assertSame(2, Shipment::count());
+    }
+
+    public function test_elevations_not_complete_on_the_work_order_are_tagged_partial_when_the_load_leaves(): void
+    {
+        $this->as('admin');
+        $job = BusinessJob::create(['job_number' => '2002', 'job_name' => 'Annex', 'status' => 'active']);
+        $wo = \App\Models\FdWorkOrder::create(['business_job_id' => $job->id, 'release_number' => 1, 'release_code' => '1A']);
+        $s = Shipment::where('work_order_id', $wo->id)->sole();
+        $done = \App\Models\FdWoElevation::create(['work_order_id' => $wo->id, 'elevation_tag' => 'E1', 'quantity' => 1, 'date_completed' => '2026-12-01']);
+        $open = \App\Models\FdWoElevation::create(['work_order_id' => $wo->id, 'elevation_tag' => 'E2', 'quantity' => 1]);
+        $s->update(['status' => 'pre_check_done']);
+
+        $this->postJson("/api/v1/shipments/{$s->id}/ship")->assertOk();
+
+        $pivots = $s->elevations()->get()->keyBy('id');
+        $this->assertFalse((bool) $pivots[$done->id]->pivot->partial);
+        $this->assertTrue((bool) $pivots[$open->id]->pivot->partial);
+        $this->assertSame(\App\Services\Shipping\WorkOrderShipmentService::INCOMPLETE_NOTE, $pivots[$open->id]->pivot->partial_note);
+        $next = Shipment::where('work_order_id', $wo->id)->where('id', '!=', $s->id)->sole();
+        $this->assertSame('draft', $next->status);
+        $this->assertSame([$open->id], $next->elevations()->pluck('fd_wo_elevations.id')->all());
+
+        $this->assertSame(['WO 1A'], $this->getJson("/api/v1/shipments/{$s->id}")->assertOk()->json('work_orders'));
+        $detail = $this->getJson("/api/v1/shipments/{$s->id}")->assertOk()->json('elevations');
+        $row = collect($detail)->firstWhere('id', $open->id);
+        $this->assertFalse($row['complete']);
+        $this->assertSame([['id' => $next->id, 'number' => $next->shipment_number]], $row['continues_on']);
+    }
+
+    public function test_verifying_tags_the_ticked_incomplete_elevations_and_carries_them_to_a_new_card(): void
+    {
+        $this->as('admin');
+        $job = BusinessJob::create(['job_number' => '2003', 'job_name' => 'Annex', 'status' => 'active']);
+        $wo = \App\Models\FdWorkOrder::create(['business_job_id' => $job->id, 'release_number' => 1, 'release_code' => '1A']);
+        $s = Shipment::where('work_order_id', $wo->id)->sole();
+        $a = \App\Models\FdWoElevation::create(['work_order_id' => $wo->id, 'elevation_tag' => 'E1', 'quantity' => 1]);
+        $b = \App\Models\FdWoElevation::create(['work_order_id' => $wo->id, 'elevation_tag' => 'E2', 'quantity' => 1]);
+        // Shipped before tagging existed (no status change through the model hook), now waiting on the office.
+        DB::table('shipments')->where('id', $s->id)->update(['status' => 'awaiting_verification', 'shipped_at' => now()]);
+
+        $this->postJson("/api/v1/shipments/{$s->id}/verify", ['partial_elevation_ids' => [$a->id]])->assertOk();
+
+        $this->assertSame('delivered', $s->fresh()->status);
+        $pivots = $s->elevations()->get()->keyBy('id');
+        $this->assertTrue((bool) $pivots[$a->id]->pivot->partial);
+        $this->assertFalse((bool) $pivots[$b->id]->pivot->partial);   // unticked: it was fully delivered
+        $next = Shipment::where('work_order_id', $wo->id)->where('id', '!=', $s->id)->sole();
+        $this->assertSame([$a->id], $next->elevations()->pluck('fd_wo_elevations.id')->all());
     }
 
     private function fieldSubmit(Shipment $s, array $items, array $extra = [], ?string $uuid = null): string
@@ -526,7 +663,7 @@ class ShipmentInspectionTest extends TestCase
         DB::connection('fieldsync')->table('fa_submissions')->insert([
             'submission_uuid' => $uuid, 'kind' => 'shipment_inspection', 'asset_number' => $extra['number'] ?? $s->shipment_number,
             'submitted_by' => 'Crew Lead', 'submitted_at' => now()->toDateTimeString(),
-            'payload' => json_encode(['notes' => 'on site', 'items' => $items]),
+            'payload' => json_encode(['notes' => 'on site', 'items' => $items] + array_intersect_key($extra, ['ticket_photos' => 1, 'signature_photo' => 1, 'signed_by' => 1])),
         ]);
 
         return $uuid;
@@ -559,6 +696,76 @@ class ShipmentInspectionTest extends TestCase
         $this->assertSame('Crew Lead', $insp->submitted_by_external);
         $this->assertSame(1, $insp->photos()->whereNotNull('item_id')->count());
         $this->assertSame(0, DB::connection('fieldsync')->table('fa_photos')->count());
+    }
+
+    public function test_signed_ticket_photos_from_the_post_trip_are_filed_as_ticket_documents(): void
+    {
+        Storage::fake('local');
+        $s = $this->shipment('shipped');
+        $items = $this->postItems($s);
+        $items[0]['photos'] = [0, 1];
+        // Load photos 0 and 1, then the ticket at 2.
+        $uuid = $this->fieldSubmit($s, $items, ['ticket_photos' => [2]]);
+        foreach (['a.png', 'b.png', 'ticket.png'] as $name) {
+            DB::connection('fieldsync')->table('fa_photos')->insert(['submission_uuid' => $uuid, 'filename' => $name, 'data_b64' => self::PNG]);
+        }
+
+        $this->artisan('fleet:sync-in')->assertSuccessful();
+
+        $this->assertSame('ingested', FieldSyncLog::where('submission_uuid', $uuid)->value('status'));
+        $insp = $s->inspections()->where('phase', 'post')->first();
+        $this->assertSame(2, $insp->photos()->count(), 'the ticket is not an inspection photo');
+        $this->assertSame(2, $insp->photos()->whereNotNull('item_id')->count(), 'the answer keeps both load photos');
+        $doc = $s->documents()->sole();
+        $this->assertSame('signed_ticket', $doc->kind);
+        Storage::disk('local')->assertExists($doc->file_path);
+    }
+
+    public function test_the_receivers_signature_from_the_post_trip_is_kept_on_the_inspection(): void
+    {
+        Storage::fake('local');
+        $s = $this->shipment('shipped');
+        $items = $this->postItems($s);
+        $items[0]['photos'] = [0];
+        // Load photo 0, ticket at 1, signature at 2.
+        $uuid = $this->fieldSubmit($s, $items, ['ticket_photos' => [1], 'signature_photo' => 2, 'signed_by' => 'Pat Doe']);
+        foreach (['a.png', 'ticket.png', 'signature.png'] as $name) {
+            DB::connection('fieldsync')->table('fa_photos')->insert(['submission_uuid' => $uuid, 'filename' => $name, 'data_b64' => self::PNG]);
+        }
+
+        $this->artisan('fleet:sync-in')->assertSuccessful();
+
+        $this->assertSame('ingested', FieldSyncLog::where('submission_uuid', $uuid)->value('status'));
+        $insp = $s->inspections()->where('phase', 'post')->first();
+        $this->assertSame('Pat Doe', $insp->signed_by_name);
+        Storage::disk('local')->assertExists($insp->signature_path);
+        $this->assertSame(1, $insp->photos()->count(), 'the signature is not an inspection photo');
+        $this->assertSame(1, $s->documents()->count(), 'nor a ticket document');
+
+        $this->as('admin');
+        $this->get("/api/v1/shipments/{$s->id}/inspections/{$insp->id}/signature")->assertOk();
+        $this->getJson("/api/v1/shipments/{$s->id}")->assertJsonPath('inspections.0.has_signature', true)
+            ->assertJsonPath('inspections.0.signed_by_name', 'Pat Doe')->assertJsonMissingPath('inspections.0.signature_path');
+    }
+
+    public function test_office_delivery_can_carry_the_receivers_signature_which_needs_a_name(): void
+    {
+        Storage::fake('local');
+        $this->as('admin');
+        $s = $this->shipment('shipped');
+        $answers = json_encode($this->passAll($s, 'post'));
+        $sig = fn () => UploadedFile::fake()->createWithContent('signature.png', base64_decode(self::PNG));
+
+        $this->post("/api/v1/shipments/{$s->id}/post-inspection", ['answers' => $answers, 'signature' => $sig()],
+            ['Accept' => 'application/json'])->assertStatus(422)->assertJsonValidationErrors('signed_by');
+
+        $this->post("/api/v1/shipments/{$s->id}/post-inspection", ['answers' => $answers, 'signature' => $sig(), 'signed_by' => ' Sam Lee '],
+            ['Accept' => 'application/json'])->assertCreated();
+
+        $insp = $s->inspections()->where('phase', 'post')->sole();
+        $this->assertSame('Sam Lee', $insp->signed_by_name);
+        Storage::disk('local')->assertExists($insp->signature_path);
+        $this->assertSame(0, $insp->photos()->count());
     }
 
     public function test_office_can_record_a_delivery_with_photos_and_it_marks_delivered(): void
@@ -670,6 +877,18 @@ class ShipmentInspectionTest extends TestCase
         $numbers = collect($res->json('shipments'))->pluck('shipment_number');
         $this->assertEqualsCanonicalizing([$in->shipment_number, $late->shipment_number, $none->shipment_number], $numbers->all());
         $this->assertFalse(collect($res->json('shipments'))->firstWhere('shipment_number', $in->shipment_number)['jobs'] === []);
+    }
+
+    public function test_queue_and_shipment_carry_the_drop_off_name_for_cards_without_a_job(): void
+    {
+        $this->as('admin');
+        $s = Shipment::create(['shipment_number' => Shipment::nextNumber(), 'status' => 'draft', 'dropoff_location_id' => $this->places()['dropoff_location_id']]);
+
+        $row = collect($this->getJson('/api/v1/shipments/queue?from='.now()->startOfWeek()->toDateString())->assertOk()->json('shipments'))
+            ->firstWhere('id', $s->id);
+        $this->assertSame([], $row['jobs']);
+        $this->assertSame('Vos - Lansing', $row['dropoff_name']);
+        $this->assertSame('Vos - Lansing', $this->getJson("/api/v1/shipments/{$s->id}")->assertOk()->json('dropoff_location.name'));
     }
 
     public function test_dragging_reschedules_only_shipments_that_have_not_left(): void
@@ -794,6 +1013,28 @@ class ShipmentInspectionTest extends TestCase
         $this->assertSame(1, $res->json('summary.in_transit'));
 
         $this->get('/api/v1/reports/export?type=shipping_summary')->assertOk();
+        $this->get('/api/v1/reports/shipping-summary/pdf')->assertOk();
+    }
+
+    public function test_shipping_summary_lists_newest_first_and_counts_pickups_by_others_on_their_own(): void
+    {
+        $this->as('admin');
+        $older = $this->shipment('delivered');
+        $older->update(['ship_date' => now()->subDays(5)->toDateString()]);
+        $newer = $this->shipment('shipped');
+        $newer->update(['ship_date' => now()->toDateString()]);
+        $pickup = $this->shipment('picked_up');
+        $pickup->update(['ship_date' => now()->subDays(2)->toDateString(), 'pickup_by_others' => true, 'picked_up_by' => 'Acme Glazing']);
+
+        $res = $this->getJson('/api/v1/reports/shipping-summary')->assertOk();
+        $this->assertSame([$newer->shipment_number, $pickup->shipment_number, $older->shipment_number],
+            collect($res->json('shipments'))->pluck('shipment_number')->all());
+        $this->assertSame(1, $res->json('summary.picked_up'));
+        $this->assertSame(1, $res->json('summary.delivered'), 'a pickup by others is not counted as delivered');
+        $this->assertSame('Acme Glazing', $res->json('shipments.1.picked_up_by'));
+
+        $only = $this->getJson('/api/v1/reports/shipping-summary?status=picked_up')->assertOk();
+        $this->assertSame([$pickup->shipment_number], collect($only->json('shipments'))->pluck('shipment_number')->all());
         $this->get('/api/v1/reports/shipping-summary/pdf')->assertOk();
     }
 

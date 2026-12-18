@@ -343,6 +343,9 @@ class ConfiguratorHwlibAdminController extends Controller
     public function storeItem(Request $request)
     {
         $data = $this->validateOrFail($request, $this->itemRules());
+        if (array_key_exists('manufacturer', $data)) {
+            $data['manufacturer'] = ConfiguratorHwlibItem::canonicalManufacturer($data['manufacturer']);
+        }
         $item = ConfiguratorHwlibItem::create($data);
         $item->load('category', 'values.variable', 'backers.backer', 'functions');
 
@@ -353,6 +356,9 @@ class ConfiguratorHwlibAdminController extends Controller
     {
         $item = ConfiguratorHwlibItem::findOrFail($id);
         $data = $this->validateOrFail($request, $this->itemRules($id));
+        if (array_key_exists('manufacturer', $data)) {
+            $data['manufacturer'] = ConfiguratorHwlibItem::canonicalManufacturer($data['manufacturer'], $item->id);
+        }
         $item->update($data);
         $item->load('category', 'values.variable', 'backers.backer', 'functions');
 
@@ -475,6 +481,8 @@ class ConfiguratorHwlibAdminController extends Controller
                 function ($attribute, $value, $fail) use ($ignoreId) {
                     if ($ignoreId && $value == $ignoreId) {
                         $fail('An item cannot be its own default strike item.');
+                    } elseif ($value && ConfiguratorHwlibItem::with('category')->find($value)?->category?->name !== 'Strike') {
+                        $fail('The default strike item must be in the Strike category.');
                     }
                 },
             ],
@@ -551,6 +559,7 @@ class ConfiguratorHwlibAdminController extends Controller
             'backers.*.description' => 'nullable|string|max:255',
             'backers.*.qty' => 'required|numeric',
             'backers.*.notes' => 'nullable|string',
+            'backers.*.hand' => 'nullable|in:'.implode(',', array_keys(BackerSelection::HANDS)),
         ]);
 
         DB::transaction(function () use ($item, $data) {
@@ -564,6 +573,7 @@ class ConfiguratorHwlibAdminController extends Controller
                 'description' => $row['description'] ?? null,
                 'qty' => $row['qty'],
                 'notes' => $row['notes'] ?? null,
+                'hand' => $row['hand'] ?? null,
                 'sort_order' => $i,
             ], array_values($data['backers']), array_keys(array_values($data['backers']))));
         });
@@ -739,6 +749,57 @@ class ConfiguratorHwlibAdminController extends Controller
         ConfiguratorHwlibSet::findOrFail($id)->delete();
 
         return response()->json(['message' => 'Set deleted']);
+    }
+
+    /**
+     * Copy a set within its job: name, notes, pair flag and every item row with its prep values and
+     * functions. The copy is not applied to any openings. Without a name it becomes "<name> (copy)",
+     * then "(copy 2)", ... so it never collides with another set in the job.
+     */
+    public function duplicateSet(Request $request, $id)
+    {
+        $source = ConfiguratorHwlibSet::with('setItems.values', 'setItems.functions')->findOrFail($id);
+        $data = $this->validateOrFail($request, ['name' => 'nullable|string|max:255']);
+
+        $name = trim($data['name'] ?? '');
+        if ($name === '') {
+            $taken = ConfiguratorHwlibSet::where('business_job_id', $source->business_job_id)->pluck('name')->all();
+            $name = "{$source->name} (copy)";
+            for ($n = 2; in_array($name, $taken, true); $n++) {
+                $name = "{$source->name} (copy {$n})";
+            }
+        }
+
+        $copy = DB::transaction(function () use ($source, $name) {
+            $copy = ConfiguratorHwlibSet::create([
+                'business_job_id' => $source->business_job_id,
+                'name' => $name,
+                'notes' => $source->notes,
+                'is_pair' => $source->is_pair,
+            ]);
+            foreach ($source->setItems as $row) {
+                $setItem = ConfiguratorHwlibSetItem::create([
+                    'set_id' => $copy->id,
+                    'item_id' => $row->item_id,
+                    'quantity' => $row->quantity,
+                    'series' => $row->series,
+                    'leaf' => $row->leaf,
+                    'notes' => $row->notes,
+                ]);
+                foreach ($row->values as $value) {
+                    ConfiguratorHwlibSetItemValue::create([
+                        'set_item_id' => $setItem->id,
+                        'variable_id' => $value->variable_id,
+                        'value_text' => $value->value_text,
+                    ]);
+                }
+                $setItem->functions()->sync($row->functions->pluck('id')->all());
+            }
+
+            return $copy;
+        });
+
+        return response()->json(['set' => $copy], 201);
     }
 
     private function setRules(): array

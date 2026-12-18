@@ -241,7 +241,7 @@ function openInstallToolModal(machineId = null, tool = null) {
   }
 
   // Set default date to today
-  document.getElementById('installToolDate').valueAsDate = new Date();
+  document.getElementById('installToolDate').value = todayYmd();   // local today (valueAsDate uses UTC)
 
   showModal(modal);
 }
@@ -522,13 +522,6 @@ function formatNumber(num) {
 }
 
 // Helper function to escape HTML
-function escapeHtml(text) {
-  if (!text) return '';
-  const div = document.createElement('div');
-  div.textContent = text;
-  return div.innerHTML;
-}
-
 // Initialize tooling when tab is activated
 document.addEventListener('DOMContentLoaded', function() {
   // Listen for tab shown event

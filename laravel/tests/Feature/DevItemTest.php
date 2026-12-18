@@ -56,4 +56,37 @@ class DevItemTest extends TestCase
         $this->assertStringContainsString('Dark logo', $md);
         $this->assertStringNotContainsString('Crash on save', $md);
     }
+
+    public function test_pictures_can_be_attached_viewed_and_removed(): void
+    {
+        \Illuminate\Support\Facades\Storage::fake('local');
+        $disk = \Illuminate\Support\Facades\Storage::disk('local');
+        $item = DevItem::create(['type' => 'bug', 'title' => 'x']);
+        $url = "/api/v1/dev-items/{$item->id}/images";
+        $png = fn (string $name) => \Illuminate\Http\UploadedFile::fake()->image($name, 20, 10);
+
+        $this->actAs('manager');
+        $this->post($url, ['images' => [$png('a.png')]], ['Accept' => 'application/json'])->assertForbidden();
+
+        $this->actAs('admin');
+        $this->post($url, ['images' => [$png('a.png'), \Illuminate\Http\UploadedFile::fake()->createWithContent('evil.png', '<script>')]], ['Accept' => 'application/json'])->assertStatus(422);
+        $this->assertSame(0, $item->images()->count(), 'a bad file stores nothing');
+
+        $images = $this->post($url, ['images' => [$png('a.png'), $png('b.png')]], ['Accept' => 'application/json'])->assertCreated()
+            ->assertJsonMissingPath('images.0.file_path')->json('images');
+        $this->assertCount(2, $images);
+        $this->get("{$url}/{$images[0]['id']}")->assertOk()->assertHeader('Content-Type', 'image/png');
+        $this->getJson('/api/v1/dev-items')->assertJsonCount(2, 'data.0.images');
+        $this->assertStringContainsString("/images/{$images[1]['id']} (b.png)", $this->get('/api/v1/dev-items/export')->getContent());
+        $this->post($url, ['images' => array_map(fn ($i) => $png("{$i}.png"), range(1, 9))], ['Accept' => 'application/json'])->assertStatus(422);
+
+        // Only through its own item.
+        $other = DevItem::create(['type' => 'bug', 'title' => 'y']);
+        $this->getJson("/api/v1/dev-items/{$other->id}/images/{$images[0]['id']}")->assertNotFound();
+
+        $this->deleteJson("{$url}/{$images[0]['id']}")->assertOk()->assertJsonCount(1, 'images');
+        $this->assertCount(1, $disk->allFiles('dev_items'));
+        $this->deleteJson("/api/v1/dev-items/{$item->id}")->assertOk();
+        $this->assertCount(0, $disk->allFiles('dev_items'));
+    }
 }

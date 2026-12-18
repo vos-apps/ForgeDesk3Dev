@@ -17,7 +17,7 @@ class CompanyCalendarTest extends TestCase
     {
         parent::setUp();
         if ($this->name() !== 'test_standard_holidays_are_seeded_with_weekend_ones_observed_on_a_weekday') {
-            CompanyCalendarEvent::query()->delete(); // drop the seeded holidays
+            CompanyCalendarEvent::query()->forceDelete(); // drop the seeded holidays (events soft-delete now)
         }
     }
 

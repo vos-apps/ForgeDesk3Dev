@@ -18,13 +18,15 @@
 <body>
 @php
     $res = fn ($r) => ['pass' => ['Pass', 'pass'], 'pass_with_issues' => ['Issues', 'warn'], 'fail' => ['Fail', 'fail']][$r] ?? ['—', ''];
+    $statusLabel = fn ($r) => ['picked_up' => 'Picked up by others', 'pre_check_done' => 'Ready', 'shipped' => 'In transit', 'delivered_issues' => 'Delivered – issues'][$r['status']]
+        ?? ucwords(str_replace('_', ' ', $r['status']));
 @endphp
 <div class="header">
     <h1>SHIPPING SUMMARY</h1>
     <h2>Ship dates {{ $from }} to {{ $to }} · Generated {{ now()->format('F d, Y H:i') }}</h2>
 </div>
 <table class="stats"><tr>
-    @foreach ([['SHIPMENTS', $summary['total']], ['IN TRANSIT', $summary['in_transit']], ['DELIVERED', $summary['delivered']], ['DELIVERED WITH ISSUES', $summary['delivered_issues']], ['FAILED PRE-CHECK', $summary['pre_failed']], ['CANCELLED', $summary['cancelled']]] as [$l, $v])
+    @foreach ([['SHIPMENTS', $summary['total']], ['IN TRANSIT', $summary['in_transit']], ['DELIVERED', $summary['delivered']], ['DELIVERED WITH ISSUES', $summary['delivered_issues']], ['PICKED UP BY OTHERS', $summary['picked_up']], ['FAILED PRE-CHECK', $summary['pre_failed']], ['CANCELLED', $summary['cancelled']]] as [$l, $v])
         <td><div class="l">{{ $l }}</div><div class="v">{{ $v }}</div></td>
     @endforeach
 </tr></table>
@@ -32,10 +34,10 @@
     <thead><tr><th>Shipment</th><th>Ship date</th><th>Job(s)</th><th>Destination</th><th>Loads</th><th>Status</th><th>Pre-check</th><th>Delivery check</th><th>Delivery issues</th></tr></thead>
     <tbody>
     @forelse ($shipments as $r)
-        @php [$pl, $pc] = $res($r['pre_result']); [$dl, $dc] = $res($r['post_result']); @endphp
+        @php [$pl, $pc] = $r['pickup_by_others'] ? ['Not needed', ''] : $res($r['pre_result']); [$dl, $dc] = $r['pickup_by_others'] ? ['Not needed', ''] : $res($r['post_result']); @endphp
         <tr>
             <td><b>{{ $r['shipment_number'] }}</b></td><td>{{ $r['ship_date'] }}</td><td>{{ $r['jobs'] }}</td><td>{{ $r['destination'] }}</td><td>{{ $r['loads'] }}</td>
-            <td>{{ ucwords(str_replace('_', ' ', $r['status'])) }}</td><td class="{{ $pc }}">{{ $pl }}</td><td class="{{ $dc }}">{{ $dl }}</td><td>{{ $r['delivery_issues'] }}</td>
+            <td>{{ $statusLabel($r) }}@if ($r['status'] === 'picked_up' && $r['picked_up_by'])<br><span style="color:#666">{{ $r['picked_up_by'] }}</span>@endif</td><td class="{{ $pc }}">{{ $pl }}</td><td class="{{ $dc }}">{{ $dl }}</td><td>{{ $r['delivery_issues'] }}</td>
         </tr>
     @empty
         <tr><td colspan="9" style="text-align:center;color:#888;padding:14px">No shipments in this range.</td></tr>

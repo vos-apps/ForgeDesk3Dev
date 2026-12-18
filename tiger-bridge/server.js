@@ -202,7 +202,8 @@ function serialLog(direction, text) {
 
 // --- TigerStop serial connection ------------------------------------------
 // Protocol: plain ASCII, \r terminated. "MG<inches>\r" moves the stop.
-// The amp replies "MGS ..." (move started) then "MGF" (move finished).
+// The amp replies "MGS <target>" (move started), position reports every ~0.3 s
+// while moving, then "MGF <target>" (move finished). See "moving the stop".
 // Requires TigerSET enabled on the amp (firmware v5.60+).
 
 function connectSerial() {
@@ -230,6 +231,7 @@ function connectSerial() {
 
   parser = port.pipe(new ReadlineParser({ delimiter: '\r' }));
   parser.on('data', (line) => serialLog('RX', line));
+  parser.on('data', noteStray);
 
   port.on('close', () => {
     portReady = false;
@@ -249,44 +251,23 @@ if (require.main === module) {
 // on its own line, then sends the value ("78.000"); a bad index comes back as
 // "X EC=3 BAD INDEX".
 function queryData(index) {
-  return enqueueSerial(() => new Promise((resolve, reject) => {
-    if (!portReady) {
-      return reject(new Error('serial port not connected'));
-    }
-
-    const timeout = setTimeout(() => {
-      cleanup();
-      reject(new Error(`timed out waiting for TigerStop reply to D${index}`));
-    }, 3000);
-
-    function onLine(line) {
-      const trimmed = line.trim();
-
-      if (trimmed.startsWith('X ')) {
-        cleanup();
-        reject(new Error(`TigerStop reported an error: ${trimmed}`));
-      } else if (/^-?\d+(\.\d+)?$/.test(trimmed)) {
-        cleanup();
-        resolve(parseFloat(trimmed));
+  return enqueueSerial(async () => {
+    if (!portReady) throw new Error('serial port not connected');
+    const reader = openReader();
+    try {
+      await writeCommand(`D${index}\r`);
+      const deadline = Date.now() + 3000;
+      for (;;) {
+        const msg = await reader.next(deadline - Date.now());
+        if (!msg) throw new Error(`timed out waiting for TigerStop reply to D${index}`);
+        if (msg.kind === 'error') throw new Error(`TigerStop reported an error: ${msg.line}`);
+        if (msg.kind === 'number') return msg.value;
+        // anything else (the "d10" echo) is ignored
       }
-      // anything else (the "d10" echo) is ignored
+    } finally {
+      reader.close();
     }
-
-    function cleanup() {
-      clearTimeout(timeout);
-      parser.off('data', onLine);
-    }
-
-    parser.on('data', onLine);
-
-    serialLog('TX', `D${index}\r`);
-    port.write(`D${index}\r`, (err) => {
-      if (err) {
-        cleanup();
-        reject(err);
-      }
-    });
-  }));
+  });
 }
 
 async function readLimits() {
@@ -317,198 +298,445 @@ function rangeError(inches) {
   return null;
 }
 
+// --- moving the stop ---------------------------------------------------------
+//
+// What logs/serial.log (Nov 20 - Dec 11 2026) showed: the amp regularly loses
+// characters from the commands sent to it ("MG32.438" acked as 32.8, "MG12.250"
+// as 12, "X EC=2 BAD ARG" replies), sometimes including the closing "\r". Then
+// half a command sits in the amp's input buffer until the next bytes finish it
+// ("MG22.31" + "P\r" -> a move to 22.31, seventeen seconds late). On Dec 10 that
+// late move was already running when the bridge read the stop as standing still
+// and sent another MG mid-move, and the stop ran into the end of its travel.
+//
+// So every exchange with the amp now follows these rules:
+//  - commands are written one character at a time, CHAR_DELAY_MS apart, so the
+//    amp's input buffer can keep up;
+//  - no MG is sent until two P readings STILL_GAP_MS apart agree (the stop is
+//    standing still), and a stop that turns out to be moving is stopped (MS);
+//  - a wrong MGS echo stops the move immediately (MS) instead of waiting for MGF;
+//  - no MGS at all means a half command may be buffered: a lone "\r" ends it
+//    while the bridge watches, and whatever it starts is checked the same way;
+//  - position reports during a move that run past the target (or out of the
+//    travel limits) stop it, and so does a move with no MGF in time;
+//  - MGS, MGF or position reports nobody asked for are logged as STRAY.
+// A move that went wrong only because the command was garbled (BAD ARG, wrong
+// or missing echo) is tried again, from a standstill, up to MOVE_ATTEMPTS times.
+
 // Max allowed difference (inches) between requested and amp-acked target.
 const TARGET_TOLERANCE = 0.002;
 
 // Max allowed difference (inches) between the stop's measured position (P) and
-// the requested one — for deciding a move isn't needed, and for confirming one
-// landed. Looser than TARGET_TOLERANCE (a command-text check) since this is a
-// physical reading.
+// the requested one - for deciding a move isn't needed, and for confirming one
+// landed. Also how far apart two readings may be for the stop to count as
+// standing still. Looser than TARGET_TOLERANCE (a command-text check) since this
+// is a physical reading.
 const POSITION_TOLERANCE = envNumber(process.env.POSITION_TOLERANCE) ?? 0.005;
 const POSITION_TIMEOUT_MS = envNumber(process.env.POSITION_TIMEOUT_MS) ?? 2000;
+
+// Pause between characters of a command. 0 writes the whole command at once.
+const CHAR_DELAY_MS = envNumber(process.env.CHAR_DELAY_MS) ?? 3;
+// The amp acks MG with "MGS <target>" within ~10 ms when it got the command whole.
+const MGS_TIMEOUT_MS = envNumber(process.env.MGS_TIMEOUT_MS) ?? 1000;
+// Longest a move may take from MGS to MGF before the bridge stops it.
+const MOVE_TIMEOUT_MS = envNumber(process.env.MOVE_TIMEOUT_MS) ?? 15000;
+// Gap between the two P readings that must agree before a move.
+const STILL_GAP_MS = envNumber(process.env.STILL_GAP_MS) ?? 150;
+const STILL_TRIES = 20;
+// How long to wait for the amp's MSS ack to a stop (MS) before sending it again.
+const STOP_TIMEOUT_MS = envNumber(process.env.STOP_TIMEOUT_MS) ?? 500;
+// How far (inches) a position report may go past the target before it's a runaway.
+const OVERRUN_TOLERANCE = envNumber(process.env.OVERRUN_TOLERANCE) ?? 0.25;
+const MOVE_ATTEMPTS = 3;
 
 // Last position the mock "stop" was sent to (null until the first mock move).
 let mockPosition = null;
 
-// "P\r" returns the stop's current position ("29.500"); the amp echoes the
-// command first, which the numeric match skips. Must run inside the serial
-// queue (it shares the line stream with moves).
-function readPositionNow() {
-  return new Promise((resolve, reject) => {
-    if (!portReady) {
-      return reject(new Error('serial port not connected'));
+// Last line that arrived while no exchange was waiting for one, if it was a
+// sign of movement (MGS, MGF or a position report). Reported in /status.
+let lastStray = null;
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+// One line from the amp, sorted by what it means. The amp starts each reply
+// with "\n" and ends it with "\r" (the parser's delimiter), so lines arrive as
+// "\n25.313"; a reboot sends NUL bytes and a banner.
+function classifyLine(raw) {
+  const line = String(raw).replace(/\u0000/g, '').trim();
+  let m;
+  if (!line) return { kind: 'blank', line };
+  if (/^MGS/.test(line)) {
+    m = line.match(/^MGS\s*(-?\d+(?:\.\d+)?)/);
+    return { kind: 'mgs', value: m ? parseFloat(m[1]) : null, line };
+  }
+  if (/^MGF/.test(line)) {
+    m = line.match(/^MGF\s*(-?\d+(?:\.\d+)?)/);
+    return { kind: 'mgf', value: m ? parseFloat(m[1]) : null, line };
+  }
+  if (/^MSS/.test(line)) return { kind: 'mss', line };
+  if (/^X\s/.test(line)) {
+    m = line.match(/EC=(\d+)/);
+    return { kind: 'error', code: m ? Number(m[1]) : null, line };
+  }
+  if (/^-?\d+(\.\d+)?$/.test(line)) return { kind: 'number', value: parseFloat(line), line };
+  // command echoes ("d10"), the reboot banner, "ShutDown coming" ...
+  return { kind: 'other', line };
+}
+
+const isMotion = (msg) => msg.kind === 'mgs' || msg.kind === 'mgf' || msg.kind === 'number';
+
+// Exchanges run one at a time (the serial queue), each with a reader that
+// buffers what the amp says until the exchange asks for it.
+let readersOpen = 0;
+
+function openReader() {
+  const buffered = [];
+  let waiter = null;
+
+  const onData = (raw) => {
+    const msg = classifyLine(raw);
+    if (msg.kind === 'blank' || msg.kind === 'other') return;
+    if (waiter) {
+      const w = waiter;
+      waiter = null;
+      clearTimeout(w.timer);
+      w.resolve(msg);
+    } else {
+      buffered.push(msg);
     }
+  };
 
-    if (MOCK_SERIAL) {
-      return mockPosition === null ? reject(new Error('mock position unknown')) : resolve(mockPosition);
-    }
+  parser.on('data', onData);
+  readersOpen++;
 
-    const timeout = setTimeout(() => {
-      cleanup();
-      reject(new Error('timed out waiting for TigerStop reply to P'));
-    }, POSITION_TIMEOUT_MS);
-
-    function onLine(line) {
-      const trimmed = line.trim();
-
-      if (trimmed.startsWith('X ')) {
-        cleanup();
-        reject(new Error(`TigerStop reported an error: ${trimmed}`));
-      } else if (/^-?\d+(\.\d+)?$/.test(trimmed)) {
-        cleanup();
-        resolve(parseFloat(trimmed));
+  return {
+    // next line, or null after ms with nothing
+    next(ms) {
+      if (buffered.length) return Promise.resolve(buffered.shift());
+      return new Promise((resolve) => {
+        const timer = setTimeout(() => {
+          waiter = null;
+          resolve(null);
+        }, Math.max(0, ms));
+        waiter = { resolve, timer };
+      });
+    },
+    // everything that has arrived and not been read yet
+    drain() {
+      return buffered.splice(0);
+    },
+    close() {
+      parser.off('data', onData);
+      readersOpen--;
+      if (waiter) {
+        clearTimeout(waiter.timer);
+        waiter.resolve(null);
+        waiter = null;
       }
-    }
+    },
+  };
+}
 
-    function cleanup() {
-      clearTimeout(timeout);
-      parser.off('data', onLine);
-    }
+// Lines that arrive with no exchange open: anything that says the stop is
+// moving gets its own log entry, so a move nobody asked for is easy to find.
+function noteStray(raw) {
+  if (readersOpen > 0) return;
+  const msg = classifyLine(raw);
+  if (!isMotion(msg)) return;
+  lastStray = { line: msg.line, at: new Date().toISOString() };
+  console.warn(`[tiger-bridge] unrequested reply from TigerStop: ${msg.line}`);
+  serialLog('STRAY', msg.line);
+}
 
-    parser.on('data', onLine);
-
-    serialLog('TX', 'P\r');
-    port.write('P\r', (err) => {
-      if (err) {
-        cleanup();
-        reject(err);
+function writeChunk(chunk) {
+  return new Promise((resolve, reject) => {
+    port.write(chunk, (err) => {
+      if (err) return reject(err);
+      // wait until it has actually left the PC, so the pause is between
+      // characters on the wire and not just between buffer writes
+      if (typeof port.drain === 'function') {
+        port.drain((e) => (e ? reject(e) : resolve()));
+      } else {
+        resolve();
       }
     });
   });
 }
 
-// Query first, move only if needed:
-//  1. Read where the stop actually is (P). Already at the target (e.g. the
-//     next piece is the same length) -> no MG is sent at all, so there is no
-//     command to corrupt and no wait.
-//  2. Otherwise MG, checked against the amp's "MGS <target>" echo. A wrong or
-//     missing echo means the amp may not have received the command intact (it
-//     acks whatever it parsed, so a dropped character shows up there); one retry
-//     re-sends the full command inside the same queue slot.
-//  3. After MGF, read P again and require the stop to be at the target — the
-//     echo only proves the amp understood us, this proves it got there.
-// Failing any of these fails the move and the operator is told not to cut. If P
-// itself can't be read, the move falls back to the echo check alone.
-// Resolves { skipped, ampTarget, position } — position is the measured P (null
-// when it couldn't be read) and is what /status reports as lastPosition.
-function sendMove(inches) {
-  return enqueueSerial(async () => {
-    const target = Number(inches);
-
-    let before = null;
-    try {
-      before = await readPositionNow();
-    } catch (e) {
-      console.warn(`[tiger-bridge] could not read position before move: ${e.message}`);
-    }
-
-    if (before !== null && Math.abs(before - target) <= POSITION_TOLERANCE) {
-      console.log(`[tiger-bridge] already at ${before}" (wanted ${target.toFixed(3)}") - move skipped`);
-      serialLog('SKIP', `already at ${before}, wanted ${target.toFixed(3)}`);
-      return { started: false, finished: true, skipped: true, raw: 'P', ampTarget: before, position: before };
-    }
-
-    let result;
-    try {
-      result = await sendMoveNow(inches);
-    } catch (e) {
-      if (!e.retryable) throw e;
-      console.warn(`[tiger-bridge] ${e.message} — retrying once`);
-      serialLog('RETRY', e.message);
-      result = await sendMoveNow(inches);
-    }
-
-    let position = null;
-    try {
-      position = await readPositionNow();
-    } catch (e) {
-      console.warn(`[tiger-bridge] could not read position after move: ${e.message}`);
-    }
-
-    if (position !== null && Math.abs(position - target) > POSITION_TOLERANCE) {
-      console.error(`[tiger-bridge] position mismatch after move: wanted ${target.toFixed(3)}, stop reads ${position}`);
-      throw new Error(`TigerStop reads ${position}" instead of ${target.toFixed(3)}" after the move - do not cut`);
-    }
-
-    return { ...result, skipped: false, position };
-  });
+async function writeCommand(cmd) {
+  if (!portReady) throw new Error('serial port not connected');
+  serialLog('TX', cmd);
+  if (CHAR_DELAY_MS <= 0) return writeChunk(cmd);
+  const chars = [...cmd];
+  for (let i = 0; i < chars.length; i++) {
+    await writeChunk(chars[i]);
+    if (i < chars.length - 1) await sleep(CHAR_DELAY_MS);
+  }
 }
 
-function unverifiedError(message) {
+function moveError(message, { retryable = false, position = null, motion = false } = {}) {
   const err = new Error(message);
-  err.retryable = true;
+  err.retryable = retryable;
+  err.position = position;
+  err.motion = motion;
   return err;
 }
 
-function sendMoveNow(inches) {
-  return new Promise((resolve, reject) => {
-    if (!portReady) {
-      return reject(new Error('serial port not connected'));
+const fmt = (n) => Number(n).toFixed(3);
+
+// "P\r" returns the stop's current position ("29.500"). While the stop moves
+// the amp also sends position reports on its own every ~0.3 s. Unless
+// allowMotion is set, any MGS/MGF/report that comes before the answer means the
+// stop is moving and throws a motion error. One missing answer gets a lone "\r"
+// (in case the "\r" of the P was lost) before giving up.
+async function readPosition(reader, { allowMotion = false } = {}) {
+  for (const msg of reader.drain()) {
+    if (!allowMotion && isMotion(msg)) {
+      throw moveError(`TigerStop sent "${msg.line}" without being asked`, { motion: true });
     }
+  }
 
-    const cmd = `MG${Number(inches).toFixed(3)}\r`;
+  await writeCommand('P\r');
+  let flushed = false;
+  let deadline = Date.now() + POSITION_TIMEOUT_MS;
 
-    if (MOCK_SERIAL) {
-      console.log(`[tiger-bridge] MOCK_SERIAL: would send ${JSON.stringify(cmd)}`);
-      // simulate the amp actually taking a second to move instead of an
-      // instant resolve, so callers (CutFlow's UI, position display) see
-      // roughly realistic timing rather than an immediate ack.
-      setTimeout(() => {
-        console.log(`[tiger-bridge] MOCK_SERIAL: move complete, stop at ${Number(inches).toFixed(3)}"`);
-        mockPosition = Number(Number(inches).toFixed(3));
-        resolve({ started: true, finished: true, raw: 'MGF (mocked)', ampTarget: Number(Number(inches).toFixed(3)) });
-      }, 1000);
-      return;
+  for (;;) {
+    const msg = await reader.next(deadline - Date.now());
+    if (!msg) {
+      if (flushed) throw moveError('TigerStop did not answer a position check (P)');
+      flushed = true;
+      serialLog('FLUSH', 'no answer to P');
+      await writeCommand('\r');
+      deadline = Date.now() + POSITION_TIMEOUT_MS;
+      continue;
     }
+    if (msg.kind === 'number') return msg.value;
+    if (msg.kind === 'error') throw moveError(`TigerStop reported an error: ${msg.line}`);
+    if ((msg.kind === 'mgs' || msg.kind === 'mgf') && !allowMotion) {
+      throw moveError(`TigerStop sent "${msg.line}" without being asked`, { motion: true });
+    }
+  }
+}
 
-    const timeout = setTimeout(() => {
-      cleanup();
-      reject(new Error('timed out waiting for TigerStop ack (MGF)'));
-    }, 15000);
+// Two readings STILL_GAP_MS apart that agree. Without allowMotion a stop that
+// is moving throws a motion error at once; with it (after a stop command) this
+// keeps reading until the stop has come to rest.
+async function stillPosition(reader, { allowMotion = false } = {}) {
+  let prev = await readPosition(reader, { allowMotion });
+  for (let i = 0; i < STILL_TRIES; i++) {
+    await sleep(STILL_GAP_MS);
+    const cur = await readPosition(reader, { allowMotion });
+    if (Math.abs(cur - prev) <= POSITION_TOLERANCE) return cur;
+    if (!allowMotion) {
+      throw moveError(`TigerStop is moving (read ${prev}" then ${cur}")`, { motion: true });
+    }
+    prev = cur;
+  }
+  throw moveError('TigerStop did not come to rest');
+}
 
-    // Target the amp echoed in its "MGS xx.xxx" start ack. MGF alone says
-    // "a move finished", not where it went, so we check the echo against what
-    // we asked for before calling the move good.
-    let ampTarget = null;
+// MS, sent until the amp acks it with MSS (three tries).
+async function stopMotion(reader, why) {
+  console.error(`[tiger-bridge] stopping the TigerStop: ${why}`);
+  serialLog('STOP', why);
+  for (let attempt = 0; attempt < 3; attempt++) {
+    await writeCommand('MS\r');
+    const deadline = Date.now() + STOP_TIMEOUT_MS;
+    for (;;) {
+      const msg = await reader.next(deadline - Date.now());
+      if (!msg) break;
+      if (msg.kind === 'mss') return true;
+    }
+  }
+  console.error('[tiger-bridge] TigerStop never acknowledged the stop command (MS)');
+  return false;
+}
 
-    function onLine(line) {
-      const trimmed = line.trim();
+// Stop the stop, find out where it came to rest, and fail with message. Only
+// retryable when it did come to rest (so the retry starts from a known place).
+async function stopAndFail(reader, why, message, { retryable = false } = {}) {
+  const acked = await stopMotion(reader, why);
+  let position = null;
+  try {
+    position = await stillPosition(reader, { allowMotion: true });
+  } catch (e) {
+    console.error(`[tiger-bridge] could not read where the stop came to rest: ${e.message}`);
+  }
+  const where = position === null ? '' : ` It is at ${position}".`;
+  const unacked = acked ? '' : ' It did not confirm the stop command - check it now.';
+  throw moveError(`${message}.${where}${unacked} Do not cut`, {
+    retryable: retryable && acked && position !== null,
+    position,
+  });
+}
 
-      if (trimmed.startsWith('MGS')) {
-        const t = parseFloat(trimmed.slice(3));
-        if (Number.isFinite(t)) ampTarget = t;
-      } else if (trimmed.startsWith('MGF')) {
-        cleanup();
-        if (ampTarget === null) {
-          console.error(`[tiger-bridge] no MGS target echo seen for move to ${Number(inches).toFixed(3)}`);
-          return reject(unverifiedError(`TigerStop did not confirm its target for ${Number(inches).toFixed(3)}" - do not cut`));
-        }
-        if (Math.abs(ampTarget - Number(inches)) > TARGET_TOLERANCE) {
-          console.error(`[tiger-bridge] target mismatch: sent ${Number(inches).toFixed(3)}, amp acked ${ampTarget}`);
-          return reject(unverifiedError(`TigerStop moved to ${ampTarget}" instead of ${Number(inches).toFixed(3)}" - do not cut`));
-        }
-        resolve({ started: true, finished: true, raw: trimmed, ampTarget });
-      } else if (trimmed.startsWith('X ')) {
-        cleanup();
-        reject(new Error(`TigerStop reported an error: ${trimmed}`));
+// One MG, watched until MGF. `from` is where the stop stood still before it.
+async function moveOnce(reader, target, from) {
+  const t = fmt(target);
+  reader.drain();
+  await writeCommand(`MG${t}\r`);
+
+  // 1. the MGS echo
+  let ampTarget = null;
+  let flushed = false;
+  let deadline = Date.now() + MGS_TIMEOUT_MS;
+
+  while (ampTarget === null) {
+    const msg = await reader.next(deadline - Date.now());
+
+    if (!msg) {
+      if (!flushed) {
+        // Probably half the command is sitting in the amp ("MG22.31", its
+        // "3\r" lost). End it now, while we watch, rather than letting the
+        // next command's bytes finish it later; what it starts gets checked
+        // below like any other echo.
+        flushed = true;
+        console.warn(`[tiger-bridge] no MGS for MG${t} - flushing the amp's input`);
+        serialLog('FLUSH', `no MGS for MG${t}`);
+        await writeCommand('\r');
+        deadline = Date.now() + MGS_TIMEOUT_MS;
+        continue;
       }
-      // MGS ... (move started ack) is ignored — we resolve on MGF.
+      // nothing at all: make sure nothing is moving, then start over
+      await stopAndFail(reader, `no reply to MG${t}`, `TigerStop did not answer the move to ${t}"`, { retryable: true });
     }
 
-    function cleanup() {
-      clearTimeout(timeout);
-      parser.off('data', onLine);
+    if (msg.kind === 'error') {
+      // EC=2 BAD ARG: the command arrived garbled and was refused - nothing
+      // moved. After a flush, any refusal means the same thing.
+      const garbled = msg.code === 2 || flushed;
+      throw moveError(
+        garbled
+          ? `TigerStop received a garbled move command (${msg.line}) - nothing moved, do not cut`
+          : `TigerStop reported an error: ${msg.line}`,
+        { retryable: garbled, position: garbled ? from : null },
+      );
     }
 
-    parser.on('data', onLine);
-
-    serialLog('TX', cmd);
-    port.write(cmd, (err) => {
-      if (err) {
-        cleanup();
-        reject(err);
+    if (msg.kind === 'mgs') {
+      if (msg.value === null || Math.abs(msg.value - target) > TARGET_TOLERANCE) {
+        console.error(`[tiger-bridge] target mismatch: sent ${t}, amp acked ${msg.value}`);
+        await stopAndFail(
+          reader,
+          `amp acked ${msg.value} for MG${t}`,
+          `TigerStop started toward ${msg.value}" instead of ${t}" and was stopped`,
+          { retryable: true },
+        );
       }
-    });
+      ampTarget = msg.value;
+    } else if (msg.kind === 'number') {
+      // position reports without the echo: it's moving, to who knows where
+      await stopAndFail(
+        reader,
+        `moving (${msg.value}) with no MGS for MG${t}`,
+        `TigerStop started moving without confirming its target for ${t}" and was stopped`,
+        { retryable: true },
+      );
+    } else if (msg.kind === 'mgf') {
+      // a move finished without ever saying where it was going
+      console.error(`[tiger-bridge] no MGS target echo seen for move to ${t}`);
+      throw moveError(`TigerStop did not confirm its target for ${t}" - do not cut`, { retryable: true });
+    }
+  }
+
+  // 2. the move itself, until MGF
+  const direction = Math.sign(target - from) || 1;
+  deadline = Date.now() + MOVE_TIMEOUT_MS;
+
+  for (;;) {
+    const msg = await reader.next(deadline - Date.now());
+
+    if (!msg) {
+      await stopAndFail(reader, `no MGF for MG${t}`, `TigerStop did not finish the move to ${t}" in time and was stopped`);
+    }
+
+    if (msg.kind === 'number') {
+      const overrun = (msg.value - target) * direction > OVERRUN_TOLERANCE;
+      const outside = (limitMin !== null && msg.value < limitMin - OVERRUN_TOLERANCE)
+        || (limitMax !== null && msg.value > limitMax + OVERRUN_TOLERANCE);
+      if (overrun || outside) {
+        await stopAndFail(
+          reader,
+          `at ${msg.value}, past the target ${t}`,
+          `TigerStop ran past ${t}" (read ${msg.value}") and was stopped`,
+        );
+      }
+    } else if (msg.kind === 'mgs') {
+      await stopAndFail(reader, `second MGS (${msg.line}) during MG${t}`, `TigerStop started another move during the move to ${t}" and was stopped`);
+    } else if (msg.kind === 'error') {
+      throw moveError(`TigerStop reported an error: ${msg.line}`);
+    } else if (msg.kind === 'mgf') {
+      return { started: true, finished: true, raw: msg.line, ampTarget };
+    }
+  }
+}
+
+// Resolves { skipped, ampTarget, position } - position is the measured P after
+// the move, and is what /status reports as lastPosition. Rejects with a "do not
+// cut" error (err.position = where the stop is, when known) otherwise.
+function sendMove(inches) {
+  const target = Number(fmt(inches));
+
+  if (MOCK_SERIAL) return mockMove(target);
+
+  return enqueueSerial(async () => {
+    if (!portReady) throw new Error('serial port not connected');
+
+    const reader = openReader();
+    try {
+      for (let attempt = 1; ; attempt++) {
+        let before;
+        try {
+          before = await stillPosition(reader);
+        } catch (e) {
+          if (!e.motion) throw moveError(`${e.message} - nothing moved, check the TigerStop and try again`);
+          await stopAndFail(reader, `moving before MG${fmt(target)}: ${e.message}`, 'TigerStop was moving on its own and was stopped');
+        }
+
+        if (Math.abs(before - target) <= POSITION_TOLERANCE) {
+          console.log(`[tiger-bridge] already at ${before}" (wanted ${fmt(target)}") - move skipped`);
+          serialLog('SKIP', `already at ${before}, wanted ${fmt(target)}`);
+          return { started: false, finished: true, skipped: true, raw: 'P', ampTarget: before, position: before };
+        }
+
+        try {
+          const result = await moveOnce(reader, target, before);
+
+          let position;
+          try {
+            position = await readPosition(reader, { allowMotion: true });
+          } catch (e) {
+            throw moveError(`Could not confirm where the TigerStop stopped (${e.message}) - do not cut`, { retryable: true });
+          }
+
+          if (Math.abs(position - target) > POSITION_TOLERANCE) {
+            console.error(`[tiger-bridge] position mismatch after move: wanted ${fmt(target)}, stop reads ${position}`);
+            throw moveError(`TigerStop reads ${position}" instead of ${fmt(target)}" after the move - do not cut`, { position });
+          }
+
+          return { ...result, skipped: false, position };
+        } catch (e) {
+          if (!e.retryable || attempt >= MOVE_ATTEMPTS) throw e;
+          console.warn(`[tiger-bridge] ${e.message} - trying again`);
+          serialLog('RETRY', e.message);
+        }
+      }
+    } finally {
+      reader.close();
+    }
+  });
+}
+
+function mockMove(target) {
+  return enqueueSerial(async () => {
+    if (mockPosition !== null && Math.abs(mockPosition - target) <= POSITION_TOLERANCE) {
+      return { started: false, finished: true, skipped: true, raw: 'P', ampTarget: mockPosition, position: mockPosition };
+    }
+    console.log(`[tiger-bridge] MOCK_SERIAL: would send ${JSON.stringify(`MG${fmt(target)}\r`)}`);
+    // roughly realistic timing instead of an instant ack
+    await sleep(1000);
+    console.log(`[tiger-bridge] MOCK_SERIAL: move complete, stop at ${fmt(target)}"`);
+    mockPosition = target;
+    return { started: true, finished: true, skipped: false, raw: 'MGF (mocked)', ampTarget: target, position: target };
   });
 }
 
@@ -527,13 +755,18 @@ app.post('/move', async (req, res) => {
   try {
     const result = await sendMove(inches);
     // a fresh move means whatever the sensor reported for the previous cut
-    // no longer applies — back to idle until this new cut completes.
+    // no longer applies - back to idle until this new cut completes.
     sensorState = 'idle';
     lastPosition = result.position ?? result.ampTarget;
     lastPositionAt = new Date().toISOString();
     res.json({ ok: true, lastPosition, lastPositionAt, ...result });
   } catch (e) {
-    res.status(502).json({ ok: false, error: e.message });
+    // where the stop ended up, when a failed move found out
+    if (typeof e.position === 'number') {
+      lastPosition = e.position;
+      lastPositionAt = new Date().toISOString();
+    }
+    res.status(502).json({ ok: false, error: e.message, position: e.position ?? null });
   }
 });
 
@@ -783,6 +1016,7 @@ app.get('/status', (req, res) => {
     lastPositionAt,
     limitMin,
     limitMax,
+    lastStray,
   });
 });
 
@@ -847,7 +1081,14 @@ module.exports = {
   qrLayout,
   VERSION,
   // test hook: swap in a fake serial port + line parser (see test/move-verification.test.js)
-  _setSerial: (fakePort, fakeParser) => { port = fakePort; parser = fakeParser; portReady = true; mockPosition = null; },
+  _setSerial: (fakePort, fakeParser) => {
+    port = fakePort;
+    parser = fakeParser;
+    parser.on('data', noteStray);
+    portReady = true;
+    mockPosition = null;
+  },
+  _lastStray: () => lastStray,
   // test hook: pretend the amp reported these limits
   _setLimits: (min, max) => { limitMin = min; limitMax = max; },
 };

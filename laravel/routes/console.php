@@ -25,13 +25,19 @@ Schedule::command('material-check:clean-staging')->daily();
 
 // Field & fleet assets: due/expiry alerts daily; field-app sync every couple of minutes
 // (both sync commands no-op unless FIELDSYNC_ENABLED=true).
+// The sync locks expire after 10 minutes, not Laravel's default 24 hours: a run killed
+// mid-way (container restart, OOM) would otherwise leave its lock behind and stall sync
+// for a day. A normal run takes seconds, so 10 minutes never lets two overlap.
 Schedule::command('fleet:check-due')->dailyAt('06:30')->withoutOverlapping();
-Schedule::command('fleet:sync-out')->everyTwoMinutes()->withoutOverlapping();
-Schedule::command('fleet:sync-in')->everyTwoMinutes()->withoutOverlapping();
+Schedule::command('fleet:sync-out')->everyTwoMinutes()->withoutOverlapping(10);
+Schedule::command('fleet:sync-in')->everyTwoMinutes()->withoutOverlapping(10);
 
 // Safety net for the "notify when special orders are in" reservation option (PO receipts
 // trigger it directly; this catches manual adjustments and cycle counts).
 Schedule::command('reservations:check-special-orders')->hourly()->withoutOverlapping();
+
+// Keep this year's and next year's company holidays on the calendar (ones deleted by hand stay deleted)
+Schedule::command('calendar:add-holidays')->dailyAt('03:10')->withoutOverlapping();
 
 // Flag any product whose cached on-hand total stops matching its bins (logs a warning; fix with --fix)
 Schedule::command('inventory:check-totals')->dailyAt('02:15')->withoutOverlapping();

@@ -268,7 +268,8 @@ class ProductController extends Controller
             // Silently continue if these relationships don't exist
         }
 
-        return response()->json($product);
+        // When it was last cycle counted (date, who, session), or null if never.
+        return response()->json($product->toArray() + ['last_count' => app(\App\Services\CycleCountCoverage::class)->forProduct($product->id)]);
     }
 
     public function update(Request $request, Product $product)
@@ -500,7 +501,7 @@ class ProductController extends Controller
 
             $locations = $product->inventoryLocations()
                 ->orderByRaw('is_primary DESC')
-                ->orderByRaw('(quantity - quantity_committed) DESC')
+                ->orderBy('quantity', 'desc')
                 ->lockForUpdate()
                 ->get();
 
@@ -508,8 +509,7 @@ class ProductController extends Controller
                 if ($remainingToRemove <= 0) {
                     break;
                 }
-                $available = $location->quantity - $location->quantity_committed;
-                $deduct = min($remainingToRemove, $available);
+                $deduct = min($remainingToRemove, (float) $location->quantity);
                 if ($deduct > 0) {
                     $location->quantity -= $deduct;
                     $location->save();
@@ -653,6 +653,7 @@ class ProductController extends Controller
         Product::withoutTrashed()->chunkById(100, function ($products) use (&$count) {
             foreach ($products as $product) {
                 $product->recalculateQuantitiesFromLocations();
+                $product->recalculateCommittedQuantity();
                 $product->recalculateOnOrderFromPurchaseOrders();
                 $count++;
             }
