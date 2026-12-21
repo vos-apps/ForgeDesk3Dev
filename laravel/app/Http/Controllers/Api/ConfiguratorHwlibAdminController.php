@@ -508,6 +508,7 @@ class ConfiguratorHwlibAdminController extends Controller
             'values.*.variable_id' => 'required|integer|exists:configurator_hwlib_variables,id',
             'values.*.value_text' => 'nullable|string',
         ]);
+        $this->checkDegreeMatrixValues($data['values'], 'values');
 
         DB::transaction(function () use ($item, $data) {
             $item->values()->delete();
@@ -835,6 +836,10 @@ class ConfiguratorHwlibAdminController extends Controller
             'items.*.function_ids.*' => 'integer|exists:configurator_hwlib_functions,id',
         ]);
 
+        foreach ($data['items'] as $i => $row) {
+            $this->checkDegreeMatrixValues($row['values'] ?? [], "items.{$i}.values");
+        }
+
         // A row sent without a `values` key keeps the defaults it already had (matched by its set-item id),
         // so saving a set from a screen that doesn't edit prep values can never wipe them.
         $previous = $set->setItems()->with('values')->get()->keyBy('id');
@@ -971,6 +976,30 @@ class ConfiguratorHwlibAdminController extends Controller
         });
 
         return response()->json(['message' => 'Set removed from configuration']);
+    }
+
+    /**
+     * A degree-matrix value is a table of one number per opening angle ({"85": "9.3125", "90": ...}). Refuse
+     * anything else, so a single number from an outdated form can never replace a whole table.
+     */
+    private function checkDegreeMatrixValues(array $values, string $field): void
+    {
+        $matrixVars = ConfiguratorHwlibVariable::where('var_type', 'degree_matrix')->pluck('label', 'id');
+        $angles = array_map('strval', \App\Models\DoorFrameOpeningSpec::$openingAngleOptions);
+        foreach ($values as $value) {
+            $text = $value['value_text'] ?? '';
+            $label = $matrixVars->get((int) ($value['variable_id'] ?? 0));
+            if ($label === null || $text === '') {
+                continue;
+            }
+            $matrix = json_decode($text, true);
+            $ok = is_array($matrix) && ! array_is_list($matrix)
+                && collect($matrix)->every(fn ($v, $k) => in_array((string) $k, $angles, true) && (is_numeric($v) || $v === '' || $v === null));
+            if (! $ok) {
+                $message = "{$label} must be a table with one number per opening angle (".implode(', ', $angles).').';
+                abort(response()->json(['message' => $message, 'errors' => [$field => [$message]]], 422));
+            }
+        }
     }
 
     private function validateOrFail(Request $request, array $rules): array

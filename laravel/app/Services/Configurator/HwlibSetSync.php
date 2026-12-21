@@ -109,17 +109,20 @@ class HwlibSetSync
             foreach ($operations as [$variable, $text]) {
                 $existing = ConfiguratorHwlibSetItemValue::where('set_item_id', $setItem->id)->where('variable_id', $variable->id)->first();
 
+                if ($variable->var_type === 'degree_matrix' && $angle !== null) {
+                    $matrix = HwlibResolver::decodeMatrix($existing?->value_text);
+                    if ($text === null) {
+                        unset($matrix[$angle]);
+                    } else {
+                        $matrix[$angle] = $text;
+                    }
+                    $text = $matrix ? json_encode($matrix) : null;
+                }
+
                 if ($text === null) {
                     $existing?->delete();
 
                     continue;
-                }
-
-                if ($variable->var_type === 'degree_matrix' && $angle !== null) {
-                    $matrix = json_decode($existing?->value_text ?? '{}', true);
-                    $matrix = is_array($matrix) ? $matrix : [];
-                    $matrix[$angle] = $text;
-                    $text = json_encode($matrix);
                 }
 
                 ConfiguratorHwlibSetItemValue::updateOrCreate(

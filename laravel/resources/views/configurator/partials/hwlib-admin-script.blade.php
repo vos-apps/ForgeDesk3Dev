@@ -629,6 +629,35 @@
     applyActionPermissions();
   }
 
+  // ---- Degree matrix (e.g. overhead stop points): one value per opening angle ----
+  // Stored as JSON {"85": "9.3125", "90": "8.875", ...}; the opening's angle picks the cell.
+  const HW_OPENING_ANGLES = @json(\App\Models\DoorFrameOpeningSpec::$openingAngleOptions);
+
+  function hwParseMatrix(text) {
+    try {
+      const m = JSON.parse(text || '{}');
+      return m && typeof m === 'object' && !Array.isArray(m) ? m : {};
+    } catch (e) { return {}; }
+  }
+
+  // attrs go on the wrapper (id, data-*); placeholders is an optional {angle: text} shown in empty cells.
+  function hwMatrixGridHtml(attrs, matrix, placeholders = {}, extraClass = '') {
+    const cells = HW_OPENING_ANGLES.map(d => `
+      <div class="col-2">
+        <div class="text-muted small text-center">${d}°</div>
+        <input type="number" step="any" class="form-control form-control-sm px-1 text-center" data-degree="${d}"
+          value="${esc(matrix[d] ?? '')}" placeholder="${esc(placeholders[d] ?? '')}">
+      </div>`).join('');
+    return `<div class="row g-1 hw-matrix ${extraClass}" data-matrix="1" ${attrs}>${cells}</div>`;
+  }
+
+  // The grid's cells as stored JSON; '' when every cell is blank.
+  function hwMatrixCollect(el) {
+    const m = {};
+    el.querySelectorAll('input[data-degree]').forEach(inp => { if (inp.value.trim() !== '') m[inp.dataset.degree] = inp.value.trim(); });
+    return Object.keys(m).length ? JSON.stringify(m) : '';
+  }
+
   function hwItemValueInputHtml(variable, currentValue) {
     const name = `hwlib-item-val-${variable.id}`;
     if (variable.is_calculated) {
@@ -642,9 +671,7 @@
       return `<select class="form-select form-select-sm" id="${name}"><option value="">—</option>${opts}</select>`;
     }
     if (variable.var_type === 'degree_matrix') {
-      let opts = '<option value="">—</option>';
-      for (let d = 85; d <= 110; d++) opts += `<option value="${d}" ${currentValue == d ? 'selected' : ''}>${d}°</option>`;
-      return `<select class="form-select form-select-sm" id="${name}">${opts}</select>`;
+      return hwMatrixGridHtml(`id="${name}"`, hwParseMatrix(currentValue));
     }
     if (variable.var_type === 'number') {
       return `<input type="number" step="any" class="form-control form-control-sm" id="${name}" value="${esc(currentValue ?? '')}">`;
@@ -707,7 +734,7 @@
     wrap.innerHTML = Object.keys(byGroup).sort().map(group => `
       <div class="col-12"><div class="fw-bold small text-muted mt-2">${esc(group)}</div></div>
       ${byGroup[group].map(v => `
-        <div class="col-md-4">
+        <div class="${v.var_type === 'degree_matrix' && !v.is_calculated ? 'col-md-8' : 'col-md-4'}">
           <label class="form-label small mb-1">${esc(v.label)}${v.unit ? ` <span class="text-muted">(${esc(v.unit)})</span>` : ''}</label>
           ${hwItemValueInputHtml(v, valueFor(v.id))}
         </div>`).join('')}
@@ -744,7 +771,8 @@
       .map(v => {
         const el = document.getElementById(`hwlib-item-val-${v.id}`);
         // A field hidden by the push / pull side keeps whatever was saved rather than being wiped.
-        return { variable_id: v.id, value_text: el ? el.value : (saved.get(Number(v.id)) ?? '') };
+        if (!el) return { variable_id: v.id, value_text: saved.get(Number(v.id)) ?? '' };
+        return { variable_id: v.id, value_text: el.dataset.matrix ? hwMatrixCollect(el) : el.value };
       });
   }
 
@@ -1702,8 +1730,8 @@
   }
 
   // Prep-value defaults for one set row: what openings using the set start with. Blank = the item's own
-  // catalog default. Calculated variables are formulas (nothing to set); per-angle (degree matrix) defaults
-  // are edited from an opening in the configurator, so they're shown read-only and carried through untouched.
+  // catalog default. Calculated variables are formulas (nothing to set); a degree matrix gets one cell per
+  // opening angle, with the item's catalog value as each cell's placeholder.
   function hwSiRenderValues(rowEl, itemId, rowValues) {
     const wrap = rowEl.querySelector('.hwlib-si-values');
     const item = itemId ? hwFindItem(itemId) : null;
@@ -1721,7 +1749,7 @@
       const ph = def !== undefined && v.var_type !== 'degree_matrix' ? `item: ${def}` : 'item default';
       let input;
       if (v.var_type === 'degree_matrix') {
-        input = `<input type="text" class="form-control form-control-sm hwlib-si-val" data-var-id="${v.id}" data-keep="${esc(cur)}" value="${cur ? 'per-angle values set' : ''}" placeholder="per opening angle" disabled title="Per-angle defaults are edited from an opening in the Configurator">`;
+        input = hwMatrixGridHtml(`data-var-id="${v.id}"`, hwParseMatrix(cur), hwParseMatrix(def), 'hwlib-si-val');
       } else if (v.var_type === 'boolean') {
         input = `<select class="form-select form-select-sm hwlib-si-val" data-var-id="${v.id}"><option value="">${esc(ph)}</option><option value="true" ${cur === 'true' ? 'selected' : ''}>Yes</option><option value="false" ${cur === 'false' ? 'selected' : ''}>No</option></select>`;
       } else if (v.var_type === 'select') {
@@ -1729,7 +1757,7 @@
       } else {
         input = `<input type="${v.var_type === 'number' ? 'number' : 'text'}" ${v.var_type === 'number' ? 'step="any"' : ''} class="form-control form-control-sm hwlib-si-val" data-var-id="${v.id}" value="${esc(cur)}" placeholder="${esc(ph)}">`;
       }
-      return `<div class="col-md-4"><label class="form-label small mb-0 text-muted">${esc(v.label)}${v.unit ? ' (' + esc(v.unit) + ')' : ''}</label>${input}</div>`;
+      return `<div class="${v.var_type === 'degree_matrix' ? 'col-md-8' : 'col-md-4'}"><label class="form-label small mb-0 text-muted">${esc(v.label)}${v.unit ? ' (' + esc(v.unit) + ')' : ''}</label>${input}</div>`;
     };
 
     wrap.innerHTML = `<details ${setCount ? 'open' : ''}><summary class="small text-muted" style="cursor:pointer">Prep values ${setCount
@@ -1898,7 +1926,7 @@
 
         const values = Array.from(row.querySelectorAll('.hwlib-si-val')).map(el => ({
           variable_id: parseInt(el.dataset.varId, 10),
-          value_text: el.dataset.keep !== undefined ? el.dataset.keep : el.value,
+          value_text: el.dataset.matrix ? hwMatrixCollect(el) : el.value,
         })).filter(v => v.value_text !== '' && v.value_text != null);
 
         return {

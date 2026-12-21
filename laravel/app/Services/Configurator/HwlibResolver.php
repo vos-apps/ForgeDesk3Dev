@@ -169,11 +169,16 @@ class HwlibResolver
 
         if ($raw) {
             if ($raw->var_type === 'degree_matrix') {
-                $matrix = json_decode($raw->link_value_text ?? $raw->item_value_text ?? '{}', true) ?: [];
-                $angle = $this->angleByLink[$linkId] ?? 90;
-                $val = $matrix[(string) $angle] ?? null;
-                if ($val !== null && $val !== '') {
-                    return ['value' => $val, 'overridden' => $raw->link_value_text !== null];
+                // Cell by cell: the link's override at this angle, else the catalog's cell at this angle. A link
+                // that overrides one angle still takes every other angle from the catalog.
+                $angle = (string) ($this->angleByLink[$linkId] ?? 90);
+                $own = self::decodeMatrix($raw->link_value_text)[$angle] ?? null;
+                if ($own !== null && $own !== '') {
+                    return ['value' => (string) $own, 'overridden' => true];
+                }
+                $catalog = self::decodeMatrix($raw->item_value_text)[$angle] ?? null;
+                if ($catalog !== null && $catalog !== '') {
+                    return ['value' => (string) $catalog, 'overridden' => false];
                 }
             } elseif ($raw->link_value_text !== null && $raw->link_value_text !== '') {
                 return ['value' => $raw->link_value_text, 'overridden' => true];
@@ -312,6 +317,48 @@ class HwlibResolver
         }
 
         return null;
+    }
+
+    /**
+     * A stored degree matrix ({"85": "9.3125", ...}) as an array; anything that is not a JSON object is empty.
+     *
+     * @return array<string, string>
+     */
+    public static function decodeMatrix(?string $text): array
+    {
+        $matrix = json_decode($text ?? '', true);
+
+        return is_array($matrix) ? array_map('strval', array_filter($matrix, fn ($v) => $v !== null && $v !== '')) : [];
+    }
+
+    /**
+     * Every angle of a degree-matrix variable on one link: the value that angle resolves to and whether it is
+     * the link's own override. Null when the variable is not a degree matrix on this link.
+     *
+     * @return ?array<string, array{value: ?string, overridden: bool}>
+     */
+    public function matrixFor(int $linkId, string $code): ?array
+    {
+        $raw = collect($this->rawVarsByLink[$linkId] ?? [])->firstWhere('code', $code);
+        if (! $raw || $raw->var_type !== 'degree_matrix') {
+            return null;
+        }
+        $own = self::decodeMatrix($raw->link_value_text);
+        $catalog = self::decodeMatrix($raw->item_value_text);
+        $out = [];
+        foreach (\App\Models\DoorFrameOpeningSpec::$openingAngleOptions as $angle) {
+            $key = (string) $angle;
+            $out[$key] = isset($own[$key])
+                ? ['value' => $own[$key], 'overridden' => true]
+                : ['value' => $catalog[$key] ?? null, 'overridden' => false];
+        }
+
+        return $out;
+    }
+
+    public function angleFor(int $linkId): int
+    {
+        return $this->angleByLink[$linkId] ?? 90;
     }
 
     public function toNum(?string $str): ?float

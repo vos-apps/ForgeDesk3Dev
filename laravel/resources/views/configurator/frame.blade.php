@@ -1697,10 +1697,26 @@ function fbPrepInputHtml(linkId, v, canEdit) {
     const opts = (v.options || []).map(o => `<option value="${esc(o)}" ${String(shown) === String(o) ? 'selected' : ''}>${esc(o)}</option>`).join('');
     return `<select class="form-select form-select-sm" ${handler}>${shown === '' ? '<option value="" selected>—</option>' : ''}${opts}</select>`;
   }
-  if (v.var_type === 'number' || v.var_type === 'degree_matrix') {
+  if (v.var_type === 'degree_matrix') {
+    return `<input type="number" step="any" class="${cls}" value="${esc(shown)}" ${handler} title="Value at this opening's ${esc(v.angle)}° (edits only that angle)">`;
+  }
+  if (v.var_type === 'number') {
     return `<input type="number" step="any" class="${cls}" value="${esc(shown)}" ${handler}>`;
   }
   return `<input type="text" class="${cls}" value="${esc(shown)}" ${handler}>`;
+}
+
+// A degree matrix (e.g. overhead stop points) has a value per opening angle: show the whole table, this
+// opening's angle highlighted and this opening's own overrides marked. The full table is edited in the hardware library.
+function fbPrepMatrixHtml(v) {
+  if (v.var_type !== 'degree_matrix' || !v.matrix) return '';
+  const cells = Object.entries(v.matrix).map(([deg, c]) => {
+    const cur = String(deg) === String(v.angle);
+    return `<td class="text-center px-1 ${cur ? 'bg-primary-lt fw-bold' : ''}" ${c.overridden ? 'title="Override on this opening"' : ''}>
+        <div class="text-muted" style="font-size:.7rem">${esc(deg)}°</div>${c.value !== null ? esc(c.value) : '<span class="text-muted">—</span>'}${c.overridden ? '<span class="text-warning">*</span>' : ''}</td>`;
+  }).join('');
+  return `<details class="mt-1"><summary class="text-muted small" style="cursor:pointer">All angles</summary>
+      <table class="table table-sm table-bordered mb-0 mt-1 small"><tr>${cells}</tr></table></details>`;
 }
 
 function fbPrepStatusHtml(linkId, v, canEdit) {
@@ -1718,7 +1734,7 @@ function fbPrepLinkHtml(l, canEdit, showStd = false) {
     </div>
     <div class="table-responsive"><table class="table table-vcenter card-table table-sm mb-0"><tbody>
       ${l.values.map(v => `<tr>
-        <td style="width:34%">${esc(v.label)}${v.group_name ? `<div class="text-muted small">${esc(v.group_name)}</div>` : ''}</td>
+        <td style="width:34%">${esc(v.label)}${v.angle ? ` <span class="text-muted small">@ ${esc(v.angle)}°</span>` : ''}${v.group_name ? `<div class="text-muted small">${esc(v.group_name)}</div>` : ''}${fbPrepMatrixHtml(v)}</td>
         <td style="width:30%">${fbPrepInputHtml(l.link_id, v, canEdit)}</td>
         <td style="width:8%" class="text-muted">${v.unit ? esc(v.unit) : ''}</td>
         <td>${fbPrepStatusHtml(l.link_id, v, canEdit)}</td>
