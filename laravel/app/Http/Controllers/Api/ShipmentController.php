@@ -93,6 +93,8 @@ class ShipmentController extends Controller
             ->orderBy('ship_date')->queueOrder()->get();
 
         $trips = app(\App\Services\Shipping\WorkOrderShipmentService::class)->tripLabels($rows);
+        $qcTags = app(\App\Services\Quality\ShipmentInspectionGate::class)
+            ->pendingTags($rows->flatMap(fn ($r) => $r->elevations->pluck('id')), (bool) $request->user()?->isAdmin());
 
         return response()->json(['from' => $from, 'to' => $to, 'shipments' => $rows->map(fn (Shipment $r) => [
             'trip' => $trips[$r->id] ?? null, 'id' => $r->id, 'shipment_number' => $r->shipment_number, 'status' => $r->status,
@@ -106,6 +108,8 @@ class ShipmentController extends Controller
             'pre_result' => $r->inspections->firstWhere('phase', 'pre')?->result,
             'post_result' => $r->inspections->firstWhere('phase', 'post')?->result,
             'movable' => in_array($r->status, $open, true),
+            // Elevations on the load still waiting on a QC inspection: the card gets orange hash marks.
+            'qc_pending' => $r->elevations->filter(fn ($e) => isset($qcTags[$e->id]))->count(),
         ])->values()]);
     }
 
@@ -430,6 +434,9 @@ class ShipmentController extends Controller
         if (! in_array($shipment->status, ['draft', 'pre_check_done'], true)) {
             return response()->json(['message' => 'Only a shipment that has not shipped can be marked picked up.'], 422);
         }
+        if ($held = app(\App\Services\Quality\ShipmentInspectionGate::class)->refusal($shipment, (bool) $request->user()?->isAdmin())) {
+            return response()->json($held, 422);
+        }
         $data = $request->validate([
             'picked_up_by' => 'required|string|min:2|max:255', 'picked_up_at' => 'nullable|date', 'note' => 'nullable|string|max:2000',
         ]);
@@ -489,6 +496,9 @@ class ShipmentController extends Controller
         }
         if ($refused = $this->cannotCompleteElevations($request, $data)) {
             return $refused;
+        }
+        if ($held = app(\App\Services\Quality\ShipmentInspectionGate::class)->refusal($shipment, (bool) $request->user()?->isAdmin())) {
+            return response()->json($held, 422);
         }
         DB::transaction(function () use ($shipment, $data, $request) {
             // Before the status changes: what is still incomplete then is tagged partial.
@@ -751,12 +761,22 @@ class ShipmentController extends Controller
         $elevs = $shipment->elevations()->with(['elevationType:id,name', 'workOrder:id,release_code,release_number', 'stages'])->get();
         $states = $svc->states($elevs->pluck('id'));
 
+        $gate = app(\App\Services\Quality\ShipmentInspectionGate::class);
+        // Which lines were picked is shown to admins only until a line is complete.
+        $admin = (bool) request()->user()?->isAdmin();
+        $qcBlockers = in_array($shipment->status, ['draft', 'pre_check_done'], true) ? $gate->blockers($shipment, $admin) : collect();
+        $qcTags = $gate->pendingTags($elevs->pluck('id'), $admin);
+
         return $shipment->toArray() + [
+            'qc_hold' => $qcBlockers->isNotEmpty(),
+            'qc_hold_reason' => $qcBlockers->isNotEmpty() ? $gate->holdReason($shipment, $admin) : null,
+            'qc_blockers' => $qcBlockers->values()->all(),
             'trip' => $svc->tripLabels(collect([$shipment]))[$shipment->id] ?? null,
             // Same as the queue: the work order the shipment was made for, plus any others with elevations on the load.
             'work_orders' => collect([$shipment->workOrder])->concat($elevs->pluck('workOrder'))
                 ->filter()->unique('id')->pluck('release_token')->unique()->values(),
             'elevations' => $elevs->map(fn ($e) => ['id' => $e->id, 'tag' => $e->elevation_tag, 'type' => $e->elevationType?->name, 'quantity' => $e->quantity,
+                'qc_pending' => $qcTags[$e->id] ?? null,
                 'ship_quantity' => $e->pivot->quantity, 'partial' => (bool) $e->pivot->partial, 'partial_note' => $e->pivot->partial_note,
                 'complete' => $e->date_completed !== null || $e->previously_delivered_marked_at !== null,
                 'completed_on' => $e->date_completed?->toDateString(),

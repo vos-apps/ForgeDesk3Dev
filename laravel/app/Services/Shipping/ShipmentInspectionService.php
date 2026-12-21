@@ -257,6 +257,20 @@ class ShipmentInspectionService
 
         if ($inspection->phase === 'pre') {
             // A completed (non-failed) pre-check ships the load automatically; a failed one leaves it in draft.
+            // A load carrying an elevation still owed a QC inspection is held at pre_check_done instead: the
+            // check itself is kept (the field app's outbox must not be refused), and the office ships it once QC
+            // passes.
+            $qcHold = $inspection->result !== 'fail'
+                ? app(\App\Services\Quality\ShipmentInspectionGate::class)->holdReason($shipment)
+                : null;
+            if ($qcHold && in_array($shipment->status, ['draft', 'pre_check_done'], true)) {
+                $shipment->update(['status' => 'pre_check_done']);
+                $label = $shipment->jobLabel() ? ' ('.$shipment->jobLabel().')' : '';
+                $this->notify('shipment_qc_hold', 'warning', "Held for QC: {$shipment->shipment_number}",
+                    "{$by} finished the pre-shipment check on {$shipment->shipment_number}{$label}, but it cannot leave yet. {$qcHold}", $shipment, $inspection);
+
+                return;
+            }
             if ($inspection->result !== 'fail' && in_array($shipment->status, ['draft', 'pre_check_done'], true)) {
                 $shipment->update(['status' => 'shipped', 'shipped_at' => now(), 'ship_date' => $shipment->ship_date ?? now()->toDateString()]);
                 // Elevations tagged partial for this load are only partly on the truck: queue the rest on another trip.

@@ -101,6 +101,12 @@ return [
             'quality.delete' => ['Delete quality reports', 'Delete quality reports.'],
             'quality.verify' => ['Verify quality reports', 'Review, verify or reject reports.'],
         ],
+        'Fabrication inspections' => [
+            'quality.inspections.view' => ['View inspections', 'See QC and first article inspections due, the inspection log and the compliance report, with exports.'],
+            'quality.inspections.perform' => ['Record inspections', 'Record a QC or first article inspection from the office. Shop-floor users record them on the kiosk with their PIN.'],
+            'quality.inspections.configure' => ['Configure inspections', 'Edit the inspection check sheets and waive a first article inspection.'],
+            'quality.inspections.override' => ['Override QC shipping hold', 'Let a shipment leave while an elevation on it still needs a passed QC inspection. A reason is required and logged.'],
+        ],
     ],
 
     'Configurator' => [

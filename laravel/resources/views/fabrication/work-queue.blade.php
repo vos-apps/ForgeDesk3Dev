@@ -273,6 +273,7 @@
 
 @push('scripts')
 @include('partials.company-calendar-js')
+@include('partials.qc-completion-guard')
 <script>
 const API = (p, o = {}) => fetch('/api/v1' + p, {
   ...o,
@@ -435,11 +436,13 @@ async function wqCompleteStageless(btn, elevationIds) {
   btn.disabled = true;
   try {
     for (const id of elevationIds) {
-      const r = await API(`/elevations/${id}/complete-all-stages`, {
+      const send = (ack) => API(`/elevations/${id}/complete-all-stages`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
-        body: '{}',
+        body: JSON.stringify(ack ? { qc_ack: true } : {}),
       });
+      const r = await QcGuard.handle(await send(false), () => send(true));
+      if (!r) { btn.disabled = false; return; }
       if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || 'Failed to complete');
     }
     loadBoard();

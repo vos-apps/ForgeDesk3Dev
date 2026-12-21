@@ -318,4 +318,35 @@ class DoorInspectionTest extends TestCase
         $this->assertSame(['Program', 'CNC', 'Inspection'], $open->stages()->pluck('name')->all());
         $this->assertSame(['Program', 'CNC'], $done->stages()->pluck('name')->all());
     }
+
+    public function test_a_picked_configured_line_is_qc_checked_against_its_packet_points_after_sign_off(): void
+    {
+        \App\Models\InspectionCriterion::query()->delete();
+        // Door is seeded at 25%; at 100% the line is always picked.
+        FdElevationType::updateOrCreate(['name' => 'Door'], ['color' => '#000', 'sort_order' => 1, 'active' => true, 'inspection_rate' => 100]);
+        $door = $this->line('Door');
+        $this->assertTrue($door->inspectionSample->selected);
+        $door->update(['date_completed' => now()->toDateString()]);
+
+        // The fabricator signs off first; the QC check re-confirms those same points.
+        $this->getJson("/api/v1/shop/elevations/{$door->id}/packet")->assertOk();
+        $admin = FdUser::create(['name' => 'Al Admin', 'initials' => 'AL', 'role' => 'admin', 'active' => true]);
+        $this->getJson("/api/v1/shop/elevations/{$door->id}/qc-checklist?fab_user_id={$admin->id}", $this->kiosk($admin))->assertStatus(422);   // not signed off yet
+        $this->markAll($door, 'pass', $this->worker);
+        $this->postJson("/api/v1/shop/elevations/{$door->id}/inspection/sign-off", ['fab_user_id' => $this->worker->id], $this->kiosk($this->worker))->assertOk();
+
+        $sheet = $this->getJson("/api/v1/shop/elevations/{$door->id}/qc-checklist?fab_user_id={$admin->id}", $this->kiosk($admin))->assertOk()
+            ->assertJsonPath('source', 'packet')->assertJsonCount(1, 'items')
+            ->assertJsonPath('items.0.expected', '2 3/4"')->assertJsonPath('items.0.fabricator_result', 'pass');
+        $key = $sheet->json('items.0.key');
+
+        // QC on the shop floor is for admin fab users.
+        $qc = FdUser::create(['name' => 'Ada Admin', 'initials' => 'AA', 'role' => 'admin', 'active' => true]);
+        $res = $this->post("/api/v1/shop/elevations/{$door->id}/qc-inspection",
+            ['answers' => json_encode([$key => ['result' => 'pass']]), 'fab_user_id' => $qc->id],
+            $this->kiosk($qc) + ['Accept' => 'application/json'])->assertCreated();
+        $res->assertJsonPath('result', 'pass')->assertJsonPath('self_inspected', false);
+        $this->assertSame('passed', $door->inspectionSample->fresh()->status);
+        $this->assertSame('packet', \App\Models\QualityInspection::first()->source);
+    }
 }

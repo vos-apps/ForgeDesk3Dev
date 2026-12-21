@@ -125,6 +125,14 @@
     .sf-packet-body { flex: 1; overflow-y: auto; padding: 1rem; -webkit-overflow-scrolling: touch; }
     .sf-packet-body .xpage { max-width: 900px; margin: 0 auto; }
     /* Inside the (always white) sheet, so fixed paper colours rather than theme tokens. */
+    .sf-qc-btn { position: relative; }
+    .sf-qc-btn .badge { position: absolute; top: -6px; right: -8px; }
+    .sf-qc-chip { display: inline-block; font-size: .68rem; font-weight: 700; padding: .05rem .4rem; border-radius: 4px; background: #fde68a; color: #7c2d12; }
+    .sf-qc-chip.fail { background: #fecaca; color: #7f1d1d; }
+    /* Admin-only QC step at the end of a picked line */
+    .stage-btn.sf-qc-step { --sf-c: var(--tblr-orange); border-style: dashed; }
+    .stage-btn.sf-qc-step.failed { --sf-c: var(--tblr-red); }
+    .sf-qc-list .item { display: flex; gap: .75rem; align-items: center; padding: .75rem; border: 1px solid var(--tblr-border-color); border-radius: 8px; margin-bottom: .5rem; background: var(--tblr-bg-surface); }
     .ins-row td { vertical-align: middle !important; }
     .ins-row.fail td { background: #fdecee; }
     .ins-btns { display: inline-flex; gap: .35rem; }
@@ -338,6 +346,55 @@
   <div id="sf-packet-foot" class="sf-packet-foot"></div>
 </div>
 
+<!-- ── QC / first article inspections ── -->
+<div id="sf-qc" class="sf-packet" style="display:none">
+  <div class="sf-packet-bar">
+    <div>
+      <div id="sf-qc-title" style="font-weight:700;font-size:1.1rem">Inspections due</div>
+      <div id="sf-qc-sub" class="text-secondary small"></div>
+    </div>
+    <button class="btn ms-auto" onclick="sfCloseQc()"><i class="ti ti-x me-1"></i>Close</button>
+  </div>
+  <div class="sf-packet-body"><div style="max-width:900px;margin:0 auto">
+    <div id="sf-qc-fai-head" class="row g-2 mb-2" style="display:none">
+      <div class="col-md-3"><label class="form-label">Machine</label><select class="form-select" id="sf-qc-machine"><option value="">—</option></select></div>
+      <div class="col-md-3"><label class="form-label">Part / profile</label><input class="form-control" id="sf-qc-part"></div>
+      <div class="col-md-3"><label class="form-label">Finish</label><input class="form-control" id="sf-qc-finish"></div>
+      <div class="col-md-3"><label class="form-label">Operator</label><input class="form-control" id="sf-qc-operator"></div>
+    </div>
+    <div id="sf-qc-body"></div>
+  </div></div>
+  <div id="sf-qc-foot" class="sf-packet-foot"></div>
+</div>
+
+<!-- ── "Picked for QC" prompt when a finished line turns out to be picked ── -->
+<div id="sf-qc-prompt" class="sf-prompt" style="display:none">
+  <div class="sf-prompt-card" style="width:min(480px,92vw)">
+    <div style="font-size:2.5rem;margin-bottom:.5rem">🔍</div>
+    <h4 style="margin-bottom:.5rem">QC inspection needed</h4>
+    <p class="text-secondary" style="margin-bottom:1.25rem"><strong id="sf-qc-prompt-what"></strong> was picked for a QC inspection. Until it passes it is flagged on its shipment.</p>
+    <div class="d-flex gap-2 justify-content-center">
+      <button class="btn btn-ghost-secondary" onclick="sfQcPromptLater()">Later</button>
+      <button class="btn btn-primary" onclick="sfQcPromptNow()">Inspect now</button>
+    </div>
+  </div>
+</div>
+
+<!-- ── QC before completing a picked line (non-admins: they don't see the QC step) ── -->
+<div id="sf-qc-gate" class="sf-prompt" style="display:none">
+  <div class="sf-prompt-card" style="width:min(500px,92vw)">
+    <div style="font-size:2.5rem;margin-bottom:.5rem">🔍</div>
+    <h4 style="margin-bottom:.5rem">QC inspection before completing</h4>
+    <p class="text-secondary" style="margin-bottom:1.25rem"><strong id="sf-qc-gate-what"></strong>
+      <span id="sf-qc-gate-verb">was</span> picked for a QC inspection. Inspect it now, before it is marked complete.</p>
+    <div class="d-flex gap-2 justify-content-center flex-wrap">
+      <button class="btn btn-ghost-secondary" onclick="sfQcGateAnswer(null)">Cancel</button>
+      <button class="btn btn-outline-warning" onclick="sfQcGateAnswer('skip')">Complete without it</button>
+      <button class="btn btn-primary" onclick="sfQcGateAnswer('inspect')">Inspect now</button>
+    </div>
+  </div>
+</div>
+
 <!-- ── Supervisor check prompt ── -->
 <div id="sf-verify" class="sf-prompt" style="display:none">
   <div class="sf-prompt-card" style="width:min(460px,92vw)">
@@ -370,6 +427,9 @@
       <i class="ti ti-printer text-secondary"></i>
       <select class="form-select form-select-sm" id="sf-printer" onchange="sfSetPrinter(this.value)" aria-label="Label printer for this tablet"></select>
     </label>
+    <button type="button" class="btn sf-qc-btn" onclick="sfOpenQcList()" title="QC and first article inspections due">
+      <i class="ti ti-clipboard-check me-1"></i>Inspections<span class="badge bg-red text-white" id="sf-qc-count" style="display:none"></span>
+    </button>
     <button type="button" class="sf-theme-toggle" id="sf-theme-toggle" onclick="sfToggleTheme()" title="Toggle light / dark" aria-label="Toggle light / dark">
       <i class="ti ti-sun-moon"></i>
     </button>
@@ -436,6 +496,7 @@
 <div id="sf-myqueue" style="display:none;padding:.5rem 1rem 2rem"></div>
 
 @include('configurator.partials.package-sheet')
+@include('partials.qc-inspection-form')
 
 <script>
 // ── State ─────────────────────────────────────────────────────────────────
@@ -564,6 +625,7 @@ function sfLogout() {
   document.getElementById('sf-myqueue').innerHTML = '';
   sfHideUndo();
   sfApplySession();
+  sfLoadQcDue();   // drop any admin-only QC list from the screen
 }
 
 // ── Init ───────────────────────────────────────────────────────────────────
@@ -812,12 +874,12 @@ function elevBlock(e) {
       <span class="sstatus">${blocker ? '🔒 ' : ''}${STATUS_LABEL[s.status] || s.status}</span>
       ${byLine}${insLine}
     </button>`;
-  }).join('');
+  }).join('') + sfQcStep(e);
 
   return `<div class="elev-block">
     <div class="elev-meta">
       <div class="elev-tag">${esc(e.elevation_tag)} ${scopeBadge}</div>
-      <div class="d-flex gap-1 mt-1 flex-wrap">${typeBadge}${dateLabel}</div>
+      <div class="d-flex gap-1 mt-1 flex-wrap">${typeBadge}${dateLabel}${sfQcChip(e.id)}</div>
     </div>
     <div class="elev-stages">${stagesBtns || '<span class="text-secondary small">No stages</span>'}</div>
     <div class="ms-auto align-self-center flex-shrink-0 d-flex gap-2">
@@ -1024,12 +1086,20 @@ async function cycleStage(event, stageId) {
     const payload = {};
     if (sfFabUser) payload.fab_user_id = sfFabUser.user_id;
     if (override)  payload.override = true;
-    const r = await API(`/shop/stages/${stageId}`, {
+    const send = () => API(`/shop/stages/${stageId}`, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
     });
-    const result = await r.json();
+    let r = await send();
+    let result = await r.json().catch(() => ({}));
+    // The last step of a line picked for QC: inspect first (or complete without it), then finish the step.
+    if (sfIsQcAsk(r, result)) {
+      if (!(await sfQcBeforeComplete(result))) { btn.disabled = false; btn.style.opacity = ''; return; }
+      payload.qc_ack = true;
+      r = await send();
+      result = await r.json().catch(() => ({}));
+    }
     if (!r.ok) {
       fabToast(result.code === 'stage_gated'
         ? sfGateMsg(result)
@@ -1121,10 +1191,12 @@ function sfCloseStageMenu() {
 // Shared: fire a bulk-complete request, retrying once with an override if a
 // gate blocks it and the logged-in fab user is a manager/admin.
 async function sfSendBulk(url, basePayload) {
+  let qcAck = false;
   const send = async (override) => {
     const payload = { ...basePayload };
     if (sfFabUser) payload.fab_user_id = sfFabUser.user_id;
     if (override)  payload.override = true;
+    if (qcAck)     payload.qc_ack = true;
     const r = await API(url, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
@@ -1134,6 +1206,11 @@ async function sfSendBulk(url, basePayload) {
   };
 
   let { r, data } = await send(false);
+  if (sfIsQcAsk(r, data)) {
+    if (!(await sfQcBeforeComplete(data))) return { r: { ok: false, status: 0 }, data: { cancelled: true } };
+    qcAck = true;
+    ({ r, data } = await send(false));
+  }
   if (!r.ok && data.code === 'stage_gated' && sfIsManager()) {
     const ok = await fabConfirm({
       title: 'Override gate',
@@ -1162,6 +1239,7 @@ async function sfBulkCompleteWoStage(woId, stageName) {
 
   try {
     const { r, data } = await sfSendBulk(`/shop/work-orders/${woId}/stages/bulk-complete`, { stage_name: stageName, today: sfToday() });
+    if (data.cancelled) return;
     if (!r.ok) {
       fabToast(data.code === 'stage_gated'
         ? sfGateMsg(data)
@@ -1198,6 +1276,7 @@ async function sfBulkCompleteElev(elevId) {
 
   try {
     const { r, data } = await sfSendBulk(`/shop/elevations/${elevId}/complete-stages`, {});
+    if (data.cancelled) return;
     if (!r.ok) {
       fabToast(data.code === 'stage_gated'
         ? sfGateMsg(data)
@@ -1300,15 +1379,22 @@ async function sfElevReopenPrompt(elev) {
 async function sfConfirmElevComplete() {
   if (!_sfElevPromptId) return;
   const fabId = sfFabUser?.user_id || null;
+  const elevId = _sfElevPromptId;
+  document.getElementById('sf-elev-complete-prompt').style.display = 'none';
   try {
-    await API(`/shop/elevations/${_sfElevPromptId}`, {
+    const body = { date_completed: sfToday(), completed_by_id: fabId, fab_user_id: fabId };
+    const send = () => API(`/shop/elevations/${elevId}`, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        date_completed:  sfToday(),
-        completed_by_id: fabId,
-      }),
+      body: JSON.stringify(body),
     });
+    let r = await send();
+    const data = await r.json().catch(() => ({}));
+    if (sfIsQcAsk(r, data)) {
+      if (!(await sfQcBeforeComplete(data))) { _sfElevPromptId = null; return; }
+      body.qc_ack = true;
+      r = await send();
+    }
   } catch (e) {
     console.error(e);
     fabToast('Failed to mark elevation complete — check your connection and try again.', 'error');
@@ -1575,6 +1661,8 @@ async function sfSignOff(override = false) {
     if (sfPk === pk) sfClosePacket();
     await reload();
     sfCheckElevationCompletionById(pk.elevId);
+    // The sign-off finished a line picked for QC: its QC re-check of the packet points comes now.
+    if (data.qc_due) { sfQcPromptQueue.push(data.qc_due); sfShowNextQcPrompt(); }
   } catch (e) {
     console.error(e);
     fabToast('Could not sign off — check your connection and try again.', 'error');
@@ -1660,6 +1748,7 @@ async function reload() {
     ]);
     sfWOs = board.work_orders || [];
     sfLoadedAt = new Date();
+    sfLoadQcDue();
     sfShowError('');
     // The view or the person may have changed while this was loading
     if (uid !== (sfView === 'mine' && sfFabUser ? sfFabUser.user_id : null)) return;
@@ -1734,11 +1823,225 @@ function sfSetAllExpanded(open) {
 
 // Don't rebuild the board under an operator who is mid-interaction
 function sfBusy() {
-  return ['sf-elev-complete-prompt', 'sf-elev-reopen-prompt', 'sf-hold-prompt', 'sf-stage-menu', 'sf-pin-overlay', 'fab-confirm-overlay', 'sf-packet', 'sf-verify']
+  return ['sf-elev-complete-prompt', 'sf-elev-reopen-prompt', 'sf-hold-prompt', 'sf-stage-menu', 'sf-pin-overlay', 'fab-confirm-overlay', 'sf-packet', 'sf-verify', 'sf-qc', 'sf-qc-prompt', 'sf-qc-gate']
     .some(id => { const el = document.getElementById(id); return el && getComputedStyle(el).display !== 'none'; })
     || document.activeElement === document.getElementById('sf-search');
 }
 async function sfAutoRefresh() { if (!sfBusy()) await reload(); }
+
+// ── QC (finished elevation) and first article inspections ──────────────────
+// Which lines were picked for QC is shown only to an admin signed in on this tablet: a QC step at the end of the
+// line. Anyone else completing a picked line is asked to inspect it first (the server answers 409 qc_before_complete).
+let sfQcDue = { elevations: [], fai: [], picked: [] }, sfQcSeen = null, sfQcTarget = null, sfQcPromptQueue = [], sfQcWaiter = null;
+
+async function sfLoadQcDue() {
+  try {
+    // QC-picked lines come back only for an admin signed in on this tablet (fab_user_id + kiosk token).
+    const d = await sfGet('/shop/quality-inspections/due' + (sfFabUser ? `?fab_user_id=${sfFabUser.user_id}` : ''));
+    sfQcDue = d;
+    const n = d.elevations.length + d.fai.length;
+    const badge = document.getElementById('sf-qc-count');
+    badge.textContent = n; badge.style.display = n ? '' : 'none';
+    const ids = d.elevations.map(e => e.elevation_id);
+    if (!d.qc_visible) sfQcSeen = null;   // a non-admin: no prompts, and a later admin sign-in starts fresh
+    else if (sfQcSeen !== null) {
+      // Newly finished picked lines since the last look: ask right away.
+      const fresh = d.elevations.filter(e => !sfQcSeen.has(e.elevation_id) && e.status === 'required');
+      if (fresh.length) { sfQcPromptQueue.push(...fresh); sfShowNextQcPrompt(); }
+    }
+    if (d.qc_visible) sfQcSeen = new Set(ids);
+    if (sfView !== 'mine') render();
+  } catch (e) { console.error(e); }
+}
+
+function sfQcChip(elevId) {
+  const f = sfQcDue.fai.find(x => x.elevation_id === elevId);
+  return f ? `<span class="sf-qc-chip" role="button" onclick="sfStartFai(${f.requirement_id})" title="Program ${esc(f.program)}">FAI pending</span>` : '';
+}
+
+// Admins only: the line's QC inspection as a step after its others. Tap to inspect (before or after completion).
+function sfQcStep(e) {
+  const q = (sfQcDue.picked || []).find(x => x.elevation_id === e.id);
+  if (!q) return '';
+  const failed = q.status === 'failed';
+  return `<button class="stage-btn sf-qc-step ${failed ? 'failed' : (q.complete ? 'in_progress' : 'pending')}" onclick="event.stopPropagation(); sfStartQc(${e.id})"
+      title="Picked for QC — visible to admins only. Tap to inspect.">
+    <span class="sname">QC inspection</span>
+    <span class="sstatus">${failed ? 'Failed — re-inspect' : (q.complete ? 'Due' : 'Pending')}</span>
+  </button>`;
+}
+
+// ── Asking for QC before a picked line is completed ──
+let _sfQcGateResolve = null;
+function sfQcGatePrompt(data) {
+  const lines = data.lines || [];
+  document.getElementById('sf-qc-gate-what').textContent = lines.length === 1
+    ? [lines[0].type, lines[0].tag].filter(Boolean).join(' ') || 'This elevation'
+    : lines.map(l => l.tag || '#' + l.elevation_id).join(', ');
+  document.getElementById('sf-qc-gate-verb').textContent = lines.length === 1 ? 'was' : 'were';
+  document.getElementById('sf-qc-gate').style.display = 'flex';
+  return new Promise(resolve => { _sfQcGateResolve = resolve; });
+}
+function sfQcGateAnswer(choice) {
+  document.getElementById('sf-qc-gate').style.display = 'none';
+  if (_sfQcGateResolve) { _sfQcGateResolve(choice); _sfQcGateResolve = null; }
+}
+
+// Opens the check sheet and resolves true once it is recorded (pass or fail), false if it is closed unsaved.
+async function sfInspectAndWait(elevId) {
+  if (!sfFabUser) {
+    fabToast('Sign in with your PIN to record the inspection.', 'error');
+    document.getElementById('sf-pin-overlay').style.display = 'flex';
+    return false;
+  }
+  if (!(await sfStartQc(elevId))) return false;
+  return new Promise(resolve => { sfQcWaiter = resolve; });
+}
+
+/**
+ * The server's 409 qc_before_complete: offer the check sheet. True to repeat the call with qc_ack (inspected, or
+ * completing without it), false when cancelled.
+ */
+async function sfQcBeforeComplete(data) {
+  const choice = await sfQcGatePrompt(data);
+  if (!choice) return false;
+  if (choice === 'inspect') {
+    for (const line of data.lines || []) {
+      if (!(await sfInspectAndWait(line.elevation_id))) return false;
+    }
+  }
+  return true;
+}
+const sfIsQcAsk = (r, data) => r.status === 409 && data?.code === 'qc_before_complete';
+
+function sfShowNextQcPrompt() {
+  if (document.getElementById('sf-qc-prompt').style.display !== 'none' || !sfQcPromptQueue.length) return;
+  const e = sfQcPromptQueue[0];
+  document.getElementById('sf-qc-prompt-what').textContent = [e.type, e.tag, e.work_order ? `(${e.job_number ? e.job_number + '-' : ''}${e.work_order})` : ''].filter(Boolean).join(' ');
+  document.getElementById('sf-qc-prompt').style.display = 'flex';
+}
+function sfQcPromptLater() {
+  document.getElementById('sf-qc-prompt').style.display = 'none';
+  sfQcPromptQueue.shift();
+  sfShowNextQcPrompt();
+}
+function sfQcPromptNow() {
+  const e = sfQcPromptQueue.shift();
+  sfQcPromptQueue = [];
+  document.getElementById('sf-qc-prompt').style.display = 'none';
+  if (e) sfStartQc(e.elevation_id);
+}
+
+function sfOpenQcList() {
+  sfQcTarget = null;
+  document.getElementById('sf-qc-title').textContent = 'Inspections due';
+  document.getElementById('sf-qc-sub').textContent = sfQcDue.qc_visible
+    ? 'Finished elevations picked for QC, and first articles of CNC programs new to a job'
+    : 'First articles of CNC programs new to a job';
+  document.getElementById('sf-qc-fai-head').style.display = 'none';
+  const { elevations, fai } = sfQcDue;
+  const row = (title, sub, badge, onclick) => `<div class="item"><div class="flex-fill"><div style="font-weight:700">${title}</div><div class="text-secondary small">${sub}</div></div>${badge}<button class="btn btn-primary" onclick="${onclick}">Inspect</button></div>`;
+  document.getElementById('sf-qc-body').innerHTML = `<div class="sf-qc-list">
+    ${sfQcDue.qc_visible ? `<h4 class="mt-1">QC inspections</h4>
+    ${elevations.map(e => row(esc(`${e.type || ''} ${e.tag || ''}`), esc([e.job_number && e.work_order ? `${e.job_number}-${e.work_order}` : e.work_order, e.job_name, e.completed_on ? 'completed ' + e.completed_on : ''].filter(Boolean).join(' · ')),
+        e.status === 'failed' ? '<span class="sf-qc-chip fail">failed — re-inspect</span>' : '', `sfStartQc(${e.elevation_id})`)).join('') || '<p class="text-secondary">None waiting.</p>'}` : ''}
+    <h4 class="mt-3">First article inspections</h4>
+    ${fai.map(f => row(`Program ${esc(f.program)}`, esc([`${f.job_number || ''} ${f.job_name || ''}`.trim(), f.machine, f.tag ? `first line ${f.tag}` : ''].filter(Boolean).join(' · ')),
+        f.status === 'failed' ? '<span class="sf-qc-chip fail">failed — new first part</span>' : '', `sfStartFai(${f.requirement_id})`)).join('') || '<p class="text-secondary">None waiting.</p>'}
+  </div>`;
+  document.getElementById('sf-qc-foot').innerHTML = '';
+  document.getElementById('sf-qc').style.display = 'flex';
+}
+
+function sfCloseQc(saved = false) {
+  document.getElementById('sf-qc').style.display = 'none';
+  sfQcTarget = null;
+  if (sfQcWaiter) { const w = sfQcWaiter; sfQcWaiter = null; w(saved); }
+}
+
+async function sfStartQc(elevId) {
+  if (!sfFabUser) { document.getElementById('sf-pin-overlay').style.display = 'flex'; return false; }
+  try {
+    const self = await sfGet(`/shop/elevations/${elevId}/qc-self-check?fab_user_id=${sfFabUser.user_id}`);
+    if (self.worked_on) {
+      const ok = await fabConfirm({ title: 'You worked on this line', message: 'Someone who did not build it should inspect it when possible. Inspect it anyway? It will be noted as a self-inspection.', confirmLabel: 'Inspect anyway', confirmClass: 'btn-warning' });
+      if (!ok) return false;
+    }
+    const r = await API(`/shop/elevations/${elevId}/qc-checklist?fab_user_id=${sfFabUser.user_id}`);
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok) { fabToast(d.message || 'Could not load the check sheet.', 'error'); return false; }
+    sfQcTarget = { kind: 'elevation', id: elevId };
+    const t = d.target;
+    document.getElementById('sf-qc-title').textContent = `QC inspection — ${t.type || ''} ${t.tag || ''}`.trim();
+    document.getElementById('sf-qc-sub').textContent = [t.job_number && t.work_order ? `${t.job_number}-${t.work_order}` : t.work_order, t.job_name,
+      t.quantity > 1 ? `check one of the ${t.quantity} units` : '', d.source === 'packet' ? 're-check the packet points the fabricator signed off' : ''].filter(Boolean).join(' · ');
+    document.getElementById('sf-qc-fai-head').style.display = 'none';
+    sfShowQcForm(d);
+    return true;
+  } catch (e) { console.error(e); fabToast('Could not load the check sheet — check your connection.', 'error'); return false; }
+}
+
+async function sfStartFai(requirementId) {
+  if (!sfFabUser) { document.getElementById('sf-pin-overlay').style.display = 'flex'; return; }
+  try {
+    const r = await API(`/shop/fai/${requirementId}/checklist`);
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok) { fabToast(d.message || 'Could not load the check sheet.', 'error'); return; }
+    sfQcTarget = { kind: 'fai', id: requirementId };
+    const t = d.target;
+    document.getElementById('sf-qc-title').textContent = `First article — program ${t.program}`;
+    document.getElementById('sf-qc-sub').textContent = [`${t.job_number || ''} ${t.job_name || ''}`.trim(), t.work_order, t.tag ? `line ${t.tag}` : '', 'inspect the first part before running the rest'].filter(Boolean).join(' · ');
+    const sel = document.getElementById('sf-qc-machine');
+    sel.innerHTML = '<option value="">—</option>' + (d.machines || []).map(m => `<option value="${m.id}">${esc(m.name)}</option>`).join('');
+    sel.value = t.machine_id || '';
+    ['part', 'finish'].forEach(k => document.getElementById('sf-qc-' + k).value = '');
+    document.getElementById('sf-qc-operator').value = sfFabUser?.name || '';
+    document.getElementById('sf-qc-fai-head').style.display = '';
+    sfShowQcForm(d);
+  } catch (e) { console.error(e); fabToast('Could not load the check sheet — check your connection.', 'error'); }
+}
+
+function sfShowQcForm(sheet) {
+  QcForm.render(document.getElementById('sf-qc-body'), sheet);
+  document.getElementById('sf-qc-foot').innerHTML = `<span class="text-secondary">${esc(sfFabUser?.name || '')} · ${sheet.items.length} checks</span>
+    <button class="btn btn-ghost-secondary ms-auto" onclick="sfOpenQcList()">Back</button>
+    <button class="btn btn-success" id="sf-qc-submit" onclick="sfSubmitQc()"><i class="ti ti-check me-1"></i>Submit inspection</button>`;
+  document.getElementById('sf-qc').style.display = 'flex';
+}
+
+async function sfSubmitQc() {
+  if (!sfQcTarget || !sfFabUser) return;
+  let fd;
+  try {
+    fd = await QcForm.formData({
+      fab_user_id: sfFabUser.user_id, signed_by: sfFabUser.name,
+      ...(sfQcTarget.kind === 'fai' ? {
+        machine_id: document.getElementById('sf-qc-machine').value, part: document.getElementById('sf-qc-part').value.trim(),
+        finish: document.getElementById('sf-qc-finish').value.trim(), operator: document.getElementById('sf-qc-operator').value.trim(),
+      } : {}),
+    });
+  } catch (e) { fabToast(e.message, 'error'); return; }
+  const btn = document.getElementById('sf-qc-submit');
+  btn.disabled = true;
+  try {
+    const url = sfQcTarget.kind === 'fai' ? `/shop/fai/${sfQcTarget.id}/inspection` : `/shop/elevations/${sfQcTarget.id}/qc-inspection`;
+    // Multipart: no JSON Content-Type, but the same CSRF and kiosk token as every kiosk write.
+    const r = await fetch('/api/v1' + url, { method: 'POST', body: fd, credentials: 'include', headers: {
+      'Accept': 'application/json', 'X-CSRF-TOKEN': document.querySelector('meta[name="csrf-token"]')?.content || '',
+      'X-Kiosk-Token': sfFabUser.kiosk_token || '' } });
+    const data = await r.json().catch(() => ({}));
+    if (sfNeedsSignIn(r, data)) return;
+    if (!r.ok) { fabToast(data.message || 'Could not save the inspection.', 'error'); return; }
+    fabToast(data.result === 'pass' ? 'Inspection passed.' : (sfQcTarget.kind === 'fai'
+      ? 'First article failed. Correct the program and inspect a new first part.'
+      : 'Inspection failed. Fix the unit and inspect it again — it stays flagged on its shipment until it passes.'), data.result === 'pass' ? 'success' : 'error');
+    sfCloseQc(true);
+    await sfLoadQcDue();
+  } catch (e) {
+    console.error(e);
+    fabToast('Could not save the inspection — check your connection.', 'error');
+  } finally { if (btn) btn.disabled = false; }
+}
 
 // ── Auto-refresh every 60 s ────────────────────────────────────────────────
 setInterval(sfAutoRefresh, 60000);

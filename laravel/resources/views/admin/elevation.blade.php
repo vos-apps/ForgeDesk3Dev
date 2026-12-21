@@ -23,13 +23,14 @@
                               <th style="width:50px">Color</th>
                               <th>Name</th>
                               <th>Standard Joints</th>
+                              <th>QC rate</th>
                               <th>Sort</th>
                               <th>Status</th>
                               <th class="w-1">Actions</th>
                             </tr>
                           </thead>
                           <tbody id="elev-types-tbody">
-                            <tr><td colspan="6" class="text-muted text-center py-3">Click "Elevation Types" tab to load.</td></tr>
+                            <tr><td colspan="7" class="text-muted text-center py-3">Click "Elevation Types" tab to load.</td></tr>
                           </tbody>
                         </table>
                       </div>
@@ -90,6 +91,11 @@
                 <label class="form-label">Standard Joints / Unit</label>
                 <input type="number" class="form-control" id="elevTypeJointCount" min="0" placeholder="e.g. 6 for a door">
                 <div class="form-text">Auto-fills a new elevation's joint count as quantity × this value. Leave blank if not applicable; always editable per elevation.</div>
+              </div>
+              <div class="col-md-6">
+                <label class="form-label">QC inspection rate (%)</label>
+                <input type="number" class="form-control" id="elevTypeInspectionRate" min="0" max="100" step="1" placeholder="0">
+                <div class="form-text">Share of this type's lines picked for a finished-elevation QC inspection when the work order is uploaded. A picked line cannot ship until it passes. 0 = never.</div>
               </div>
             </div>
             <div class="mb-3">
@@ -250,7 +256,7 @@
       function renderElevTypes() {
         const tbody = document.getElementById('elev-types-tbody');
         if (!elevationTypes.length) {
-          tbody.innerHTML = '<tr><td colspan="6" class="text-muted text-center py-3">No elevation types defined.</td></tr>';
+          tbody.innerHTML = '<tr><td colspan="7" class="text-muted text-center py-3">No elevation types defined.</td></tr>';
           return;
         }
         tbody.innerHTML = elevationTypes.map(t => `
@@ -263,6 +269,7 @@
                 : ''}
             </td>
             <td>${t.standard_joint_count != null ? `${t.standard_joint_count} / unit` : '<span class="text-muted">—</span>'}</td>
+            <td>${t.inspection_rate ? `${t.inspection_rate}%` : '<span class="text-muted">—</span>'}</td>
             <td>${t.sort_order}</td>
             <td>${t.active ? '<span class="badge bg-success-lt">Active</span>' : '<span class="badge text-bg-secondary">Inactive</span>'}</td>
             <td>
@@ -289,6 +296,7 @@
         document.getElementById('elevTypeColorHex').value = '#3b82f6';
         document.getElementById('elevTypeSortOrder').value = (elevationTypes.length + 1);
         document.getElementById('elevTypeJointCount').value = '';
+        document.getElementById('elevTypeInspectionRate').value = '';
         fillShipTypes(null);
         document.getElementById('elevTypeAliases').value = '';
         // Use data-bs-dismiss or manual show
@@ -307,6 +315,7 @@
         document.getElementById('elevTypeColorHex').value = t.color || '#3b82f6';
         document.getElementById('elevTypeSortOrder').value = t.sort_order;
         document.getElementById('elevTypeJointCount').value = t.standard_joint_count ?? '';
+        document.getElementById('elevTypeInspectionRate').value = t.inspection_rate ?? 0;
         fillShipTypes(t.default_shipment_type_id);
         document.getElementById('elevTypeAliases').value = (t.aliases || []).join('\n');
         const modal = document.getElementById('elevTypeModal');
@@ -339,6 +348,7 @@
           color: color,
           sort_order: parseInt(document.getElementById('elevTypeSortOrder').value) || 99,
           standard_joint_count: jointCountVal === '' ? null : Math.max(0, parseInt(jointCountVal) || 0),
+          inspection_rate: Math.min(100, Math.max(0, parseInt(document.getElementById('elevTypeInspectionRate').value) || 0)),
           default_shipment_type_id: document.getElementById('elevTypeShipType').value || null,
           aliases: aliases,
         };

@@ -215,6 +215,10 @@ class ElevationController extends Controller
                 'template_set_id' => 'sometimes|nullable|integer|exists:fd_stage_template_sets,id',
             ]);
 
+            if ($request->filled('date_completed') && ($ask = app(\App\Services\Quality\QcCompletionGuard::class)->check($request, [[$elevation, null]], (bool) $request->user()?->isAdmin()))) {
+                return $ask;
+            }
+
             $oldSetId = $elevation->template_set_id;
 
             $elevation->fill($request->only([
@@ -420,6 +424,10 @@ class ElevationController extends Controller
         ]);
 
         $elevation = FdWoElevation::with('stages')->findOrFail($id);
+        $open = $elevation->stages->whereIn('status', ['pending', 'in_progress'])->pluck('id')->all();
+        if ($ask = app(\App\Services\Quality\QcCompletionGuard::class)->check($request, [[$elevation, $open]], (bool) $request->user()?->isAdmin())) {
+            return $ask;
+        }
         $forOthers = (bool) $request->user()?->hasPermission('fabrication.work-orders.record-for-others');
         $fabUserId = $forOthers ? ($data['fab_user_id'] ?? null) : null;
         $completedAt = ($forOthers && ! empty($data['completed_at']))

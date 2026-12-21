@@ -137,6 +137,13 @@ class WorkOrderStageController extends Controller
         ]);
 
         $wo = FdWorkOrder::with('elevations.stages')->findOrFail($id);
+        $target = isset($data['stage_name']) ? mb_strtolower($data['stage_name']) : null;
+        $ask = app(\App\Services\Quality\QcCompletionGuard::class)->check($request, $wo->elevations->map(fn ($e) => [$e, $e->stages
+            ->filter(fn ($s) => ($target === null || mb_strtolower($s->name) === $target) && in_array($s->status, ['pending', 'in_progress'], true))
+            ->pluck('id')->all()])->all(), (bool) $request->user()?->isAdmin());
+        if ($ask) {
+            return $ask;
+        }
 
         $forOthers = (bool) $request->user()?->hasPermission('fabrication.work-orders.record-for-others');
         $fabUserId = $forOthers ? ($data['fab_user_id'] ?? null) : null;
@@ -145,7 +152,6 @@ class WorkOrderStageController extends Controller
             : now();
         $resolution = $this->overrides->resolve($request);
         $actor = $resolution['actor_label'] ?: ($request->user()?->name ?? 'Office user');
-        $target = isset($data['stage_name']) ? mb_strtolower($data['stage_name']) : null;
         $logMessage = $target === null
             ? "Completed via bulk complete work order by {$actor}"
             : "Completed via bulk stage complete by {$actor}";
@@ -288,6 +294,11 @@ class WorkOrderStageController extends Controller
             'assigned_to_ids' => 'sometimes|array',
             'assigned_to_ids.*' => 'integer|exists:fd_users,id',
         ]);
+
+        if ($request->input('status') === 'complete' && $stage->status !== 'complete' && $stage->elevation_id
+            && ($ask = app(\App\Services\Quality\QcCompletionGuard::class)->check($request, [[$stage->elevation, [$stage->id]]], (bool) $request->user()?->isAdmin()))) {
+            return $ask;
+        }
 
         // Gate + StageGatedException render OUTSIDE the try/catch. Runs against
         // the pre-fill status so an in_progress activation is still checked.

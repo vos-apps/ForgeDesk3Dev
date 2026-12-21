@@ -54,7 +54,7 @@ class ProgrammingQueueController extends Controller
                         ->where('fd_wo_stages.completed_at', '>=', now()->subDays(self::DONE_WINDOW_DAYS)));
                 }
             })
-            ->with(['elevation.stages', 'elevation.workOrder.businessJob', 'elevation.elevationType', 'assignees', 'assignedTo']);
+            ->with(['elevation.stages', 'elevation.workOrder.businessJob', 'elevation.elevationType', 'elevation.programs', 'assignees', 'assignedTo']);
 
         if ($request->filled('work_order_id')) {
             $query->where('w.id', (int) $request->work_order_id);
@@ -78,7 +78,12 @@ class ProgrammingQueueController extends Controller
         $workOrders->load(['elevations.stages', 'elevations.templateSet']);
         $estimates = $workOrders->mapWithKeys(fn ($wo) => [$wo->id => $wo->estimateMinutes()['effective']]);
 
-        $rows = $stages->map(function (FdWoStage $s) use ($gate, $estimates) {
+        // First article status of each recorded program on its line's job.
+        $fai = \App\Models\FaiRequirement::whereIn('fab_program_id', $stages->flatMap(fn ($s) => $s->elevation->programs->pluck('id'))->unique())
+            ->whereIn('business_job_id', $workOrders->pluck('business_job_id')->unique())
+            ->get()->keyBy(fn ($r) => $r->fab_program_id.':'.$r->business_job_id);
+
+        $rows = $stages->map(function (FdWoStage $s) use ($gate, $estimates, $fai) {
             $e = $s->elevation;
             $wo = $e->workOrder;
             // Legacy rows may have only the primary-assignee column and no pivot row yet
@@ -105,6 +110,9 @@ class ProgrammingQueueController extends Controller
                 'assignee_ids' => $assignees->pluck('id')->values(),
                 'assignee_names' => $assignees->pluck('name')->values(),
                 'elevation_id' => $e->id,
+                // CNC programs this line is cut with; a program new to the job owes a first article inspection.
+                'programs' => $e->programs->map(fn ($p) => ['id' => $p->id, 'label' => $p->label(),
+                    'fai_status' => $fai->get($p->id.':'.$wo?->business_job_id)?->status])->values(),
                 'elevation_tag' => $e->elevation_tag,
                 'elevation_type' => $e->elevationType?->name,
                 'quantity' => $e->quantity,

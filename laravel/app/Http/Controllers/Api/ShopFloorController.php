@@ -95,6 +95,18 @@ class ShopFloorController extends Controller
         return response()->json(['error' => 'Invalid PIN'], 401);
     }
 
+    /**
+     * Before a picked line is completed, ask for its QC inspection. Not asked of an admin signed in with their PIN
+     * on this tablet: they see the QC step on the line.
+     */
+    private function qcGuard(Request $request, array $targets)
+    {
+        $user = FdUser::where('active', true)->find((int) $request->input('fab_user_id'));
+        $admin = $user && $user->role === 'admin' && KioskToken::verify($request->header('X-Kiosk-Token'), $user);
+
+        return app(\App\Services\Quality\QcCompletionGuard::class)->check($request, $targets, $admin);
+    }
+
     public function cycleStage(Request $request, int $id)
     {
         $stage = FdWoStage::findOrFail($id);
@@ -102,6 +114,10 @@ class ShopFloorController extends Controller
 
         // Gate check runs OUTSIDE the try/catch so StageGatedException renders
         // itself as a 422 instead of being swallowed as a generic 500.
+        if ($next === 'complete' && ($ask = $this->qcGuard($request, [[$stage->elevation, [$stage->id]]]))) {
+            return $ask;
+        }
+
         $resolution = $this->overrides->resolve($request);
         $this->gate->guardStageTransition(
             $stage,
@@ -178,6 +194,9 @@ class ShopFloorController extends Controller
     {
         try {
             $elevation = FdWoElevation::findOrFail($id);
+            if ($request->filled('date_completed') && ($ask = $this->qcGuard($request, [[$elevation, null]]))) {
+                return $ask;
+            }
             // Only allow completion fields from the public shop route
             if ($request->has('date_completed')) {
                 $elevation->date_completed = $request->date_completed ?: null;
@@ -194,6 +213,10 @@ class ShopFloorController extends Controller
     public function bulkCompleteStages(Request $request, int $id)
     {
         $elevation = FdWoElevation::with('stages')->findOrFail($id);
+        $open = $elevation->stages->whereIn('status', ['pending', 'in_progress'])->pluck('id')->all();
+        if ($ask = $this->qcGuard($request, [[$elevation, $open]])) {
+            return $ask;
+        }
         $resolution = $this->overrides->resolve($request);
         $fabUserId = $request->input('fab_user_id') ?: null;
 
@@ -256,10 +279,16 @@ class ShopFloorController extends Controller
         ]);
 
         $wo = FdWorkOrder::with('elevations.stages')->findOrFail($id);
+        $target = mb_strtolower($data['stage_name']);
+        $ask = $this->qcGuard($request, $wo->elevations->map(fn ($e) => [$e, $e->stages
+            ->filter(fn ($s) => mb_strtolower($s->name) === $target && in_array($s->status, ['pending', 'in_progress'], true))
+            ->pluck('id')->all()])->all());
+        if ($ask) {
+            return $ask;
+        }
         $resolution = $this->overrides->resolve($request);
         $actor = $resolution['actor_label'] ?: 'Shop floor';
         $fabUserId = $data['fab_user_id'] ?? null;
-        $target = mb_strtolower($data['stage_name']);
         $today = $data['today'] ?? now()->toDateString();
 
         try {
@@ -601,9 +630,19 @@ class ShopFloorController extends Controller
             return response()->json(['message' => $e->getMessage()], 422);
         }
 
+        // A packet line's QC check re-confirms the signed-off points, so it cannot come before the sign-off. If the
+        // sign-off just finished a picked line, the tablet asks for the QC inspection now (admins see the step).
+        $qcDue = null;
+        if ($fabUser->role !== 'admin' && $elevation->fresh()->date_completed) {
+            $sample = \App\Models\ElevationInspectionSample::where('elevation_id', $elevation->id)->where('selected', true)
+                ->whereIn('status', \App\Models\ElevationInspectionSample::OPEN)->first();
+            $qcDue = $sample ? ['elevation_id' => $elevation->id, 'tag' => $elevation->elevation_tag, 'type' => $elevation->elevationType?->name] : null;
+        }
+
         return response()->json([
             'stages_completed' => $completed,
             'inspection' => $this->inspectionPayload($inspection->fresh()),
+            'qc_due' => $qcDue,
         ]);
     }
 

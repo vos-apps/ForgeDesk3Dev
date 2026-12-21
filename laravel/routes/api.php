@@ -126,6 +126,13 @@ Route::prefix('v1')->group(function () {
     Route::patch('/shop/inspection-items/{id}', [\App\Http\Controllers\Api\ShopFloorController::class, 'markInspectionItem'])->middleware('throttle:240,1');
     Route::post('/shop/elevations/{id}/inspection/sign-off', [\App\Http\Controllers\Api\ShopFloorController::class, 'signOffInspection'])->middleware('throttle:60,1');
     Route::post('/shop/elevations/{id}/inspection/verify', [\App\Http\Controllers\Api\ShopFloorController::class, 'verifyInspection'])->middleware('throttle:60,1');
+    // QC (finished elevation) and first article inspections (writes need the PIN's kiosk token).
+    Route::get('/shop/quality-inspections/due', [\App\Http\Controllers\Api\ShopInspectionController::class, 'due'])->middleware('throttle:120,1');
+    Route::get('/shop/elevations/{id}/qc-checklist', [\App\Http\Controllers\Api\ShopInspectionController::class, 'elevationChecklist'])->middleware('throttle:60,1');
+    Route::get('/shop/elevations/{id}/qc-self-check', [\App\Http\Controllers\Api\ShopInspectionController::class, 'selfCheck'])->middleware('throttle:60,1');
+    Route::post('/shop/elevations/{id}/qc-inspection', [\App\Http\Controllers\Api\ShopInspectionController::class, 'recordElevation'])->middleware('throttle:30,1');
+    Route::get('/shop/fai/{id}/checklist', [\App\Http\Controllers\Api\ShopInspectionController::class, 'faiChecklist'])->middleware('throttle:60,1');
+    Route::post('/shop/fai/{id}/inspection', [\App\Http\Controllers\Api\ShopInspectionController::class, 'recordFai'])->middleware('throttle:30,1');
     // ─────────────────────────────────────────────────────────────────────────
 
     // Photo links inside shipment report PDFs: a click from a PDF viewer carries no session, so these are
@@ -966,6 +973,11 @@ Route::middleware('auth:sanctum')->group(function () {
             Route::get('/programming-queue', [\App\Http\Controllers\Api\ProgrammingQueueController::class, 'index']);
             Route::post('/programming-queue/reorder', [\App\Http\Controllers\Api\ProgrammingQueueController::class, 'reorder'])->middleware('permission:fabrication.cut-lists.edit');
             Route::delete('/programming-queue/order', [\App\Http\Controllers\Api\ProgrammingQueueController::class, 'resetOrder'])->middleware('permission:fabrication.cut-lists.edit');
+            // CNC programs a line is cut with; a program's first run on a job opens a first article inspection.
+            Route::get('/fab-programs', [\App\Http\Controllers\Api\FabProgramController::class, 'search']);
+            Route::get('/elevations/{elevationId}/programs', [\App\Http\Controllers\Api\FabProgramController::class, 'index']);
+            Route::post('/elevations/{elevationId}/programs', [\App\Http\Controllers\Api\FabProgramController::class, 'store'])->middleware('permission:fabrication.cut-lists.edit');
+            Route::delete('/elevations/{elevationId}/programs/{programId}', [\App\Http\Controllers\Api\FabProgramController::class, 'destroy'])->middleware('permission:fabrication.cut-lists.edit');
             $se = \App\Http\Controllers\Api\ScheduleEntryController::class;
             Route::post('/schedule-entries', [$se, 'store'])->middleware('permission:fabrication.work-orders.edit');
             Route::patch('/schedule-entries/{id}', [$se, 'update'])->middleware('permission:fabrication.work-orders.edit');
@@ -1111,6 +1123,31 @@ Route::middleware('auth:sanctum')->group(function () {
             Route::get('/door-inspections/export/csv', [\App\Http\Controllers\Api\DoorInspectionController::class, 'exportCsv']);
             Route::get('/door-inspections/{elevation}', [\App\Http\Controllers\Api\DoorInspectionController::class, 'show'])->whereNumber('elevation');
             Route::post('/door-inspections/{elevation}/verify', [\App\Http\Controllers\Api\DoorInspectionController::class, 'verify'])->whereNumber('elevation')->middleware('permission:quality.verify');
+        });
+
+        // Fabrication inspections: QC sample of finished elevations (gates shipping) and first article inspections.
+        // Static paths before the {id} wildcard.
+        Route::middleware('permission:quality.inspections.view')->group(function () {
+            Route::get('/quality-inspections/due', [\App\Http\Controllers\Api\QualityInspectionController::class, 'due']);
+            Route::get('/quality-inspections/criteria', [\App\Http\Controllers\Api\QualityInspectionController::class, 'criteria']);
+            Route::post('/quality-inspections/criteria', [\App\Http\Controllers\Api\QualityInspectionController::class, 'storeCriterion'])->middleware('permission:quality.inspections.configure');
+            Route::put('/quality-inspections/criteria/{id}', [\App\Http\Controllers\Api\QualityInspectionController::class, 'updateCriterion'])->middleware('permission:quality.inspections.configure');
+            Route::delete('/quality-inspections/criteria/{id}', [\App\Http\Controllers\Api\QualityInspectionController::class, 'destroyCriterion'])->middleware('permission:quality.inspections.configure');
+            Route::get('/quality-inspections/compliance', [\App\Http\Controllers\Api\QualityInspectionReportController::class, 'compliance']);
+            Route::get('/quality-inspections/export/csv', [\App\Http\Controllers\Api\QualityInspectionReportController::class, 'exportCsv']);
+            Route::get('/quality-inspections/export/audit-pdf', [\App\Http\Controllers\Api\QualityInspectionReportController::class, 'auditPdf']);
+            Route::get('/quality-inspections/blank-sheet/{kind}', [\App\Http\Controllers\Api\QualityInspectionReportController::class, 'blankSheet'])->where('kind', 'fai|elevation');
+            Route::get('/quality-inspections/elevations/{elevationId}/checklist', [\App\Http\Controllers\Api\QualityInspectionController::class, 'elevationChecklist'])->middleware('permission:quality.inspections.perform');
+            Route::post('/quality-inspections/elevations/{elevationId}', [\App\Http\Controllers\Api\QualityInspectionController::class, 'recordElevation'])->middleware('permission:quality.inspections.perform');
+            Route::get('/quality-inspections/fai/{requirementId}/checklist', [\App\Http\Controllers\Api\QualityInspectionController::class, 'faiChecklist'])->middleware('permission:quality.inspections.perform');
+            Route::post('/quality-inspections/fai/{requirementId}', [\App\Http\Controllers\Api\QualityInspectionController::class, 'recordFai'])->middleware('permission:quality.inspections.perform');
+            Route::post('/quality-inspections/fai/{requirementId}/waive', [\App\Http\Controllers\Api\QualityInspectionController::class, 'waiveFai'])->middleware('permission:quality.inspections.configure');
+            Route::post('/quality-inspections/samples/{sampleId}/override', [\App\Http\Controllers\Api\QualityInspectionController::class, 'override'])->middleware('permission:quality.inspections.override');
+            Route::get('/quality-inspections', [\App\Http\Controllers\Api\QualityInspectionController::class, 'index']);
+            Route::get('/quality-inspections/{id}', [\App\Http\Controllers\Api\QualityInspectionController::class, 'show'])->whereNumber('id');
+            Route::get('/quality-inspections/{id}/photos/{photoId}', [\App\Http\Controllers\Api\QualityInspectionController::class, 'photo'])->whereNumber('id');
+            Route::get('/quality-inspections/{id}/signature', [\App\Http\Controllers\Api\QualityInspectionController::class, 'signature'])->whereNumber('id');
+            Route::post('/quality-inspections/{id}/quality-report', [\App\Http\Controllers\Api\QualityInspectionController::class, 'raiseQualityReport'])->whereNumber('id')->middleware('permission:quality.create');
         });
     });
 });

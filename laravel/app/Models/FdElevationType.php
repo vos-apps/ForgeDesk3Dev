@@ -9,9 +9,9 @@ class FdElevationType extends Model
 {
     protected $table = 'fd_elevation_types';
 
-    protected $fillable = ['name', 'color', 'sort_order', 'active', 'aliases', 'standard_joint_count', 'default_shipment_type_id'];
+    protected $fillable = ['name', 'color', 'sort_order', 'active', 'aliases', 'standard_joint_count', 'default_shipment_type_id', 'inspection_rate'];
 
-    protected $casts = ['active' => 'boolean', 'aliases' => 'array', 'standard_joint_count' => 'integer'];
+    protected $casts = ['active' => 'boolean', 'aliases' => 'array', 'standard_joint_count' => 'integer', 'inspection_rate' => 'integer'];
 
     /**
      * Every string that should resolve a work-order import row to this type:

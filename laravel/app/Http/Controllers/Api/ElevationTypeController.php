@@ -66,6 +66,7 @@ class ElevationTypeController extends Controller
             'aliases.*' => 'nullable|string|max:100',
             'standard_joint_count' => 'sometimes|nullable|integer|min:0|max:65535',
             'default_shipment_type_id' => 'sometimes|nullable|integer|exists:shipment_types,id',
+            'inspection_rate' => 'sometimes|nullable|integer|min:0|max:100',
         ]);
 
         $maxOrder = FdElevationType::max('sort_order') ?? 0;
@@ -76,6 +77,7 @@ class ElevationTypeController extends Controller
             'sort_order' => $request->sort_order ?? ($maxOrder + 1),
             'standard_joint_count' => $request->filled('standard_joint_count') ? (int) $request->standard_joint_count : null,
             'default_shipment_type_id' => $request->filled('default_shipment_type_id') ? (int) $request->default_shipment_type_id : null,
+            'inspection_rate' => (int) ($request->inspection_rate ?? 0),
             'active' => true,
         ]);
 
@@ -98,6 +100,7 @@ class ElevationTypeController extends Controller
             'aliases.*' => 'nullable|string|max:100',
             'standard_joint_count' => 'sometimes|nullable|integer|min:0|max:65535',
             'default_shipment_type_id' => 'sometimes|nullable|integer|exists:shipment_types,id',
+            'inspection_rate' => 'sometimes|nullable|integer|min:0|max:100',
         ]);
 
         $type = FdElevationType::findOrFail($id);
@@ -113,6 +116,16 @@ class ElevationTypeController extends Controller
 
         if ($request->has('default_shipment_type_id')) {
             $type->default_shipment_type_id = $request->filled('default_shipment_type_id') ? (int) $request->default_shipment_type_id : null;
+        }
+
+        // A rate change applies to lines drawn from now on; earlier draws keep the rate they were drawn at.
+        if ($request->has('inspection_rate')) {
+            $type->inspection_rate = (int) ($request->inspection_rate ?? 0);
+            if ($type->isDirty('inspection_rate')) {
+                \Illuminate\Support\Facades\Log::info('QC inspection rate changed', [
+                    'elevation_type' => $type->name, 'from' => $type->getOriginal('inspection_rate'), 'to' => $type->inspection_rate, 'user_id' => $request->user()?->id,
+                ]);
+            }
         }
 
         $type->save();

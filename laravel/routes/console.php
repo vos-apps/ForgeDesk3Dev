@@ -41,3 +41,6 @@ Schedule::command('calendar:add-holidays')->dailyAt('03:10')->withoutOverlapping
 
 // Flag any product whose cached on-hand total stops matching its bins (logs a warning; fix with --fix)
 Schedule::command('inventory:check-totals')->dailyAt('02:15')->withoutOverlapping();
+
+// Draw the QC inspection sample for any elevation the create hook missed
+Schedule::command('quality:inspections-reconcile')->dailyAt('02:40')->withoutOverlapping();

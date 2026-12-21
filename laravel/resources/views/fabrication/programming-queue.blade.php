@@ -103,10 +103,10 @@
             <thead>
               <tr>
                 <th></th><th>Job / release</th><th>Line</th><th>Steps</th><th>Requested</th><th>Due</th>
-                <th>Programmer</th><th>Status</th><th class="text-end"></th>
+                <th>Programmer</th><th title="CNC programs this line is cut with. A program new to the job needs a first article inspection.">Programs</th><th>Status</th><th class="text-end"></th>
               </tr>
             </thead>
-            <tbody id="pq-body"><tr><td colspan="9" class="text-center text-muted py-5">Loading…</td></tr></tbody>
+            <tbody id="pq-body"><tr><td colspan="10" class="text-center text-muted py-5">Loading…</td></tr></tbody>
           </table>
         </div>
       </div>
@@ -155,7 +155,7 @@ async function pqLoad(fromPoll) {
     pqRender();
   } catch (e) {
     console.error(e);
-    document.getElementById('pq-body').innerHTML = '<tr><td colspan="9" class="text-center text-danger py-5">Could not load the programming queue.</td></tr>';
+    document.getElementById('pq-body').innerHTML = '<tr><td colspan="10" class="text-center text-danger py-5">Could not load the programming queue.</td></tr>';
   }
 }
 
@@ -201,19 +201,19 @@ function pqRender() {
   const byJob = new Map();
   drafts.forEach(d => { if (!byJob.has(d.business_job_id)) byJob.set(d.business_job_id, []); byJob.get(d.business_job_id).push(d); });
   const draftHtml = drafts.length
-    ? `<tr><td colspan="9" class="bg-secondary-lt fw-medium small text-uppercase">Draft door &amp; frame configurations — active jobs, not yet reserved (${drafts.length} in ${byJob.size} jobs)</td></tr>`
+    ? `<tr><td colspan="10" class="bg-secondary-lt fw-medium small text-uppercase">Draft door &amp; frame configurations — active jobs, not yet reserved (${drafts.length} in ${byJob.size} jobs)</td></tr>`
       + [...byJob].map(([jobId, list]) => {
         const open = pqOpenJobs.has(jobId) || !!q;
         return `<tr class="pq-draft-job" style="cursor:pointer" onclick="pqToggleDraftJob(${jobId})">
           <td class="text-center"><i class="ti ti-chevron-${open ? 'down' : 'right'}"></i></td>
-          <td colspan="8"><span class="fw-medium">${esc(list[0].job_name || list[0].job_number || 'No job')}</span>
+          <td colspan="9"><span class="fw-medium">${esc(list[0].job_name || list[0].job_number || 'No job')}</span>
             <span class="small text-muted ms-2">${esc(list[0].job_number)}</span>
             <span class="badge bg-secondary-lt ms-2">${list.length} draft${list.length === 1 ? '' : 's'}</span></td>
         </tr>` + (open ? pqDraftGroupHtml(list) : '');
       }).join('')
     : '';
   document.getElementById('pq-body').innerHTML = (rows.length ? rows.map(pqRowHtml).join('')
-    : (drafts.length ? '' : '<tr><td colspan="9" class="text-center text-muted py-5">Nothing waiting for programming.</td></tr>')) + draftHtml;
+    : (drafts.length ? '' : '<tr><td colspan="10" class="text-center text-muted py-5">Nothing waiting for programming.</td></tr>')) + draftHtml;
 }
 
 function pqToggleDraftJob(id) {
@@ -226,7 +226,7 @@ function pqDraftGroupHtml(list) {
   const doors = list.filter(d => d.job_scope !== 'frame_only');
   const frames = list.filter(d => d.job_scope !== 'door_only');
   const section = (title, items, kind) => items.length
-    ? `<tr class="pq-draft-kind"><td></td><td colspan="8" class="ps-4 small fw-medium text-uppercase text-muted">${title} (${items.length})</td></tr>` + items.map(d => pqDraftHtml(d, kind)).join('')
+    ? `<tr class="pq-draft-kind"><td></td><td colspan="9" class="ps-4 small fw-medium text-uppercase text-muted">${title} (${items.length})</td></tr>` + items.map(d => pqDraftHtml(d, kind)).join('')
     : '';
   return section('Doors', doors, 'door') + section('Frames', frames, 'frame');
 }
@@ -237,7 +237,7 @@ function pqDraftHtml(d, kind) {
     <td></td>
     <td class="ps-5"><a href="${href}">${esc(d.tags.join(', ') || 'Config #' + d.configuration_id)}</a></td>
     <td>${kind === 'door' ? 'Door' : 'Frame'}${d.quantity > 1 ? `<div class="small">qty ${esc(d.quantity)}</div>` : ''}</td>
-    <td colspan="5"><span class="badge bg-secondary-lt">Draft</span></td>
+    <td colspan="6"><span class="badge bg-secondary-lt">Draft</span></td>
     <td class="text-end"><a class="btn btn-sm btn-outline-secondary" href="${href}">Open</a></td>
   </tr>`;
 }
@@ -253,7 +253,7 @@ function pqRowHtml(r) {
     </select>` + (r.assignee_ids.length > 1 ? `<div class="small text-muted">+ ${esc(r.assignee_names.slice(1).join(', '))}</div>` : '');
   let action = '';
   if (r.status === 'pending') action = `<button class="btn btn-sm btn-primary" data-permission="fabrication.work-orders.edit" onclick="pqSet(${r.stage_id}, 'in_progress')">Start</button>`;
-  else if (r.status === 'in_progress') action = `<button class="btn btn-sm btn-success" data-permission="fabrication.work-orders.edit" onclick="pqSet(${r.stage_id}, 'complete')">Complete</button>`;
+  else if (r.status === 'in_progress') action = `<button class="btn btn-sm btn-success" data-permission="fabrication.work-orders.edit" onclick="pqComplete(${r.stage_id})">Complete</button>`;
   else action = `<button class="btn btn-sm btn-outline-secondary" data-permission="fabrication.work-orders.edit" onclick="pqSet(${r.stage_id}, 'pending')">Reopen</button>`;
 
   const canDrag = !done && typeof hasPermission === 'function' && hasPermission('fabrication.cut-lists.edit');
@@ -267,6 +267,7 @@ function pqRowHtml(r) {
     <td>${fmtDate(r.date_requested)}</td>
     <td class="${overdue ? 'text-danger fw-medium' : ''}">${fmtDate(r.due_date)}</td>
     <td>${who}</td>
+    <td>${pqProgramsCell(r)}</td>
     <td><span class="badge ${badge}">${label}</span></td>
     <td class="text-end text-nowrap">${action}</td>
   </tr>`;
@@ -347,6 +348,49 @@ async function pqSet(id, status) {
   try { await pqPatch(id, { status, log_message: 'Status changed via Programming Queue' }); }
   catch (e) { pqToast(e.message); }
   pqLoad();
+}
+
+// ── CNC programs and first articles ─────────────────────────────────────
+const PQ_FAI = { required: ['bg-yellow-lt', 'FAI due'], failed: ['bg-red-lt', 'FAI failed'], passed: ['bg-success-lt', 'FAI passed'], waived: ['bg-secondary-lt', 'FAI waived'] };
+function pqProgramsCell(r) {
+  const canEdit = typeof hasPermission !== 'function' || hasPermission('fabrication.cut-lists.edit');
+  const chips = (r.programs || []).map(p => {
+    const [cls, txt] = PQ_FAI[p.fai_status] || ['bg-secondary-lt', ''];
+    return `<div class="text-nowrap"><span class="fw-medium">${esc(p.label)}</span> <span class="badge ${cls}">${txt}</span>${canEdit
+      ? ` <a href="#" class="text-muted" title="Remove" onclick="pqRemoveProgram(${r.elevation_id}, ${p.id});return false"><i class="ti ti-x"></i></a>` : ''}</div>`;
+  }).join('');
+  return chips + (canEdit ? `<button class="btn btn-sm btn-ghost-primary px-1" onclick="pqAddProgram(${r.elevation_id})"><i class="ti ti-plus"></i>Program</button>` : '');
+}
+
+async function pqAddProgram(elevationId) {
+  const input = prompt('CNC program number (add the revision after a space and "rev", e.g. "SF-HEAD-12 rev B"):');
+  if (!input || !input.trim()) return false;
+  const m = input.trim().match(/^(.*?)(?:\s+rev\.?\s*(\S+))?$/i);
+  const r = await API(`/elevations/${elevationId}/programs`, { method: 'POST', body: JSON.stringify({ program_number: m[1], revision: m[2] || null }) });
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok) { pqToast(d.message || 'Could not record the program.'); return false; }
+  const added = d.find(p => p.fai_status === 'required');
+  if (added) pqToast(`First article inspection opened for ${added.label} on this job.`, 'success');
+  pqLoad();
+  return true;
+}
+
+async function pqRemoveProgram(elevationId, programId) {
+  if (!confirm('Remove this program from the line?')) return;
+  const r = await API(`/elevations/${elevationId}/programs/${programId}`, { method: 'DELETE' });
+  if (!r.ok) pqToast('Could not remove it.');
+  pqLoad();
+}
+
+// Finishing programming with no program recorded leaves the first article untracked: ask for it first.
+async function pqComplete(stageId) {
+  const row = pqRows.find(r => r.stage_id === stageId);
+  if (row && !(row.programs || []).length) {
+    if (confirm('No CNC program is recorded for this line, so its first article inspection cannot be tracked. Record the program now?')) {
+      if (!(await pqAddProgram(row.elevation_id))) return;
+    }
+  }
+  pqSet(stageId, 'complete');
 }
 
 async function pqAssign(id, userId) {

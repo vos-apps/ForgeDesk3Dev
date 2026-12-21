@@ -260,7 +260,7 @@ class FieldSync
                 'synced_at' => $now,
             ] + ($withWorkOrders ? ['work_orders' => json_encode($this->shipmentWorkOrders($s))] : [])
               + ($withPreTrip ? ['pre_trip' => $this->preTripResult($s)] : [])
-              + ($withNotes ? ['notes' => $s->notes] : []))->all();
+              + ($withNotes ? ['notes' => $this->shipmentNotes($s)] : []))->all();
 
         $updated = ['job_label', 'destination', 'carrier', 'pickup_name', 'pickup_address', 'pickup_lat', 'pickup_lng', 'dropoff_name', 'dropoff_address', 'dropoff_lat', 'dropoff_lng', 'ship_date', 'status', 'loads', 'pre_checklist', 'checklist', 'is_active', 'synced_at'];
         if ($withWorkOrders) {
@@ -281,6 +281,16 @@ class FieldSync
         });
 
         return count($rows);
+    }
+
+    /** The shipment's notes, led by the QC hold when one keeps the truck from leaving (shown on phones as is). */
+    private function shipmentNotes(Shipment $s): ?string
+    {
+        $hold = in_array($s->status, ['draft', 'pre_check_done'], true)
+            ? app(\App\Services\Quality\ShipmentInspectionGate::class)->holdReason($s)
+            : null;
+
+        return collect([$hold, $s->notes])->filter()->implode("\n\n") ?: null;
     }
 
     /**
@@ -860,6 +870,9 @@ class FieldSync
         }
         if ($shipment->status !== 'pre_check_done') {
             return ['needs_review', "Shipment is {$shipment->status}, not ready to ship.", null];
+        }
+        if ($qcHold = app(\App\Services\Quality\ShipmentInspectionGate::class)->holdReason($shipment)) {
+            return ['needs_review', $qcHold, null];
         }
         $shipment->update(['status' => 'shipped', 'shipped_at' => now(), 'ship_date' => $shipment->ship_date ?? now()->toDateString()]);
 

@@ -24,6 +24,7 @@
           <div class="card"><div class="list-group list-group-flush" id="reportNav"></div></div>
         </div>
         <div class="col-lg-9">
+          <div id="qcHoldBanner"></div>
           <div id="verifyBanner"></div>
           <div data-section="details"></div>
           <div data-section="elevations" class="d-none"></div>
@@ -87,6 +88,7 @@
     renderDetails();
     renderElevations();
     renderVerifyBanner();
+    renderQcHold();
     renderTickets();
     renderBoxes();
 
@@ -318,6 +320,29 @@
   const docKb = b => b >= 1048576 ? (b / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(b / 1024)) + ' KB';
   const docUrl = d => `/api/v1/shipments/${S.id}/documents/${d.id}`;
 
+  // An elevation on the load picked for QC and not yet passed keeps the truck in the yard.
+  function renderQcHold() {
+    const el = document.getElementById('qcHoldBanner');
+    if (!S.qc_hold) { el.innerHTML = ''; return; }
+    const canRelease = typeof hasPermission === 'function' && hasPermission('quality.inspections.override');
+    const rows = (S.qc_blockers || []).map(b => `<li>${esc(b.label)}${b.status === 'failed' ? ' <span class="badge bg-red-lt">failed QC</span>' : ''}
+        ${canRelease && b.sample_id ? ` <button class="btn btn-sm btn-outline-danger ms-2" onclick="releaseQc(${b.sample_id}, '${esc(b.label)}')">Release without inspection</button>` : ''}</li>`).join('');
+    el.innerHTML = `<div class="alert alert-danger d-flex gap-3 mb-3"><i class="ti ti-truck-off fs-2"></i><div class="flex-grow-1">
+      <b>Held for QC inspection.</b> This shipment cannot ship or be picked up until these elevations pass their QC inspection
+      (recorded on the shop floor display or under <a href="/fabrication/quality#inspections">Quality &rarr; Inspections</a>):
+      <ul class="mb-0 mt-1">${rows}</ul></div></div>`;
+  }
+
+  async function releaseQc(sampleId, label) {
+    const reason = prompt(`Release ${label} to ship WITHOUT a passed QC inspection? This is logged on the compliance audit. Reason:`);
+    if (!reason) return;
+    try {
+      await flApi(`/quality-inspections/samples/${sampleId}/override`, 'POST', { reason });
+      showNotification('Released from the QC hold.', 'success');
+      load();
+    } catch (e) { /* flApi already showed the error */ }
+  }
+
   function renderVerifyBanner() {
     const el = document.getElementById('verifyBanner');
     if (S.status === 'awaiting_verification') {
@@ -512,7 +537,8 @@
         <button class="btn btn-sm" onclick="splitShipment()" ${rows.length ? '' : 'disabled'}><i class="ti ti-arrows-split me-1"></i>Split into another trip</button>` : ''}
         ${canFlagElevs() ? `<button class="btn btn-sm" onclick="previouslyDelivered()"><i class="ti ti-truck-delivery me-1"></i>Previously delivered…</button>` : ''}</div></div>
       <div class="table-responsive"><table class="table card-table table-vcenter"><thead><tr><th>Elevation</th><th>Type</th><th>Qty</th><th>Delivery</th><th></th></tr></thead><tbody>
-      ${rows.map(e => `<tr><td class="fw-bold">${esc(e.tag || '#' + e.id)}</td><td>${esc(e.type || '—')}</td>
+      ${rows.map(e => `<tr${e.qc_pending ? ` style="background-image:repeating-linear-gradient(135deg, rgba(247,103,7,.22) 0 6px, transparent 6px 12px);box-shadow:inset 4px 0 0 #f76707" title="QC inspection pending"` : ''}>
+        <td class="fw-bold">${esc(e.tag || '#' + e.id)}${e.qc_pending ? `<div class="small fw-normal" style="color:#c2410c"><i class="ti ti-zoom-check me-1"></i>${e.qc_pending === 'failed' ? 'Failed QC — re-inspection pending' : 'QC inspection pending'}</div>` : ''}</td><td>${esc(e.type || '—')}</td>
         <td>${e.ship_quantity != null ? `<span class="fw-bold text-warning">${e.ship_quantity}</span> <span class="text-muted">of ${e.quantity}</span>` : (e.quantity ?? '')}</td>
         <td>${e.partial ? flBadge('Partial', 'warning') + `<div class="small text-muted">${esc(e.partial_note || '')}</div>` : '<span class="text-muted">Complete</span>'}
           ${!e.partial && !e.complete ? '<div class="small text-warning"><i class="ti ti-alert-triangle me-1"></i>Not complete on the work order' + (openSteps(e) ? ' <span class="text-muted">(' + esc(openSteps(e)) + ')</span>' : '') + '</div>' : ''}

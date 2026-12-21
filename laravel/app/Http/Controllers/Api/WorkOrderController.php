@@ -125,7 +125,15 @@ class WorkOrderController extends Controller
                 'download_url' => "/api/v1/work-orders/{$wo->id}/drawings/{$d->id}/download",
                 'created_at' => $d->created_at->toIso8601String(),
             ])->values();
-            $data['elevations'] = $wo->elevations->map(fn ($e) => $this->formatElevation($e))->values();
+            // Admins see each picked line's QC inspection as a step; for everyone else it stays hidden
+            // until they complete the line and are asked to inspect it.
+            $qc = request()->user()?->isAdmin()
+                ? \App\Models\ElevationInspectionSample::whereIn('elevation_id', $wo->elevations->pluck('id'))->where('selected', true)
+                    ->where('status', '!=', 'voided')->get()->keyBy('elevation_id')
+                : collect();
+            $data['elevations'] = $wo->elevations->map(fn ($e) => $this->formatElevation($e) + [
+                'qc_step' => ($s = $qc->get($e->id)) ? ['sample_id' => $s->id, 'status' => $s->status] : null,
+            ])->values();
 
             return response()->json($data);
         } catch (\Exception $e) {

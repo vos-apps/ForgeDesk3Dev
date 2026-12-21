@@ -998,6 +998,7 @@
 @endsection
 
 @push('scripts')
+@include('partials.qc-completion-guard')
 <script>
 // ============================================================
 // Globals
@@ -2798,6 +2799,32 @@ function renderElevations(elevations) {
     </div>`;
 }
 
+// Admins only (the API sends qc_step to admins): a line picked for QC shows its inspection as a last step.
+const QC_STEP = { required: ['bg-orange-lt', 'Due'], failed: ['bg-red-lt', 'Failed — re-inspect'], passed: ['bg-success-lt', 'Passed'], overridden: ['bg-secondary-lt', 'Released'] };
+function qcStepLabel(q) { return QC_STEP[q.status] || ['bg-secondary-lt', q.status]; }
+function qcStepPip(e) {
+    const q = e.qc_step;
+    if (!q) return '';
+    const open = ['required', 'failed'].includes(q.status);
+    return `<span class="pip ${open ? 'pip-in_progress' : 'pip-complete'}" style="cursor:pointer;outline:2px dashed var(--tblr-orange);outline-offset:1px"
+        title="QC inspection: ${esc(qcStepLabel(q)[1])} (picked for QC, visible to admins only)${open ? ' — click to inspect' : ''}"
+        onclick="${open ? `inspectQcStep(${e.id})` : ''}"></span>`;
+}
+function qcStepRow(e) {
+    const q = e.qc_step;
+    if (!q) return '';
+    const [cls, label] = qcStepLabel(q);
+    const open = ['required', 'failed'].includes(q.status);
+    return `<tr>
+        <td style="padding-left:2rem" class="small"><i class="ti ti-zoom-check text-orange me-1"></i>QC inspection <span class="text-secondary">(admins only)</span></td>
+        <td><span class="badge ${cls}" ${open ? `style="cursor:pointer" onclick="inspectQcStep(${e.id})"` : ''}>${label}</span></td>
+        <td colspan="4" class="text-secondary small">${open ? 'Picked for QC. Inspect any time; others are asked to when they complete the line.' : ''}</td>
+    </tr>`;
+}
+async function inspectQcStep(elevId) {
+    if (await QcGuard.inspect(elevId)) await reloadWODetailKeepExpanded();
+}
+
 function elevRow(e) {
     let typeBadge = '<span class="text-secondary">—</span>';
     if (e.elevation_type) {
@@ -2816,7 +2843,7 @@ function elevRow(e) {
             title="${esc(tip)}"
             onclick="cycleStage(${s.id},'${s.status}',event)"
             oncontextmenu="stageContextMenu(${s.id},'${s.status}',event)"></span>`;
-    }).join('');
+    }).join('') + qcStepPip(e);
 
     const completedInfo = e.date_completed
         ? `<span class="badge bg-success-lt">${e.date_completed}</span>${e.completed_by_name ? `<br><small class="text-secondary">${esc(e.completed_by_name)}</small>` : ''}`
@@ -2843,7 +2870,7 @@ function elevRow(e) {
             <td class="text-secondary small">${s.minutes_per_joint != null ? s.minutes_per_joint + ' min/jt' : '—'}</td>
             <td class="text-secondary small">${s.started_at ? new Date(s.started_at).toLocaleDateString() : '—'}</td>
             <td class="text-secondary small">${s.completed_at ? new Date(s.completed_at).toLocaleDateString() : '—'}${s.completed_by_name ? `<br><span class="text-secondary" style="font-size:.7rem">${esc(s.completed_by_name)}</span>` : ''}</td>
-        </tr>`).join('');
+        </tr>`).join('') + qcStepRow(e);
 
     const stageDetailBlock = hasStages ? `
         <tr id="elev-stages-${e.id}" style="display:none">
@@ -3068,15 +3095,20 @@ function stageBlocker(stage, siblings) {
 
 async function setStageStatus(stageId, status) {
     try {
+        let qcAck = false;
         const send = (override) => API(`/work-order-stages/${stageId}`, {
             method: 'PATCH',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(override
-                ? { status, override: true, log_message: 'Gate overridden from Work Orders screen' }
-                : { status }),
+            body: JSON.stringify({
+                ...(override ? { status, override: true, log_message: 'Gate overridden from Work Orders screen' } : { status }),
+                ...(qcAck ? { qc_ack: true } : {}),
+            }),
         });
 
         let r = await send(false);
+        // Last step of a line picked for QC: inspect it first, or complete without it.
+        r = await QcGuard.handle(r, () => { qcAck = true; return send(false); });
+        if (!r) return;
         if (!r.ok) {
             const err = await r.json().catch(() => ({}));
             if (err.code === 'stage_gated'
@@ -3156,14 +3188,15 @@ async function confirmElevComplete() {
     try {
         // Only the completion date — `completed_by_id` is left untouched (the
         // bulk flow is the only place a fabricator credit is captured).
-        await API(`/elevations/${_elevPromptId}`, {
+        const promptId = _elevPromptId;
+        document.getElementById('elev-complete-prompt').style.display = 'none';
+        const body = { date_completed: new Date().toISOString().slice(0, 10) };
+        const send = () => API(`/elevations/${promptId}`, {
             method: 'PATCH',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-                date_completed: new Date().toISOString().slice(0, 10),
-            }),
+            body: JSON.stringify(body),
         });
-        document.getElementById('elev-complete-prompt').style.display = 'none';
+        if (!(await QcGuard.handle(await send(), () => { body.qc_ack = true; return send(); }))) { _elevPromptId = null; return; }
         _elevPromptId = null;
         const expanded = getExpandedElevationIds();
         const r = await API(`/work-orders/${currentWO.id}`);
@@ -3318,12 +3351,15 @@ function _bcpDone(confirmed) {
 // Send a bulk-complete request, retrying once with an override if a stage gate
 // blocks it and the user agrees.
 async function sendBulkComplete(url, payload, failMsg) {
+    let qcAck = false;
     const send = (override) => API(url, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(override ? { ...payload, override: true } : payload),
+        body: JSON.stringify({ ...payload, ...(override ? { override: true } : {}), ...(qcAck ? { qc_ack: true } : {}) }),
     });
     let r = await send(false);
+    r = await QcGuard.handle(r, () => { qcAck = true; return send(false); });
+    if (!r) return null;
     if (!r.ok) {
         const err = await r.json().catch(() => ({}));
         if (err.code === 'stage_gated'
@@ -3475,11 +3511,13 @@ async function saveElev() {
     try {
         let resp;
         if (isEdit) {
-            resp = await API(`/elevations/${elevId}`, {
+            const send = () => API(`/elevations/${elevId}`, {
                 method: 'PATCH',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify(body),
             });
+            resp = await QcGuard.handle(await send(), () => { body.qc_ack = true; return send(); });
+            if (!resp) return;
         } else {
             resp = await API(`/work-orders/${currentWO.id}/elevations`, {
                 method: 'POST',

@@ -17,7 +17,7 @@
             <div class="col">
               <div class="page-pretitle">Fabrication</div>
               <h1 class="page-title">Quality</h1>
-              <p class="text-muted">Quality-issue reports matched to work order elevations, and door / frame inspection sign-offs from the shop floor</p>
+              <p class="text-muted">Quality-issue reports matched to work order elevations, door / frame inspection sign-offs, and fabrication QC and first article inspections</p>
             </div>
             <div class="col-auto ms-auto d-print-none">
               <div class="btn-list">
@@ -35,6 +35,7 @@
           <ul class="nav nav-tabs mb-3" role="tablist">
             <li class="nav-item"><button class="nav-link active" id="qr-tab-btn-reports" data-bs-toggle="tab" data-bs-target="#qr-tab-reports" type="button" role="tab">Quality Reports</button></li>
             <li class="nav-item"><button class="nav-link" id="qr-tab-btn-doors" data-bs-toggle="tab" data-bs-target="#qr-tab-doors" type="button" role="tab" onclick="diActivate()">Door Inspections</button></li>
+            <li class="nav-item" data-permission="quality.inspections.view"><button class="nav-link" id="qr-tab-btn-inspections" data-bs-toggle="tab" data-bs-target="#qr-tab-inspections" type="button" role="tab" onclick="qiActivate()">Inspections <span class="badge bg-red text-white ms-1" id="qi-due-badge" style="display:none"></span></button></li>
           </ul>
           <div class="tab-content">
           <div class="tab-pane active show" id="qr-tab-reports" role="tabpanel">
@@ -209,6 +210,105 @@
               <div class="card-footer text-muted small" id="di-foot" style="display:none"></div>
             </div>
           </div>{{-- /#qr-tab-doors --}}
+
+          <div class="tab-pane" id="qr-tab-inspections" role="tabpanel">
+            <div class="d-flex flex-wrap align-items-center gap-2 mb-3">
+              <div class="btn-group" role="group" id="qi-views">
+                <button class="btn btn-outline-primary active" data-view="due" onclick="qiView('due')"><i class="ti ti-list-check me-1"></i>Due</button>
+                <button class="btn btn-outline-primary" data-view="log" onclick="qiView('log')"><i class="ti ti-history me-1"></i>Log</button>
+                <button class="btn btn-outline-primary" data-view="compliance" onclick="qiView('compliance')"><i class="ti ti-report-analytics me-1"></i>Compliance</button>
+                <button class="btn btn-outline-primary" data-view="sheets" onclick="qiView('sheets')"><i class="ti ti-clipboard-list me-1"></i>Check sheets</button>
+              </div>
+              <div class="ms-auto btn-list">
+                <button class="btn btn-outline-secondary" onclick="qiBlank('fai')"><i class="ti ti-printer me-1"></i>Blank FAI sheet</button>
+                <button class="btn btn-outline-secondary" onclick="qiBlank('elevation')"><i class="ti ti-printer me-1"></i>Blank QC sheet</button>
+              </div>
+            </div>
+
+            {{-- Due --}}
+            <div id="qi-view-due">
+              <div class="alert alert-warning" id="qi-not-enforced" style="display:none">The QC shipping hold is switched off (QC_ENFORCE_SHIPPING=false): picked elevations can ship without an inspection.</div>
+              <div class="card mb-3" id="qi-holds-card" style="display:none">
+                <div class="card-header"><h3 class="card-title"><i class="ti ti-truck-off text-danger me-1"></i>Shipments held for QC</h3></div>
+                <div class="table-responsive"><table class="table table-vcenter card-table">
+                  <thead><tr><th>Shipment</th><th>Ship date</th><th>Waiting on</th><th class="w-1"></th></tr></thead>
+                  <tbody id="qi-holds-body"></tbody>
+                </table></div>
+              </div>
+              <div class="card mb-3">
+                <div class="card-header"><h3 class="card-title">Finished elevations to QC inspect</h3>
+                  <div class="card-subtitle ms-2 text-muted">Picked at work order upload; shown once marked complete. A picked elevation cannot ship until it passes.</div></div>
+                <div class="table-responsive"><table class="table table-vcenter card-table">
+                  <thead><tr><th>Elevation</th><th>Type</th><th>Work order</th><th>Completed</th><th>Ships</th><th>Status</th><th class="w-1"></th></tr></thead>
+                  <tbody id="qi-due-body"><tr><td colspan="7" class="text-muted text-center py-3">Loading…</td></tr></tbody>
+                </table></div>
+              </div>
+              <div class="card mb-3">
+                <div class="card-header"><h3 class="card-title">First article inspections due</h3>
+                  <div class="card-subtitle ms-2 text-muted">A CNC program's first run on each job. Opened when the programmer records the program on a line.</div></div>
+                <div class="table-responsive"><table class="table table-vcenter card-table">
+                  <thead><tr><th>Program</th><th>Machine</th><th>Job</th><th>First line</th><th>Opened</th><th>Status</th><th class="w-1"></th></tr></thead>
+                  <tbody id="qi-fai-body"></tbody>
+                </table></div>
+              </div>
+              <div class="card mb-3" id="qi-upcoming-card" style="display:none">
+                <div class="card-header"><h3 class="card-title"><i class="ti ti-eye-off me-1"></i>Picked, not complete yet <span class="badge bg-secondary-lt ms-1">Admins only</span></h3>
+                  <div class="card-subtitle ms-2 text-muted">Nobody else sees these until the elevation is marked complete.</div></div>
+                <div class="table-responsive"><table class="table table-vcenter card-table">
+                  <thead><tr><th>Elevation</th><th>Type</th><th>Work order</th><th>Ships</th><th>Rate</th></tr></thead>
+                  <tbody id="qi-upcoming-body"></tbody>
+                </table></div>
+              </div>
+            </div>
+
+            {{-- Log --}}
+            <div id="qi-view-log" style="display:none">
+              <div class="card mb-3"><div class="card-body"><div class="row g-2 align-items-end">
+                <div class="col-md-2"><label class="form-label">Kind</label><select class="form-select" id="qi-f-kind" onchange="qiLoadLog(1)"><option value="">All</option><option value="elevation">QC</option><option value="fai">First article</option></select></div>
+                <div class="col-md-2"><label class="form-label">Result</label><select class="form-select" id="qi-f-result" onchange="qiLoadLog(1)"><option value="">All</option><option value="pass">Pass</option><option value="fail">Fail</option></select></div>
+                <div class="col-md-2"><label class="form-label">From</label><input type="date" class="form-control" id="qi-f-from" onchange="qiLoadLog(1)"></div>
+                <div class="col-md-2"><label class="form-label">To</label><input type="date" class="form-control" id="qi-f-to" onchange="qiLoadLog(1)"></div>
+                <div class="col-md-2"><label class="form-check"><input type="checkbox" class="form-check-input" id="qi-f-self" onchange="qiLoadLog(1)"><span class="form-check-label">Self-inspected only</span></label></div>
+                <div class="col-md-2 text-end"><button class="btn btn-outline-primary" onclick="qiCsv()"><i class="ti ti-file-spreadsheet me-1"></i>CSV</button></div>
+              </div></div></div>
+              <div class="card">
+                <div class="table-responsive"><table class="table table-vcenter card-table table-hover">
+                  <thead><tr><th>When</th><th>Kind</th><th>What</th><th>Inspector</th><th>Result</th><th></th></tr></thead>
+                  <tbody id="qi-log-body"></tbody>
+                </table></div>
+                <div class="card-footer d-flex align-items-center"><span class="text-muted" id="qi-log-count"></span><div class="ms-auto btn-list" id="qi-log-pages"></div></div>
+              </div>
+            </div>
+
+            {{-- Compliance --}}
+            <div id="qi-view-compliance" style="display:none">
+              <div class="card mb-3"><div class="card-body"><div class="row g-2 align-items-end">
+                <div class="col-md-3"><label class="form-label">From</label><input type="date" class="form-control" id="qi-c-from"></div>
+                <div class="col-md-3"><label class="form-label">To</label><input type="date" class="form-control" id="qi-c-to"></div>
+                <div class="col-md-6 btn-list justify-content-end">
+                  <button class="btn btn-primary" onclick="qiLoadCompliance()"><i class="ti ti-refresh me-1"></i>Run</button>
+                  <button class="btn btn-outline-primary" onclick="qiAuditPdf()"><i class="ti ti-file-type-pdf me-1"></i>Audit PDF</button>
+                  <button class="btn btn-outline-primary" onclick="qiCsv(true)"><i class="ti ti-file-spreadsheet me-1"></i>Log CSV</button>
+                </div>
+              </div></div></div>
+              <div id="qi-compliance-body"></div>
+            </div>
+
+            {{-- Check sheets --}}
+            <div id="qi-view-sheets" style="display:none">
+              <div class="card">
+                <div class="card-header">
+                  <select class="form-select w-auto" id="qi-s-kind" onchange="qiRenderSheets()"><option value="elevation">QC (finished elevation)</option><option value="fai">First article</option></select>
+                  <div class="card-subtitle ms-3 text-muted">Door / frame lines with a configured packet are checked against the packet's own inspection points.</div>
+                  <button class="btn btn-primary ms-auto" data-permission="quality.inspections.configure" onclick="qiEditCriterion(null)"><i class="ti ti-plus me-1"></i>Add line</button>
+                </div>
+                <div class="table-responsive"><table class="table table-vcenter card-table">
+                  <thead><tr><th>Section</th><th>Check</th><th>Input</th><th>Tolerance</th><th>Types</th><th>Flags</th><th class="w-1"></th></tr></thead>
+                  <tbody id="qi-sheets-body"></tbody>
+                </table></div>
+              </div>
+            </div>
+          </div>{{-- /#qr-tab-inspections --}}
           </div>{{-- /.tab-content --}}
         </div>
       </main>
@@ -438,9 +538,68 @@
         </div>
       </div>
     </div>
+
+    <div class="modal modal-blur fade" id="qi-form-modal" tabindex="-1">
+      <div class="modal-dialog modal-xl modal-dialog-scrollable">
+        <div class="modal-content">
+          <div class="modal-header"><div><h5 class="modal-title" id="qi-form-title">Inspection</h5><div class="text-muted small" id="qi-form-sub"></div></div><button type="button" class="btn-close" data-bs-dismiss="modal"></button></div>
+          <div class="modal-body">
+            <div class="row g-2 mb-2" id="qi-fai-header" style="display:none">
+              <div class="col-md-3"><label class="form-label">Machine</label><select class="form-select" id="qi-h-machine"><option value="">—</option></select></div>
+              <div class="col-md-3"><label class="form-label">Part / profile</label><input class="form-control" id="qi-h-part"></div>
+              <div class="col-md-3"><label class="form-label">Finish</label><input class="form-control" id="qi-h-finish"></div>
+              <div class="col-md-3"><label class="form-label">Operator</label><input class="form-control" id="qi-h-operator"></div>
+            </div>
+            <div id="qi-form-body"></div>
+          </div>
+          <div class="modal-footer">
+            <span class="me-auto text-muted" id="qi-form-summary"></span>
+            <button class="btn btn-link" data-bs-dismiss="modal">Cancel</button>
+            <button class="btn btn-primary" id="qi-form-submit" onclick="qiSubmit()"><i class="ti ti-check me-1"></i>Submit inspection</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="modal modal-blur fade" id="qi-detail-modal" tabindex="-1">
+      <div class="modal-dialog modal-lg modal-dialog-scrollable">
+        <div class="modal-content">
+          <div class="modal-header"><h5 class="modal-title" id="qi-d-title">Inspection</h5><button type="button" class="btn-close" data-bs-dismiss="modal"></button></div>
+          <div class="modal-body" id="qi-d-body"></div>
+          <div class="modal-footer" id="qi-d-foot"></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="modal modal-blur fade" id="qi-criterion-modal" tabindex="-1">
+      <div class="modal-dialog">
+        <div class="modal-content">
+          <div class="modal-header"><h5 class="modal-title">Check sheet line</h5><button type="button" class="btn-close" data-bs-dismiss="modal"></button></div>
+          <div class="modal-body">
+            <input type="hidden" id="qi-cr-id">
+            <div class="row g-2">
+              <div class="col-md-5"><label class="form-label">Section</label><input class="form-control" id="qi-cr-section" placeholder="e.g. Dimensions"></div>
+              <div class="col-md-7"><label class="form-label">Check</label><input class="form-control" id="qi-cr-label"></div>
+              <div class="col-md-4"><label class="form-label">Input</label><select class="form-select" id="qi-cr-input" onchange="qiCrInputChanged()"><option value="pass_fail">Pass / fail</option><option value="measurement">Measurement</option><option value="text">Text</option></select></div>
+              <div class="col-md-2 qi-cr-meas"><label class="form-label">Unit</label><input class="form-control" id="qi-cr-unit" placeholder="in"></div>
+              <div class="col-md-3 qi-cr-meas"><label class="form-label">Tol +</label><input type="number" step="0.0001" min="0" class="form-control" id="qi-cr-plus"></div>
+              <div class="col-md-3 qi-cr-meas"><label class="form-label">Tol −</label><input type="number" step="0.0001" min="0" class="form-control" id="qi-cr-minus" placeholder="same"></div>
+              <div class="col-12" id="qi-cr-types-wrap"><label class="form-label">Elevation types (none ticked = all)</label><div id="qi-cr-types" class="d-flex flex-wrap gap-3"></div></div>
+              <div class="col-12 d-flex flex-wrap gap-3">
+                <label class="form-check"><input type="checkbox" class="form-check-input" id="qi-cr-required" checked><span class="form-check-label">Required</span></label>
+                <label class="form-check"><input type="checkbox" class="form-check-input" id="qi-cr-critical"><span class="form-check-label">Critical</span></label>
+                <label class="form-check"><input type="checkbox" class="form-check-input" id="qi-cr-photo"><span class="form-check-label">Photo required</span></label>
+              </div>
+            </div>
+          </div>
+          <div class="modal-footer"><button class="btn btn-link" data-bs-dismiss="modal">Cancel</button><button class="btn btn-primary" onclick="qiSaveCriterion()">Save</button></div>
+        </div>
+      </div>
+    </div>
 @endsection
 
 @push('scripts')
+@include('partials.qc-inspection-form')
 <script src="https://cdn.jsdelivr.net/npm/chart.js@4"></script>
 <script>
 let qrReports = [];
@@ -1611,11 +1770,353 @@ async function diExportCsv() {
   }
 }
 
+// ── Fabrication inspections (QC sample + first article) ─────────────────────
+let qiLoaded = false, qiCriteria = [], qiTypes = [], qiTarget = null, qiLogPage = 1;
+const qiCan = p => typeof hasPermission !== 'function' || hasPermission(p);
+const qiDate = iso => iso ? new Date(iso.length === 10 ? iso + 'T12:00:00' : iso).toLocaleDateString([], { month: 'short', day: 'numeric', year: 'numeric' }) : '—';
+const qiResult = r => r === 'pass' ? '<span class="badge bg-green-lt">Pass</span>' : r === 'fail' ? '<span class="badge bg-red-lt">Fail</span>' : '';
+const QI_STATUS = { required: '<span class="badge bg-yellow-lt">Due</span>', failed: '<span class="badge bg-red-lt">Failed — re-inspect</span>' };
+
+async function qiActivate() {
+  if (location.hash !== '#inspections') history.replaceState(null, '', '#inspections');
+  if (qiLoaded) return;
+  qiLoaded = true;
+  const today = new Date(), from = new Date(Date.now() - 29 * 864e5);
+  document.getElementById('qi-c-to').value = today.toISOString().slice(0, 10);
+  document.getElementById('qi-c-from').value = from.toISOString().slice(0, 10);
+  await qiLoadDue();
+}
+
+function qiView(v) {
+  document.querySelectorAll('#qi-views button').forEach(b => b.classList.toggle('active', b.dataset.view === v));
+  ['due', 'log', 'compliance', 'sheets'].forEach(x => document.getElementById('qi-view-' + x).style.display = x === v ? '' : 'none');
+  if (v === 'due') qiLoadDue();
+  if (v === 'log') qiLoadLog(1);
+  if (v === 'compliance') qiLoadCompliance();
+  if (v === 'sheets') qiLoadSheets();
+}
+
+async function qiLoadDue() {
+  try {
+    const d = await qrApiJson('/quality-inspections/due');
+    if (!d) return;
+    const perform = qiCan('quality.inspections.perform');
+    document.getElementById('qi-not-enforced').style.display = d.enforced ? 'none' : '';
+    const badge = document.getElementById('qi-due-badge');
+    const n = d.elevations.length + d.fai.length;
+    badge.textContent = n; badge.style.display = n ? '' : 'none';
+
+    document.getElementById('qi-due-body').innerHTML = d.elevations.length ? d.elevations.map(e => `<tr>
+        <td><strong>${diEsc(e.tag || '#' + e.elevation_id)}</strong>${e.packet ? ' <span class="badge bg-azure-lt">packet</span>' : ''}<div class="text-muted small">${diEsc(e.job_name || '')}</div></td>
+        <td>${diEsc(e.type || '')}</td><td>${diEsc(e.work_order || '')}</td><td>${qiDate(e.completed_on)}</td>
+        <td>${e.shipment_number ? `${diEsc(e.shipment_number)}<div class="text-muted small">${qiDate(e.ship_date)}</div>` : '<span class="text-muted">—</span>'}</td>
+        <td>${QI_STATUS[e.status] || diEsc(e.status)}</td>
+        <td class="text-nowrap">${perform ? `<button class="btn btn-sm btn-primary" onclick="qiOpenElevation(${e.elevation_id})">Inspect</button>` : ''}</td></tr>`).join('')
+      : '<tr><td colspan="7" class="text-muted text-center py-3">Nothing waiting for a QC inspection.</td></tr>';
+
+    document.getElementById('qi-fai-body').innerHTML = d.fai.length ? d.fai.map(f => `<tr>
+        <td><strong>${diEsc(f.program)}</strong></td><td>${diEsc(f.machine || '—')}</td>
+        <td>${diEsc(f.job_number || '')} ${diEsc(f.job_name || '')}</td><td>${diEsc([f.work_order, f.tag].filter(Boolean).join(' '))}</td>
+        <td>${qiDate(f.created_at)}</td><td>${QI_STATUS[f.status] || diEsc(f.status)}</td>
+        <td class="text-nowrap">${perform ? `<button class="btn btn-sm btn-primary" onclick="qiOpenFai(${f.requirement_id})">Inspect</button>` : ''}
+          ${qiCan('quality.inspections.configure') ? `<button class="btn btn-sm btn-outline-secondary" onclick="qiWaive(${f.requirement_id}, '${diEsc(f.program)}')">Waive</button>` : ''}</td></tr>`).join('')
+      : '<tr><td colspan="7" class="text-muted text-center py-3">No first article inspections due.</td></tr>';
+
+    const override = qiCan('quality.inspections.override');
+    document.getElementById('qi-holds-card').style.display = d.qc_holds.length ? '' : 'none';
+    document.getElementById('qi-holds-body').innerHTML = d.qc_holds.map(h => `<tr>
+        <td><a href="/shipments/${h.id}">${diEsc(h.shipment_number)}</a></td><td>${qiDate(h.ship_date)}</td>
+        <td>${h.blockers.map(b => `<div>${diEsc(b.label)} ${QI_STATUS[b.status] || ''}</div>`).join('')}</td>
+        <td class="text-nowrap">${override ? h.blockers.filter(b => b.sample_id).map(b => `<button class="btn btn-sm btn-outline-danger mb-1" onclick="qiOverride(${b.sample_id}, '${diEsc(b.label)}')">Release ${diEsc(b.tag || '')}</button>`).join('<br>') : ''}</td></tr>`).join('');
+
+    const up = document.getElementById('qi-upcoming-card');
+    up.style.display = d.upcoming ? '' : 'none';
+    if (d.upcoming) {
+      document.getElementById('qi-upcoming-body').innerHTML = d.upcoming.length ? d.upcoming.map(e => `<tr>
+          <td><strong>${diEsc(e.tag || '#' + e.elevation_id)}</strong><div class="text-muted small">${diEsc(e.job_name || '')}</div></td>
+          <td>${diEsc(e.type || '')}</td><td>${diEsc(e.work_order || '')}</td>
+          <td>${e.shipment_number ? `${diEsc(e.shipment_number)} · ${qiDate(e.ship_date)}` : '—'}</td><td>${e.rate}%</td></tr>`).join('')
+        : '<tr><td colspan="5" class="text-muted text-center py-3">None.</td></tr>';
+    }
+  } catch (e) {
+    showNotification(e.message || 'Could not load inspections', 'danger');
+  }
+}
+
+// ── Recording ──
+async function qiOpenElevation(elevationId) {
+  try {
+    const d = await qrApiJson(`/quality-inspections/elevations/${elevationId}/checklist`);
+    if (!d) return;
+    qiTarget = { kind: 'elevation', id: elevationId };
+    const t = d.target;
+    document.getElementById('qi-form-title').textContent = `QC inspection — ${t.tag || 'Elevation #' + elevationId}${t.type ? ' (' + t.type + ')' : ''}`;
+    document.getElementById('qi-form-sub').textContent = [t.work_order, t.job_name, t.quantity > 1 ? `check one of ${t.quantity} units` : '', d.source === 'packet' ? 'Re-checking the packet inspection points the fabricator signed off' : ''].filter(Boolean).join(' · ');
+    document.getElementById('qi-fai-header').style.display = 'none';
+    qiShowForm(d);
+  } catch (e) { showNotification(e.message, 'danger'); }
+}
+
+async function qiOpenFai(requirementId) {
+  try {
+    const d = await qrApiJson(`/quality-inspections/fai/${requirementId}/checklist`);
+    if (!d) return;
+    qiTarget = { kind: 'fai', id: requirementId };
+    const t = d.target;
+    document.getElementById('qi-form-title').textContent = `First article — program ${t.program}`;
+    document.getElementById('qi-form-sub').textContent = [`${t.job_number || ''} ${t.job_name || ''}`.trim(), t.work_order, t.tag].filter(Boolean).join(' · ');
+    document.getElementById('qi-fai-header').style.display = '';
+    const sel = document.getElementById('qi-h-machine');
+    sel.innerHTML = '<option value="">—</option>';
+    (d.machines || []).forEach(m => sel.add(new Option(m.name, m.id)));
+    sel.value = t.machine_id || '';
+    ['part', 'finish', 'operator'].forEach(k => document.getElementById('qi-h-' + k).value = '');
+    qiShowForm(d);
+  } catch (e) { showNotification(e.message, 'danger'); }
+}
+
+function qiShowForm(sheet) {
+  QcForm.render(document.getElementById('qi-form-body'), sheet);
+  document.getElementById('qi-form-summary').textContent = `${sheet.items.length} checks`;
+  qrShowModal('qi-form-modal');
+}
+
+async function qiSubmit() {
+  const btn = document.getElementById('qi-form-submit');
+  let fd;
+  try {
+    fd = await QcForm.formData(qiTarget.kind === 'fai' ? {
+      machine_id: document.getElementById('qi-h-machine').value, part: document.getElementById('qi-h-part').value.trim(),
+      finish: document.getElementById('qi-h-finish').value.trim(), operator: document.getElementById('qi-h-operator').value.trim(),
+    } : {});
+  } catch (e) { showNotification(e.message, 'warning'); return; }
+  btn.disabled = true;
+  try {
+    const url = qiTarget.kind === 'fai' ? `/quality-inspections/fai/${qiTarget.id}` : `/quality-inspections/elevations/${qiTarget.id}`;
+    const res = await qrApiMultipart(url, fd);
+    if (!res) return;
+    qrHideModal('qi-form-modal');
+    showNotification(res.result === 'pass' ? 'Inspection passed.' : 'Inspection failed. It stays open until a re-inspection passes.', res.result === 'pass' ? 'success' : 'warning');
+    qiLoadDue();
+    if (res.result === 'fail') qiShowDetail(res.id);
+  } catch (e) {
+    showNotification(e.message, 'danger');
+  } finally { btn.disabled = false; }
+}
+
+async function qiWaive(id, program) {
+  const reason = prompt(`Waive the first article inspection of ${program} on this job? Give the reason (logged on the audit):`);
+  if (!reason) return;
+  try { await qrApiJson(`/quality-inspections/fai/${id}/waive`, { method: 'POST', body: JSON.stringify({ reason }) }); showNotification('Waived.', 'success'); qiLoadDue(); }
+  catch (e) { showNotification(e.message, 'danger'); }
+}
+
+async function qiOverride(sampleId, label) {
+  const reason = prompt(`Release ${label} to ship WITHOUT a passed QC inspection? This is logged on the compliance audit. Reason:`);
+  if (!reason) return;
+  try { await qrApiJson(`/quality-inspections/samples/${sampleId}/override`, { method: 'POST', body: JSON.stringify({ reason }) }); showNotification('Released.', 'success'); qiLoadDue(); }
+  catch (e) { showNotification(e.message, 'danger'); }
+}
+
+// ── Log & detail ──
+function qiParams(withRange) {
+  const p = new URLSearchParams();
+  const v = id => document.getElementById(id).value;
+  if (withRange) { if (v('qi-c-from')) p.append('from', v('qi-c-from')); if (v('qi-c-to')) p.append('to', v('qi-c-to')); return p; }
+  if (v('qi-f-kind')) p.append('kind', v('qi-f-kind'));
+  if (v('qi-f-result')) p.append('result', v('qi-f-result'));
+  if (v('qi-f-from')) p.append('from', v('qi-f-from'));
+  if (v('qi-f-to')) p.append('to', v('qi-f-to'));
+  if (document.getElementById('qi-f-self').checked) p.append('self_inspected', '1');
+  return p;
+}
+
+async function qiLoadLog(page) {
+  qiLogPage = page || qiLogPage;
+  const p = qiParams(false); p.append('page', qiLogPage);
+  try {
+    const d = await qrApiJson(`/quality-inspections?${p}`);
+    if (!d) return;
+    document.getElementById('qi-log-body').innerHTML = d.data.length ? d.data.map(i => `<tr style="cursor:pointer" onclick="qiShowDetail(${i.id})">
+        <td>${diTime(i.inspected_at)}</td><td>${i.kind === 'fai' ? 'First article' : 'QC'}</td>
+        <td>${i.kind === 'fai' ? 'Program ' + diEsc(i.program || '') : diEsc([i.work_order, i.elevation_tag].filter(Boolean).join(' '))}<div class="text-muted small">${diEsc(i.job_name || '')}</div></td>
+        <td>${diEsc(i.inspector || '')}${i.self_inspected ? ' <span class="badge bg-orange-lt" title="Worked on this line">self</span>' : ''}</td>
+        <td>${qiResult(i.result)}${i.supersedes_id ? ' <span class="text-muted small">re-inspection</span>' : ''}</td><td><i class="ti ti-chevron-right"></i></td></tr>`).join('')
+      : '<tr><td colspan="6" class="text-muted text-center py-3">No inspections.</td></tr>';
+    document.getElementById('qi-log-count').textContent = `${d.total} inspection${d.total === 1 ? '' : 's'}`;
+    document.getElementById('qi-log-pages').innerHTML = d.last_page > 1
+      ? `<button class="btn btn-sm" ${d.page <= 1 ? 'disabled' : ''} onclick="qiLoadLog(${d.page - 1})">Prev</button><span class="px-2">${d.page} / ${d.last_page}</span><button class="btn btn-sm" ${d.page >= d.last_page ? 'disabled' : ''} onclick="qiLoadLog(${d.page + 1})">Next</button>` : '';
+  } catch (e) { showNotification(e.message, 'danger'); }
+}
+
+async function qiShowDetail(id) {
+  try {
+    const i = await qrApiJson(`/quality-inspections/${id}`);
+    if (!i) return;
+    const img = pid => `<a href="${API_BASE}/quality-inspections/${i.id}/photos/${pid}" target="_blank"><img src="${API_BASE}/quality-inspections/${i.id}/photos/${pid}" style="height:64px;border-radius:4px;margin:2px"></a>`;
+    document.getElementById('qi-d-title').innerHTML = `${i.kind === 'fai' ? 'First article' : 'QC inspection'} #${i.id} ${qiResult(i.result)}`;
+    const head = i.kind === 'fai'
+      ? `Program <strong>${diEsc(i.program)}</strong>${i.machine ? ' on ' + diEsc(i.machine) : ''} · ${diEsc(i.job_name || '')}${Object.entries(i.header || {}).map(([k, v]) => ` · ${diEsc(k)}: ${diEsc(v)}`).join('')}`
+      : `<strong>${diEsc([i.work_order, i.elevation_tag].filter(Boolean).join(' '))}</strong> ${diEsc(i.elevation_type || '')} · ${diEsc(i.job_name || '')}${i.source === 'packet' ? ' · packet points' : ''}`;
+    const rows = i.items.map(it => `<tr class="${it.result === 'fail' ? 'table-danger' : ''}">
+        <td>${diEsc(it.label)}${it.critical ? ' <span class="badge bg-red-lt">critical</span>' : ''}<div class="text-muted small">${diEsc(it.section || '')}</div></td>
+        <td>${it.input_type === 'measurement' && it.measured !== null ? `${it.measured} vs ${it.nominal} ${diEsc(it.unit || '')} <span class="text-muted small">(±${it.tol_plus ?? 0})</span>` : diEsc(it.expected ? 'should be ' + it.expected : (it.value || ''))}</td>
+        <td>${it.result === 'na' ? '<span class="badge">N/A</span>' : qiResult(it.result)}</td>
+        <td>${diEsc(it.comment || '')}${it.photo_ids.map(img).join('')}</td></tr>`).join('');
+    const loose = i.photo_ids.filter(pid => !i.items.some(it => it.photo_ids.includes(pid)));
+    document.getElementById('qi-d-body').innerHTML = `<p>${head}</p>
+      <p class="text-muted">${diEsc(i.inspector || '')} (${i.inspector_kind}) · ${diTime(i.inspected_at)}${i.self_inspected ? ' · <span class="text-orange">self-inspection (worked on this line)</span>' : ''}
+        ${i.supersedes_id ? ` · re-inspection of <a href="#" onclick="qiShowDetail(${i.supersedes_id});return false">#${i.supersedes_id}</a>` : ''}
+        ${i.superseded_by_id ? ` · superseded by <a href="#" onclick="qiShowDetail(${i.superseded_by_id});return false">#${i.superseded_by_id}</a>` : ''}</p>
+      <table class="table table-sm"><thead><tr><th>Check</th><th>Value</th><th>Result</th><th>Comment / photos</th></tr></thead><tbody>${rows}</tbody></table>
+      ${loose.length ? `<div>${loose.map(img).join('')}</div>` : ''}
+      ${i.notes ? `<p><strong>Notes:</strong> ${diEsc(i.notes)}</p>` : ''}
+      ${i.has_signature ? `<p><strong>Signed${i.signed_by_name ? ' by ' + diEsc(i.signed_by_name) : ''}:</strong><br><img src="${API_BASE}/quality-inspections/${i.id}/signature" style="max-height:90px;border:1px solid #ddd;border-radius:4px;background:#fff"></p>` : ''}`;
+    document.getElementById('qi-d-foot').innerHTML = `${i.result === 'fail' && !i.quality_report_id && qiCan('quality.create')
+        ? `<button class="btn btn-outline-danger me-auto" onclick="qiRaiseReport(${i.id})"><i class="ti ti-alert-triangle me-1"></i>Raise quality report</button>` : ''}
+      ${i.quality_report_id ? `<span class="me-auto text-muted">Quality report #${i.quality_report_id} raised</span>` : ''}
+      <button class="btn" data-bs-dismiss="modal">Close</button>`;
+    qrShowModal('qi-detail-modal');
+  } catch (e) { showNotification(e.message, 'danger'); }
+}
+
+async function qiRaiseReport(id) {
+  try {
+    const r = await qrApiJson(`/quality-inspections/${id}/quality-report`, { method: 'POST' });
+    showNotification(`Quality report #${r.quality_report_id} opened for review.`, 'success');
+    qrHideModal('qi-detail-modal');
+  } catch (e) { showNotification(e.message, 'danger'); }
+}
+
+async function qiDownload(path, filename) {
+  try {
+    const response = await fetch(`${API_BASE}${path}`, { credentials: 'include', headers: { 'X-CSRF-TOKEN': document.querySelector('meta[name="csrf-token"]').content } });
+    if (!response.ok) throw new Error('Download failed');
+    await qrDownloadBlob(response, filename);
+  } catch (e) { showNotification(e.message || 'Download failed', 'danger'); }
+}
+function qiCsv(range) { qiDownload(`/quality-inspections/export/csv?${qiParams(range === true)}`, `inspections-${new Date().toISOString().slice(0, 10)}.csv`); }
+function qiAuditPdf() { qiDownload(`/quality-inspections/export/audit-pdf?${qiParams(true)}`, `inspection-audit-${new Date().toISOString().slice(0, 10)}.pdf`); }
+function qiBlank(kind) { qiDownload(`/quality-inspections/blank-sheet/${kind}`, `${kind === 'fai' ? 'first-article' : 'qc-inspection'}-sheet.pdf`); }
+
+// ── Compliance ──
+async function qiLoadCompliance() {
+  const box = document.getElementById('qi-compliance-body');
+  box.innerHTML = '<div class="text-center p-4"><div class="spinner-border"></div></div>';
+  try {
+    const d = await qrApiJson(`/quality-inspections/compliance?${qiParams(true)}`);
+    if (!d) return;
+    const pct = v => v === null || v === undefined ? '—' : `${v}%`;
+    const breaches = d.shipped_without_pass.filter(r => r.breach);
+    const tile = (v, l, bad) => `<div class="col-6 col-md"><div class="card card-sm"><div class="card-body text-center"><div class="h1 mb-0 ${bad ? 'text-danger' : ''}">${v}</div><div class="text-muted small">${l}</div></div></div></div>`;
+    const t = d.sampling.totals;
+    box.innerHTML = `<div class="row g-2 mb-3">
+        ${tile(`${t.selected} / ${t.drawn}`, 'Elevations picked / drawn')}
+        ${tile(t.passed, 'QC passed')}
+        ${tile(breaches.length, 'Shipped without a passed QC (no override)', breaches.length)}
+        ${tile(d.overrides.length, 'Holds overridden')}
+        ${tile(d.fai.totals.ran_before_fai, 'Programs run before FAI passed', d.fai.totals.ran_before_fai)}
+        ${tile(pct(d.inspections.self_inspected_pct), 'QC self-inspected')}
+      </div>
+      <div class="card mb-3"><div class="card-header"><h3 class="card-title">QC sampling by type</h3></div><div class="table-responsive"><table class="table card-table table-sm">
+        <thead><tr><th>Type</th><th>Target</th><th>Drawn</th><th>Picked</th><th>Actual</th><th>Not complete</th><th>Awaiting</th><th>Passed</th><th>1st time</th><th>Failed (open)</th><th>Overridden</th><th>Avg hrs to pass</th></tr></thead>
+        <tbody>${d.sampling.by_type.map(r => `<tr><td>${diEsc(r.type)}</td><td>${r.target_rate}%</td><td>${r.drawn}</td><td>${r.selected}</td><td>${pct(r.selected_pct)}</td><td>${r.not_complete}</td><td>${r.awaiting}</td><td>${r.passed}</td><td>${r.passed_first_time}</td><td class="${r.failed_open ? 'text-danger' : ''}">${r.failed_open}</td><td>${r.overridden}</td><td>${r.avg_hours_to_pass ?? '—'}</td></tr>`).join('') || '<tr><td colspan="12" class="text-muted text-center">No elevations drawn in this period.</td></tr>'}</tbody></table></div></div>
+      ${d.shipped_without_pass.length ? `<div class="card mb-3"><div class="card-header"><h3 class="card-title">Shipped without a passed QC inspection</h3></div><div class="table-responsive"><table class="table card-table table-sm">
+        <thead><tr><th>Shipped</th><th>Shipment</th><th>Elevation</th><th>Status</th><th>By</th><th>Reason</th></tr></thead>
+        <tbody>${d.shipped_without_pass.map(r => `<tr class="${r.breach ? 'table-danger' : ''}"><td>${qiDate(r.shipped_at)}</td><td>${diEsc(r.shipment_number)}</td><td>${diEsc(r.elevation_label || '')}</td><td>${r.breach ? 'Not inspected' : 'Overridden'}</td><td>${diEsc(r.override_by || '')}</td><td>${diEsc(r.override_reason || '')}</td></tr>`).join('')}</tbody></table></div></div>` : ''}
+      <div class="card mb-3"><div class="card-header"><h3 class="card-title">First article inspections</h3><div class="card-subtitle ms-2 text-muted">opened ${d.fai.totals.opened} · passed ${d.fai.totals.passed} · open ${d.fai.totals.open} · waived ${d.fai.totals.waived} · first-pass yield ${pct(d.fai.totals.first_pass_yield)}</div></div><div class="table-responsive"><table class="table card-table table-sm">
+        <thead><tr><th>Program</th><th>Job</th><th>Status</th><th>Passed</th><th>Attempts</th><th>Production started</th><th>Ran before FAI</th></tr></thead>
+        <tbody>${d.fai.rows.map(r => `<tr><td>${diEsc(r.program)}</td><td>${diEsc(r.job)}</td><td>${diEsc(r.status)}${r.waive_reason ? `<div class="text-muted small">${diEsc(r.waived_by || '')}: ${diEsc(r.waive_reason)}</div>` : ''}</td><td>${r.passed_at ? diTime(r.passed_at) : '—'}</td><td>${r.attempts}</td><td>${r.production_started_at ? diTime(r.production_started_at) : '—'}</td><td class="${r.ran_before_fai ? 'text-danger fw-bold' : ''}">${r.ran_before_fai ? 'Yes' : 'No'}</td></tr>`).join('') || '<tr><td colspan="7" class="text-muted text-center">None opened in this period.</td></tr>'}</tbody></table></div>
+        ${d.fai.programs_not_recorded.length ? `<div class="card-footer text-danger">${d.fai.programs_not_recorded.length} line(s) finished programming with no program recorded: ${d.fai.programs_not_recorded.slice(0, 20).map(r => diEsc(`${r.job_number || ''} ${r.elevation_tag || ''}`.trim())).join(', ')}</div>` : ''}</div>
+      <div class="row g-3">
+        <div class="col-md-6"><div class="card"><div class="card-header"><h3 class="card-title">By inspector</h3></div><table class="table card-table table-sm"><thead><tr><th>Inspector</th><th>QC</th><th>FAI</th><th>Failed</th><th>Self</th></tr></thead>
+          <tbody>${d.inspections.by_inspector.map(r => `<tr><td>${diEsc(r.inspector)}</td><td>${r.qc}</td><td>${r.fai}</td><td>${r.failed}</td><td>${r.self_inspected}</td></tr>`).join('') || '<tr><td colspan="5" class="text-muted text-center">None.</td></tr>'}</tbody></table></div></div>
+        <div class="col-md-6"><div class="card"><div class="card-header"><h3 class="card-title">Overrides</h3></div><table class="table card-table table-sm"><thead><tr><th>When</th><th>Elevation</th><th>By</th><th>Reason</th></tr></thead>
+          <tbody>${d.overrides.map(o => `<tr><td>${qiDate(o.at)}</td><td>${diEsc(o.elevation || '')}</td><td>${diEsc(o.by || '')}</td><td>${diEsc(o.reason || '')}</td></tr>`).join('') || '<tr><td colspan="4" class="text-muted text-center">None.</td></tr>'}</tbody></table></div></div>
+      </div>
+      <div class="card mt-3"><div class="card-header"><h3 class="card-title">Nonconformances</h3></div><table class="table card-table table-sm"><thead><tr><th>#</th><th>When</th><th>What</th><th>Failed items</th><th>Resolved</th></tr></thead>
+        <tbody>${d.nonconformances.map(n => `<tr style="cursor:pointer" onclick="qiShowDetail(${n.id})"><td>${n.id}</td><td>${diTime(n.inspected_at)}</td><td>${n.kind === 'fai' ? 'FAI · ' : 'QC · '}${diEsc(n.what)}</td><td>${n.failed_items.map(diEsc).join('<br>')}</td><td>${n.resolved ? '<span class="text-success">Yes</span>' : '<span class="text-danger">No</span>'}</td></tr>`).join('') || '<tr><td colspan="5" class="text-muted text-center">No failed inspections.</td></tr>'}</tbody></table></div>`;
+  } catch (e) { box.innerHTML = ''; showNotification(e.message, 'danger'); }
+}
+
+// ── Check sheets ──
+async function qiLoadSheets() {
+  try {
+    [qiCriteria, qiTypes] = await Promise.all([qrApiJson('/quality-inspections/criteria'), qrApiJson('/elevation-types').then(r => r?.elevation_types ?? r?.data ?? r ?? [])]);
+    qiRenderSheets();
+  } catch (e) { showNotification(e.message, 'danger'); }
+}
+
+function qiRenderSheets() {
+  const kind = document.getElementById('qi-s-kind').value;
+  const canEdit = qiCan('quality.inspections.configure');
+  const typeName = id => (Array.isArray(qiTypes) ? qiTypes : []).find(t => t.id === id)?.name || '#' + id;
+  const rows = qiCriteria.filter(c => c.kind === kind && c.is_active);
+  document.getElementById('qi-sheets-body').innerHTML = rows.length ? rows.map(c => `<tr>
+      <td>${diEsc(c.section || '')}</td><td>${diEsc(c.label)}</td>
+      <td>${{ pass_fail: 'Pass / fail', measurement: 'Measurement', text: 'Text' }[c.input_type] || c.input_type}</td>
+      <td>${c.input_type === 'measurement' ? `+${c.tol_plus ?? 0} / −${c.tol_minus ?? c.tol_plus ?? 0} ${diEsc(c.unit || '')}` : ''}</td>
+      <td>${c.elevation_type_ids ? c.elevation_type_ids.map(typeName).map(diEsc).join(', ') : '<span class="text-muted">All</span>'}</td>
+      <td>${c.critical ? '<span class="badge bg-red-lt">critical</span> ' : ''}${c.photo_required ? '<span class="badge bg-blue-lt">photo</span> ' : ''}${c.required ? '' : '<span class="badge">optional</span>'}</td>
+      <td class="text-nowrap">${canEdit ? `<button class="btn btn-sm" onclick="qiEditCriterion(${c.id})">Edit</button> <button class="btn btn-sm btn-ghost-danger" onclick="qiRemoveCriterion(${c.id})"><i class="ti ti-trash"></i></button>` : ''}</td></tr>`).join('')
+    : '<tr><td colspan="7" class="text-muted text-center py-3">No lines on this sheet.</td></tr>';
+}
+
+function qiCrInputChanged() {
+  document.querySelectorAll('.qi-cr-meas').forEach(el => el.style.display = document.getElementById('qi-cr-input').value === 'measurement' ? '' : 'none');
+}
+
+function qiEditCriterion(id) {
+  const c = qiCriteria.find(x => x.id === id) || { input_type: 'pass_fail', required: true };
+  const kind = document.getElementById('qi-s-kind').value;
+  document.getElementById('qi-cr-id').value = id || '';
+  document.getElementById('qi-cr-section').value = c.section || '';
+  document.getElementById('qi-cr-label').value = c.label || '';
+  document.getElementById('qi-cr-input').value = c.input_type;
+  document.getElementById('qi-cr-unit').value = c.unit || '';
+  document.getElementById('qi-cr-plus').value = c.tol_plus ?? '';
+  document.getElementById('qi-cr-minus').value = c.tol_minus ?? '';
+  document.getElementById('qi-cr-required').checked = !!c.required;
+  document.getElementById('qi-cr-critical').checked = !!c.critical;
+  document.getElementById('qi-cr-photo').checked = !!c.photo_required;
+  document.getElementById('qi-cr-types-wrap').style.display = (c.kind || kind) === 'elevation' ? '' : 'none';
+  document.getElementById('qi-cr-types').innerHTML = (Array.isArray(qiTypes) ? qiTypes : []).map(t => `<label class="form-check"><input type="checkbox" class="form-check-input" value="${t.id}" ${c.elevation_type_ids?.includes(t.id) ? 'checked' : ''}><span class="form-check-label">${diEsc(t.name)}</span></label>`).join('');
+  qiCrInputChanged();
+  qrShowModal('qi-criterion-modal');
+}
+
+async function qiSaveCriterion() {
+  const id = document.getElementById('qi-cr-id').value;
+  const num = v => v === '' ? null : +v;
+  const body = {
+    section: document.getElementById('qi-cr-section').value.trim() || null, label: document.getElementById('qi-cr-label').value.trim(),
+    input_type: document.getElementById('qi-cr-input').value, unit: document.getElementById('qi-cr-unit').value.trim() || null,
+    tol_plus: num(document.getElementById('qi-cr-plus').value), tol_minus: num(document.getElementById('qi-cr-minus').value),
+    required: document.getElementById('qi-cr-required').checked, critical: document.getElementById('qi-cr-critical').checked,
+    photo_required: document.getElementById('qi-cr-photo').checked,
+    elevation_type_ids: [...document.querySelectorAll('#qi-cr-types input:checked')].map(i => +i.value),
+  };
+  if (!id) body.kind = document.getElementById('qi-s-kind').value;
+  if (!body.label) { showNotification('Enter the check.', 'warning'); return; }
+  try {
+    await qrApiJson(id ? `/quality-inspections/criteria/${id}` : '/quality-inspections/criteria', { method: id ? 'PUT' : 'POST', body: JSON.stringify(body) });
+    qrHideModal('qi-criterion-modal');
+    qiLoadSheets();
+  } catch (e) { showNotification(e.message, 'danger'); }
+}
+
+async function qiRemoveCriterion(id) {
+  if (!confirm('Remove this line from the check sheet? Past inspections keep their own copy.')) return;
+  try { await qrApiJson(`/quality-inspections/criteria/${id}`, { method: 'DELETE' }); qiLoadSheets(); }
+  catch (e) { showNotification(e.message, 'danger'); }
+}
+
 // Open straight on the tab from a link (e.g. /fabrication/quality#door-inspections).
 document.addEventListener('DOMContentLoaded', () => {
   if (location.hash === '#door-inspections') {
     document.getElementById('qr-tab-btn-doors').click();   // shows the tab and loads it
   }
+  if (location.hash === '#inspections') document.getElementById('qr-tab-btn-inspections').click();
   document.getElementById('qr-tab-btn-reports').addEventListener('click', () => history.replaceState(null, '', location.pathname + location.search));
 });
 </script>

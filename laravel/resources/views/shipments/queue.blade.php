@@ -14,6 +14,8 @@
 .sq-day.drop-hover, .sq-panel.drop-hover { outline:2px dashed var(--tblr-primary); outline-offset:-2px; background:var(--tblr-primary-lt); }
 .sq-card { display:block; padding:.3rem .45rem; margin-bottom:4px; border:1px solid var(--tblr-border-color); border-left:4px solid var(--tblr-secondary); border-radius:var(--tblr-border-radius-sm); background:var(--tblr-bg-surface); color:inherit; text-decoration:none; font-size:.8rem; line-height:1.25; }
 .sq-card[draggable=true] { cursor:grab; }
+/* An elevation on the load is still waiting on a QC inspection: orange hash marks (shipping is not held) */
+.sq-card.qc-pending { background-image:repeating-linear-gradient(135deg, rgba(247,103,7,.22) 0 6px, transparent 6px 12px); box-shadow: inset 0 0 0 1px rgba(247,103,7,.55); }
 .sq-card.dragging { opacity:.35; }
 .sq-marker { height:3px; margin:-1px 0 2px; border-radius:2px; background:var(--tblr-primary); pointer-events:none; }
 .sq-card.st-draft { border-left-color:var(--tblr-secondary); }
@@ -143,8 +145,8 @@ function sqCard(r, late) {
   const draggable = sqNeedsApproval() ? (r.movable && (!move || move.mine)) || (inDay && sqCanMove()) : (r.movable || inDay) && sqCanMove();
   // Only here when the requested date is off screen; otherwise the pending card on that date stands in for this one.
   const pickup = r.pickup_by_others || r.status === 'picked_up';
-  return `<a class="sq-card st-${r.status}${pickup ? ' pickup' : ''}${late ? ' late' : ''}${move ? ' req' : ''}" data-id="${r.id}" href="/shipments/${r.id}" ${draggable ? sqDragAttrs(r.id) : ''}${move ? ` oncontextmenu="sqReqMenu(event, ${move.id})"` : ''}
-      title="${esc(r.shipment_number)} — ${esc(sqName(r) || 'No job')}${r.destination ? ' — ' + esc(r.destination) : ''}">
+  return `<a class="sq-card st-${r.status}${pickup ? ' pickup' : ''}${late ? ' late' : ''}${move ? ' req' : ''}${r.qc_pending ? ' qc-pending' : ''}" data-id="${r.id}" href="/shipments/${r.id}" ${draggable ? sqDragAttrs(r.id) : ''}${move ? ` oncontextmenu="sqReqMenu(event, ${move.id})"` : ''}
+      title="${esc(r.shipment_number)} — ${esc(sqName(r) || 'No job')}${r.destination ? ' — ' + esc(r.destination) : ''}${r.qc_pending ? ` — ${r.qc_pending} elevation${r.qc_pending > 1 ? 's' : ''} waiting on QC inspection` : ''}">
     <strong>${esc(sqTitle(r))}${r.trip ? ' · ' + esc(r.trip) : ''} <span class="float-end">${checks}</span></strong>
     <small>${r.loads.map(l => esc(l.type.name)).join(', ')}${r.destination ? ' · ' + esc(r.destination) : ''}</small>
     ${pickup

@@ -37,6 +37,13 @@ class FdWoElevation extends Model
                 Log::error('Failed to attach elevation to draft shipment', ['elevation_id' => $elevation->id, 'message' => $e->getMessage()]);
             }
 
+            // QC sampling draw. Like the shipment attach, it must never block creating the line.
+            try {
+                app(\App\Services\Quality\InspectionSampler::class)->selectFor($elevation);
+            } catch (\Throwable $e) {
+                Log::error('Failed to draw the QC inspection sample for an elevation', ['elevation_id' => $elevation->id, 'message' => $e->getMessage()]);
+            }
+
             if (! in_array($elevation->elevationType?->name, ['Door', 'Frame'], true)) {
                 return;
             }
@@ -61,7 +68,14 @@ class FdWoElevation extends Model
         static::updated(function (FdWoElevation $elevation) {
             if ($elevation->date_completed && $elevation->wasChanged('date_completed')) {
                 app(\App\Services\Shipping\WorkOrderShipmentService::class)->clearIncompleteTags($elevation);
+                // A line picked for QC shows up for inspection only once it is finished.
+                app(\App\Services\Quality\InspectionSampler::class)->reveal($elevation);
             }
+        });
+
+        // The draw stays on record for the audit; it just no longer needs an inspection.
+        static::deleting(function (FdWoElevation $elevation) {
+            app(\App\Services\Quality\InspectionSampler::class)->void($elevation);
         });
     }
 
@@ -207,6 +221,22 @@ class FdWoElevation extends Model
     {
         return $this->door_frame_configuration_id !== null
             && in_array($this->elevationType?->name, ['Door', 'Frame'], true);
+    }
+
+    public function inspectionSample(): \Illuminate\Database\Eloquent\Relations\HasOne
+    {
+        return $this->hasOne(ElevationInspectionSample::class, 'elevation_id');
+    }
+
+    public function qualityInspections(): HasMany
+    {
+        return $this->hasMany(QualityInspection::class, 'elevation_id')->orderByDesc('inspected_at')->orderByDesc('id');
+    }
+
+    public function programs(): \Illuminate\Database\Eloquent\Relations\BelongsToMany
+    {
+        return $this->belongsToMany(FabProgram::class, 'elevation_programs', 'elevation_id', 'fab_program_id')
+            ->withPivot('recorded_by_user_id')->withTimestamps();
     }
 
     public function qualityReports(): HasMany
