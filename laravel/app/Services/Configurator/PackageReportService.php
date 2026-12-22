@@ -130,6 +130,8 @@ class PackageReportService
         $openings = 0;
         foreach ($sorted as $config) {
             $variables = $this->resolveVariables($config);
+            $inactiveVariables = $this->leafAnglesDiffer($config) ? $this->resolveVariables($config, 'inactive') : $variables;
+            $frameVariables = $this->frameVariables($config, $variables, $inactiveVariables);
             $tags = $this->tags($config);
             $framePerPair = $config->openingSpecs?->opening_type === 'pair' && count($tags) > 1;
             $openings += count($tags);
@@ -141,18 +143,18 @@ class PackageReportService
             foreach ($tags as $tag) {
                 if ($this->printsDoor($config) && $sections['doors']) {
                     foreach ($this->leavesForTag($config, $tag) as $leaf) {
-                        $records[] = $this->sheet($config, 'door', $tag, empty($leaf['merged']) ? count($tags) : 1, $leaf, $variables);
+                        $records[] = $this->sheet($config, 'door', $tag, empty($leaf['merged']) ? count($tags) : 1, $leaf, $leaf['active'] === false ? $inactiveVariables : $variables);
                     }
                 }
                 if ($this->printsFrame($config) && $sections['frames'] && ! $framePerPair) {
-                    $records[] = $this->sheet($config, 'frame', $tag, count($tags), null, $variables);
+                    $records[] = $this->sheet($config, 'frame', $tag, count($tags), null, $frameVariables);
                 }
             }
 
             // A pair is two doors in one frame: even when each leaf carries its own tag, print one frame
             // sheet for the opening, tagged with both.
             if ($framePerPair && $this->printsFrame($config) && $sections['frames']) {
-                $records[] = $this->sheet($config, 'frame', implode(' / ', $tags), 1, null, $variables);
+                $records[] = $this->sheet($config, 'frame', implode(' / ', $tags), 1, null, $frameVariables);
             }
         }
 
@@ -589,7 +591,7 @@ class PackageReportService
                 continue; // installed in the field: it's on the field install pick list, not the shop sheet
             }
             $overrides = collect($variables[$link->id]['rows'] ?? [])->filter(fn ($v) => $v['overridden'] && ! $v['hidden'])
-                ->map(fn ($v) => "{$v['label']}: {$v['value']}".($v['unit'] ? '"' : ''))->implode('; ');
+                ->map(fn ($v) => $v['label'].($v['leaf_note'] ?? '').": {$v['value']}".($v['unit'] ? '"' : ''))->implode('; ');
             $rows[] = [
                 $item->category?->name ?? '', $item->name, $this->handedPn($item, $handing, $leaf), BackerSelection::dutyLabel((new BackerSelection)->duty($config, $kind, $link)),
                 (string) $this->sheetLinkQty($link, $kind, $config), (string) ($link->notes ?? ''), $overrides,
@@ -635,14 +637,15 @@ class PackageReportService
      * variable order. Not side-filtered here — a link on the door contributes its door-side rows
      * to the door sheet and its frame-side rows to the frame sheet.
      *
+     * @param  ?string  $leaf  Leaf of a pair whose opening angle applies to hardware on both leaves (null = active).
      * @return array<int, array{rows: array<int, array>}> keyed by link id
      */
-    private function resolveVariables(DoorFrameConfiguration $config): array
+    private function resolveVariables(DoorFrameConfiguration $config, ?string $leaf = null): array
     {
         if ($config->hardwareLinks->isEmpty()) {
             return [];
         }
-        $resolver = new HwlibResolver($config, enteredOnly: true);
+        $resolver = new HwlibResolver($config, enteredOnly: true, leaf: $leaf);
         $out = [];
         foreach ($resolver->resolveAll() as $linkId => $byCode) {
             $rows = [];
@@ -667,6 +670,49 @@ class PackageReportService
         return $out;
     }
 
+    /** A pair whose leaves open to different angles, so an overhead stop's points differ per leaf. */
+    private function leafAnglesDiffer(DoorFrameConfiguration $config): bool
+    {
+        return $config->openingAngle('inactive') !== $config->openingAngle('active');
+    }
+
+    /**
+     * Variables for the frame sheet, which covers both leaves: a value that differs between the leaves (they open
+     * to different angles) is listed once per leaf, marked with the leaf and its angle.
+     */
+    private function frameVariables(DoorFrameConfiguration $config, array $active, array $inactive): array
+    {
+        if (! $this->leafAnglesDiffer($config)) {
+            return $active;
+        }
+        $notes = [];
+        foreach (['active', 'inactive'] as $leaf) {
+            $notes[$leaf] = " — {$leaf} leaf @ {$config->openingAngle($leaf)}°";
+        }
+
+        $out = [];
+        foreach ($active as $linkId => $set) {
+            $a = array_column($set['rows'], null, 'code');
+            $i = array_column($inactive[$linkId]['rows'] ?? [], null, 'code');
+            $rows = [];
+            foreach (array_keys($a + $i) as $code) {
+                if (isset($a[$code], $i[$code]) && $a[$code]['value'] === $i[$code]['value']) {
+                    $rows[] = $a[$code];
+
+                    continue;
+                }
+                foreach (['active' => $a, 'inactive' => $i] as $leaf => $byCode) {
+                    if (isset($byCode[$code])) {
+                        $rows[] = ['leaf_note' => $notes[$leaf]] + $byCode[$code];
+                    }
+                }
+            }
+            $out[$linkId] = ['rows' => $rows];
+        }
+
+        return $out;
+    }
+
     private function variableRows(Collection $links, array $variables, string $kind): array
     {
         $rows = [];
@@ -681,7 +727,7 @@ class PackageReportService
             $rows[] = [['content' => $heading, 'colSpan' => 2, 'bold' => true, 'fill' => true]];
             foreach ($vars as $v) {
                 $rows[] = [
-                    "   {$v['label']} ({$v['code']})",
+                    "   {$v['label']}".($v['leaf_note'] ?? '')." ({$v['code']})",
                     ['content' => $v['value'].($v['unit'] ? '"' : ''), 'highlight' => $v['overridden'] || in_array($v['code'], self::ALWAYS_HIGHLIGHT, true)],
                 ];
             }
@@ -727,7 +773,7 @@ class PackageReportService
     {
         $desc = collect($all)->firstWhere('code', $v['code'].'_DESC');
 
-        return ($desc && $desc['value']) ? $desc['value'] : $v['label'];
+        return (($desc && $desc['value']) ? $desc['value'] : $v['label']).($v['leaf_note'] ?? '');
     }
 
     // ── Whole-set pages ────────────────────────────────────────────────────────────────

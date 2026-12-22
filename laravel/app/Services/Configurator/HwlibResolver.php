@@ -57,8 +57,10 @@ class HwlibResolver
      *                             and if one has neither, the value is dropped.
      * @param  array|null  $ruleOverrides  Values set by configurator rules (code => {value, rule}). Null works
      *                                     them out from the rules; the rule engine passes [] while it is evaluating.
+     * @param  ?string  $leaf  Leaf of a pair ('active' / 'inactive') to resolve for: hardware on both leaves is read
+     *                         at that leaf's opening angle. Null reads it at the active leaf's.
      */
-    public function __construct(private DoorFrameConfiguration $config, private bool $enteredOnly = false, ?array $ruleOverrides = null)
+    public function __construct(private DoorFrameConfiguration $config, private bool $enteredOnly = false, ?array $ruleOverrides = null, private ?string $leaf = null)
     {
         $this->build();
         $this->ruleOverrides = $ruleOverrides ?? app(ConfiguratorRuleEngine::class)->variableOverrides($config);
@@ -78,7 +80,7 @@ class HwlibResolver
         $linkIds = $links->pluck('id')->all();
 
         foreach ($links as $link) {
-            $this->angleByLink[$link->id] = $this->config->openingAngle($link->leaf);
+            $this->angleByLink[$link->id] = $this->config->openingAngle(in_array($link->leaf, ['active', 'inactive'], true) ? $link->leaf : $this->leaf);
             $this->sameComboLinkIds[$link->id] = array_values(array_diff($linkIds, [$link->id]));
             $this->sameComboCategories[$link->id] = $links->where('id', '!=', $link->id)
                 ->map(fn ($l) => $l->item->category->name)->unique()->values()->all();
