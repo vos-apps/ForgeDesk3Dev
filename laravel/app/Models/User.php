@@ -14,6 +14,16 @@ class User extends Authenticatable
     /** @use HasFactory<\Database\Factories\UserFactory> */
     use HasApiTokens, HasFactory, Notifiable, SoftDeletes;
 
+    /** A new password ends the person's Claude connector tokens too, however it was changed. */
+    protected static function booted(): void
+    {
+        static::updated(function (User $user) {
+            if ($user->wasChanged('password')) {
+                McpToken::where('user_id', $user->id)->delete();
+            }
+        });
+    }
+
     /**
      * The attributes that are mass assignable.
      *

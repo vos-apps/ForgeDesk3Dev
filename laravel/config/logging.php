@@ -73,6 +73,14 @@ return [
             'replace_placeholders' => true,
         ],
 
+        // One line per Claude connector call: who, which tool and its arguments.
+        'mcp' => [
+            'driver' => 'daily',
+            'path' => storage_path('logs/mcp.log'),
+            'level' => 'info',
+            'days' => 90,
+        ],
+
         'slack' => [
             'driver' => 'slack',
             'url' => env('LOG_SLACK_WEBHOOK_URL'),
