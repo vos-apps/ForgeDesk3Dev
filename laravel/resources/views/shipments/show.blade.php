@@ -44,6 +44,7 @@
 @push('scripts')
 @include('fleet._js')
 @include('shipments._js')
+@include('partials.qc-completion-guard')
 <script>
   const SHIPMENT_ID = {{ (int) $shipmentId }};
   let S = null;
@@ -289,9 +290,24 @@
   const openSteps = e => (e.open_steps || []).map(s => s.name + (s.status === 'pending' ? '' : ' (' + s.status.replace(/_/g, ' ') + ')')).join(', ');
   const canCompleteElevs = () => hasPermission('fabrication.work-orders.edit');
 
+  // Shipping or verifying can complete elevations; one picked for QC is asked about first (QcGuard).
+  async function postCompleting(path, body) {
+    const send = () => fetch('/api/v1' + path, { method: 'POST', credentials: 'include', body: JSON.stringify(body),
+      headers: { ...QcGuard._headers(), 'Content-Type': 'application/json' } });
+    let r;
+    try { r = await QcGuard.handle(await send(), () => { body.qc_ack = true; return send(); }); }
+    catch (e) { showNotification('Request failed. Check your connection.', 'danger'); throw e; }
+    if (!r) throw new Error('cancelled');
+    if (!r.ok) {
+      const d = await r.json().catch(() => ({}));
+      showNotification((d.errors && Object.values(d.errors).flat()[0]) || d.message || 'Request failed', 'danger');
+      throw new Error(d.message || 'Request failed');
+    }
+  }
+
   async function markShipped() {
     const ship = async ids => {
-      await flApi(`/shipments/${SHIPMENT_ID}/ship`, 'POST', { complete_elevation_ids: ids });
+      await postCompleting(`/shipments/${SHIPMENT_ID}/ship`, { complete_elevation_ids: ids });
       showNotification('Marked shipped. The crew can now inspect it on delivery in the field app.', 'success');
       load();
     };
@@ -326,14 +342,15 @@
     if (!S.qc_hold) { el.innerHTML = ''; return; }
     const canRelease = typeof hasPermission === 'function' && hasPermission('quality.inspections.override');
     const rows = (S.qc_blockers || []).map(b => `<li>${esc(b.label)}${b.status === 'failed' ? ' <span class="badge bg-red-lt">failed QC</span>' : ''}
-        ${canRelease && b.sample_id ? ` <button class="btn btn-sm btn-outline-danger ms-2" onclick="releaseQc(${b.sample_id}, '${esc(b.label)}')">Release without inspection</button>` : ''}</li>`).join('');
+        ${canRelease && b.sample_id ? ` <button class="btn btn-sm btn-outline-danger ms-2" onclick="releaseQc(${b.sample_id})">Release without inspection</button>` : ''}</li>`).join('');
     el.innerHTML = `<div class="alert alert-danger d-flex gap-3 mb-3"><i class="ti ti-truck-off fs-2"></i><div class="flex-grow-1">
       <b>Held for QC inspection.</b> This shipment cannot ship or be picked up until these elevations pass their QC inspection
       (recorded on the shop floor display or under <a href="/fabrication/quality#inspections">Quality &rarr; Inspections</a>):
       <ul class="mb-0 mt-1">${rows}</ul></div></div>`;
   }
 
-  async function releaseQc(sampleId, label) {
+  async function releaseQc(sampleId) {
+    const label = (S.qc_blockers || []).find(b => b.sample_id === sampleId)?.label || 'this elevation';
     const reason = prompt(`Release ${label} to ship WITHOUT a passed QC inspection? This is logged on the compliance audit. Reason:`);
     if (!reason) return;
     try {
@@ -385,7 +402,7 @@
         const ids = [...f.querySelectorAll('[data-incomplete]:checked')].map(c => +c.dataset.incomplete);
         const whole = unsure.filter(e => !ids.includes(e.id));
         const complete = f.querySelector('[name=complete_unticked]')?.checked ? whole.filter(e => !e.complete).map(e => e.id) : [];
-        await flApi(`/shipments/${SHIPMENT_ID}/verify`, 'POST', { notes: (f.querySelector('[name=notes]').value || '').trim() || null, partial_elevation_ids: ids,
+        await postCompleting(`/shipments/${SHIPMENT_ID}/verify`, { notes: (f.querySelector('[name=notes]').value || '').trim() || null, partial_elevation_ids: ids,
           delivered_elevation_ids: whole.filter(e => e.auto_partial).map(e => e.id), complete_elevation_ids: complete });
         await load();
         const cards = [...new Set((S.elevations || []).filter(e => e.partial).flatMap(e => (e.continues_on || []).map(x => x.number)))];

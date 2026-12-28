@@ -9,6 +9,8 @@
 >
 > - **(2026-12-28) Rates are set per type in Admin → Elevation Types ("Random QC").** Any whole percentage comes out exact (75% = 3 of 4). 0 turns random QC off for new lines, and someone with the override permission is asked whether to clear the picks not inspected yet (kept as `voided`; failed ones stay open). Lines created while a type is off are not drawn when it is turned back on. No rate affects the digital door inspections or the packet on the shop floor.
 >
+> - **(2026-12-28) Review fixes.** A sheet with nothing checked is refused; unfinished picks can no longer be found through the check sheet; reopening a line hides its pick again; lines marked previously delivered owe no QC; a held Inspection step blocks sign-off; completing lines from a shipment or the Programming Queue asks for QC; the audit lists lines inspected, released or cleared only after they shipped.
+>
 > **What changed from the plan:**
 > - There is no go-live date config.
 > - The FAI is keyed on program + revision + **job**: a reusable program is inspected on its first run on each job.

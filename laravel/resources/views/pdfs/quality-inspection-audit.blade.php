@@ -71,7 +71,7 @@
     @forelse ($shipped_without_pass as $r)
         <tr>
             <td>{{ \Carbon\Carbon::parse($r['shipped_at'])->format('M j, Y') }}</td><td>{{ $r['shipment_number'] }}</td><td>{{ $r['elevation_label'] }}</td>
-            <td class="{{ $r['breach'] ? 'bad' : '' }}">{{ $r['breach'] ? 'NOT INSPECTED ('.$r['status'].')' : 'Overridden' }}</td>
+            <td class="{{ $r['breach'] ? 'bad' : '' }}">{{ $r['outcome'] }}</td>
             <td>{{ $r['override_by'] }}</td><td>{{ $r['override_reason'] }}</td>
         </tr>
     @empty

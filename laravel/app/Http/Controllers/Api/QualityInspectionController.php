@@ -11,6 +11,7 @@ use App\Models\QualityInspection;
 use App\Models\QualityReport;
 use App\Models\Shipment;
 use App\Services\Quality\FabProgramService;
+use App\Services\Quality\QcCompletionGuard;
 use App\Services\Quality\QualityInspectionService;
 use App\Services\Quality\ShipmentInspectionGate;
 use Illuminate\Http\Request;
@@ -110,7 +111,7 @@ class QualityInspectionController extends Controller
         $elevation = FdWoElevation::with(['elevationType:id,name', 'workOrder.businessJob:id,job_number,job_name'])->findOrFail($elevationId);
         $sample = ElevationInspectionSample::where('elevation_id', $elevationId)->first();
         // Reached by id: from the due list, the admin's QC step, or the prompt before a picked line is completed.
-        if (! $sample?->isOpen()) {
+        if (! QcCompletionGuard::mayInspect($sample, (bool) request()->user()?->isAdmin())) {
             return response()->json(['message' => 'This line is not waiting for a QC inspection.'], 422);
         }
         try {
@@ -124,6 +125,9 @@ class QualityInspectionController extends Controller
 
     public function recordElevation(Request $request, int $elevationId)
     {
+        if (! QcCompletionGuard::mayInspect(ElevationInspectionSample::where('elevation_id', $elevationId)->first(), (bool) $request->user()?->isAdmin())) {
+            return response()->json(['message' => 'This line is not waiting for a QC inspection.'], 422);
+        }
         [$answers, $photos, $meta] = $this->submission($request);
         try {
             $i = $this->inspections->recordElevation(FdWoElevation::findOrFail($elevationId), $answers, $photos, $meta, null, $request->user());

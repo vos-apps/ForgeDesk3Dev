@@ -1819,7 +1819,7 @@ async function qiLoadDue() {
         <td>${diEsc(f.job_number || '')} ${diEsc(f.job_name || '')}</td><td>${diEsc([f.work_order, f.tag].filter(Boolean).join(' '))}</td>
         <td>${qiDate(f.created_at)}</td><td>${QI_STATUS[f.status] || diEsc(f.status)}</td>
         <td class="text-nowrap">${perform ? `<button class="btn btn-sm btn-primary" onclick="qiOpenFai(${f.requirement_id})">Inspect</button>` : ''}
-          ${qiCan('quality.inspections.configure') ? `<button class="btn btn-sm btn-outline-secondary" onclick="qiWaive(${f.requirement_id}, '${diEsc(f.program)}')">Waive</button>` : ''}</td></tr>`).join('')
+          ${qiCan('quality.inspections.configure') ? `<button class="btn btn-sm btn-outline-secondary" data-label="${diEsc(f.program)}" onclick="qiWaive(${f.requirement_id}, this.dataset.label)">Waive</button>` : ''}</td></tr>`).join('')
       : '<tr><td colspan="7" class="text-muted text-center py-3">No first article inspections due.</td></tr>';
 
     const override = qiCan('quality.inspections.override');
@@ -1827,7 +1827,7 @@ async function qiLoadDue() {
     document.getElementById('qi-holds-body').innerHTML = d.qc_holds.map(h => `<tr>
         <td><a href="/shipments/${h.id}">${diEsc(h.shipment_number)}</a></td><td>${qiDate(h.ship_date)}</td>
         <td>${h.blockers.map(b => `<div>${diEsc(b.label)} ${QI_STATUS[b.status] || ''}</div>`).join('')}</td>
-        <td class="text-nowrap">${override ? h.blockers.filter(b => b.sample_id).map(b => `<button class="btn btn-sm btn-outline-danger mb-1" onclick="qiOverride(${b.sample_id}, '${diEsc(b.label)}')">Release ${diEsc(b.tag || '')}</button>`).join('<br>') : ''}</td></tr>`).join('');
+        <td class="text-nowrap">${override ? h.blockers.filter(b => b.sample_id).map(b => `<button class="btn btn-sm btn-outline-danger mb-1" data-label="${diEsc(b.label)}" onclick="qiOverride(${b.sample_id}, this.dataset.label)">Release ${diEsc(b.tag || '')}</button>`).join('<br>') : ''}</td></tr>`).join('');
 
     const up = document.getElementById('qi-upcoming-card');
     up.style.display = d.upcoming ? '' : 'none';
@@ -2023,7 +2023,7 @@ async function qiLoadCompliance() {
         <tbody>${d.sampling.by_type.map(r => `<tr><td>${diEsc(r.type)}</td><td>${r.target_rate}%</td><td>${r.drawn}</td><td>${r.selected}</td><td>${pct(r.selected_pct)}</td><td>${r.not_complete}</td><td>${r.awaiting}</td><td>${r.passed}</td><td>${r.passed_first_time}</td><td class="${r.failed_open ? 'text-danger' : ''}">${r.failed_open}</td><td>${r.overridden}</td><td>${r.avg_hours_to_pass ?? '—'}</td></tr>`).join('') || '<tr><td colspan="12" class="text-muted text-center">No elevations drawn in this period.</td></tr>'}</tbody></table></div></div>
       ${d.shipped_without_pass.length ? `<div class="card mb-3"><div class="card-header"><h3 class="card-title">Shipped without a passed QC inspection</h3></div><div class="table-responsive"><table class="table card-table table-sm">
         <thead><tr><th>Shipped</th><th>Shipment</th><th>Elevation</th><th>Status</th><th>By</th><th>Reason</th></tr></thead>
-        <tbody>${d.shipped_without_pass.map(r => `<tr class="${r.breach ? 'table-danger' : ''}"><td>${qiDate(r.shipped_at)}</td><td>${diEsc(r.shipment_number)}</td><td>${diEsc(r.elevation_label || '')}</td><td>${r.breach ? 'Not inspected' : 'Overridden'}</td><td>${diEsc(r.override_by || '')}</td><td>${diEsc(r.override_reason || '')}</td></tr>`).join('')}</tbody></table></div></div>` : ''}
+        <tbody>${d.shipped_without_pass.map(r => `<tr class="${r.breach ? 'table-danger' : ''}"><td>${qiDate(r.shipped_at)}</td><td>${diEsc(r.shipment_number)}</td><td>${diEsc(r.elevation_label || '')}</td><td>${diEsc(r.outcome)}</td><td>${diEsc(r.override_by || '')}</td><td>${diEsc(r.override_reason || '')}</td></tr>`).join('')}</tbody></table></div></div>` : ''}
       <div class="card mb-3"><div class="card-header"><h3 class="card-title">First article inspections</h3><div class="card-subtitle ms-2 text-muted">opened ${d.fai.totals.opened} · passed ${d.fai.totals.passed} · open ${d.fai.totals.open} · waived ${d.fai.totals.waived} · first-pass yield ${pct(d.fai.totals.first_pass_yield)}</div></div><div class="table-responsive"><table class="table card-table table-sm">
         <thead><tr><th>Program</th><th>Job</th><th>Status</th><th>Passed</th><th>Attempts</th><th>Production started</th><th>Ran before FAI</th></tr></thead>
         <tbody>${d.fai.rows.map(r => `<tr><td>${diEsc(r.program)}</td><td>${diEsc(r.job)}</td><td>${diEsc(r.status)}${r.waive_reason ? `<div class="text-muted small">${diEsc(r.waived_by || '')}: ${diEsc(r.waive_reason)}</div>` : ''}</td><td>${r.passed_at ? diTime(r.passed_at) : '—'}</td><td>${r.attempts}</td><td>${r.production_started_at ? diTime(r.production_started_at) : '—'}</td><td class="${r.ran_before_fai ? 'text-danger fw-bold' : ''}">${r.ran_before_fai ? 'Yes' : 'No'}</td></tr>`).join('') || '<tr><td colspan="7" class="text-muted text-center">None opened in this period.</td></tr>'}</tbody></table></div>

@@ -70,6 +70,8 @@ class FdWoElevation extends Model
                 app(\App\Services\Shipping\WorkOrderShipmentService::class)->clearIncompleteTags($elevation);
                 // A line picked for QC shows up for inspection only once it is finished.
                 app(\App\Services\Quality\InspectionSampler::class)->reveal($elevation);
+            } elseif ($elevation->wasChanged('date_completed')) {
+                app(\App\Services\Quality\InspectionSampler::class)->hide([$elevation->id]);
             }
         });
 

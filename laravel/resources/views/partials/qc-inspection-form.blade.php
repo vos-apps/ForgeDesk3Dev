@@ -30,7 +30,7 @@
 </style>
 <script>
 window.QcForm = (() => {
-  let sheet = null, root = null, state = {}, sigDirty = false;
+  let sheet = null, root = null, state = {}, sigDirty = false, preparing = false;
 
   const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const fmt = n => n == null ? '' : String(+(+n).toFixed(4));
@@ -39,9 +39,10 @@ window.QcForm = (() => {
   function num(v) {
     v = String(v ?? '').trim();
     if (v === '') return null;
-    const m = v.match(/^(-)?\s*(\d+)?\s*(?:(\d+)\/(\d+))?$/);
-    if (m && (m[2] !== undefined || m[3] !== undefined)) {
-      const n = (+(m[2] || 0)) + (m[3] && +m[4] ? +m[3] / +m[4] : 0);
+    const m = v.match(/^(-)?\s*(?:(\d+)\s+)?(\d+)\/(\d+)$/);   // the space separates the whole number: 13/16 is not 1 3/16
+    if (m) {
+      if (!+m[4]) return null;
+      const n = +(m[2] || 0) + m[3] / m[4];
       return m[1] ? -n : n;
     }
     return isFinite(+v) ? +v : null;
@@ -134,27 +135,52 @@ window.QcForm = (() => {
   function setupSignature() {
     const c = root.querySelector('#qcf-sig');
     const ctx = c.getContext('2d');
-    const ratio = window.devicePixelRatio || 1;
-    c.width = c.clientWidth * ratio; c.height = c.clientHeight * ratio;
-    ctx.scale(ratio, ratio); ctx.lineWidth = 2.2; ctx.lineCap = 'round'; ctx.strokeStyle = '#111';
     sigDirty = false;
-    let drawing = false;
+    let drawing = false, ready = false;
+    // Sized on the first touch: the form is often drawn before its panel is visible, when the canvas has no size yet.
+    // Filled white because the server drops transparency, which would turn the background black.
+    const prepare = () => {
+      const ratio = window.devicePixelRatio || 1;
+      c.width = c.clientWidth * ratio; c.height = c.clientHeight * ratio;
+      ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, c.width, c.height);
+      ctx.scale(ratio, ratio); ctx.lineWidth = 2.2; ctx.lineCap = 'round'; ctx.strokeStyle = '#111';
+      ready = true;
+    };
     const pt = e => { const r = c.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
-    c.onpointerdown = e => { drawing = true; c.setPointerCapture(e.pointerId); ctx.beginPath(); ctx.moveTo(...pt(e)); };
+    c.onpointerdown = e => { if (!ready) prepare(); drawing = true; c.setPointerCapture(e.pointerId); ctx.beginPath(); ctx.moveTo(...pt(e)); };
     c.onpointermove = e => { if (!drawing) return; ctx.lineTo(...pt(e)); ctx.stroke(); sigDirty = true; };
     c.onpointerup = c.onpointercancel = () => { drawing = false; };
-    root.querySelector('#qcf-sig-clear').onclick = () => { ctx.clearRect(0, 0, c.width, c.height); sigDirty = false; };
+    root.querySelector('#qcf-sig-clear').onclick = () => { ready = false; c.width = c.width; sigDirty = false; };
   }
 
+  // Phone photos are 3-8 MB and the whole request is capped at 50 MB: shrink them first (this also applies their rotation).
+  function shrink(file, maxSide = 1600, quality = 0.8) {
+    return new Promise(resolve => {
+      const img = new Image(), url = URL.createObjectURL(file);
+      const done = f => { URL.revokeObjectURL(url); resolve(f); };
+      img.onload = () => {
+        const k = Math.min(1, maxSide / Math.max(img.width, img.height));
+        const c = document.createElement('canvas');
+        c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
+        c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+        c.toBlob(b => done(b ? new File([b], 'photo.jpg', { type: 'image/jpeg' }) : file), 'image/jpeg', quality);
+      };
+      img.onerror = () => done(file);
+      img.src = url;
+    });
+  }
+
+  // On the freshly drawn body, not the container: the container outlives the sheet, and its listeners would pile up.
   function bind() {
-    root.addEventListener('click', e => {
+    const body = root.querySelector('.qcf-body');
+    body.addEventListener('click', e => {
       const btn = e.target.closest('.qcf-btn');
       if (!btn) return;
       const s = state[btn.dataset.k];
       s.result = s.result === btn.dataset.res ? null : btn.dataset.res;   // tapping the lit one clears it
       redrawRow(btn.dataset.k);
     });
-    root.addEventListener('input', e => {
+    body.addEventListener('input', e => {
       const k = e.target.dataset.k, f = e.target.dataset.f;
       if (!k || !f || f === 'photos') return;
       state[k][f] = e.target.value;
@@ -170,7 +196,7 @@ window.QcForm = (() => {
         if (cm) cm.placeholder = r === 'fail' ? 'What is wrong? (required)' : 'Comment (optional)';
       }
     });
-    root.addEventListener('change', e => {
+    body.addEventListener('change', e => {
       if (e.target.dataset.f !== 'photos') return;
       const k = e.target.dataset.k;
       state[k].files.push(...Array.from(e.target.files || []));
@@ -192,10 +218,11 @@ window.QcForm = (() => {
       return { open: sheet.items.filter((i, n) => i.required && rs[n] === null).length, failed: rs.filter(r => r === 'fail').length };
     },
     async formData(extra = {}) {
+      if (preparing) throw new Error('Still preparing the photos');   // a second tap on Submit
       const fd = new FormData();
       const answers = {};
       const problems = [];
-      let photoIdx = 0;
+      const files = [];
       sheet.items.forEach(item => {
         const s = state[item.key], r = result(item);
         if (r === null && item.required) problems.push(`"${item.label}" is not checked`);
@@ -206,18 +233,24 @@ window.QcForm = (() => {
         else if (item.input_type === 'measurement') { a.nominal = s.nominal; a.measured = s.measured; }
         else if (item.input_type === 'text') { a.value = s.value; if (s.result === 'fail') a.result = 'fail'; }
         else a.result = s.result;
-        s.files.forEach(f => { fd.append('photos[]', f); a.photos.push(photoIdx++); });
+        s.files.forEach(f => { a.photos.push(files.length); files.push(f); });
         answers[item.key] = a;
       });
+      if (files.length > 20) problems.push(`At most 20 photos (you have ${files.length})`);
       if (problems.length) throw new Error(problems.slice(0, 4).join('. ') + (problems.length > 4 ? ` (and ${problems.length - 4} more)` : '') + '.');
-      fd.append('answers', JSON.stringify(answers));
-      const notes = root.querySelector('#qcf-notes')?.value.trim();
-      if (notes) fd.append('notes', notes);
-      if (sigDirty) {
-        const blob = await new Promise(res => root.querySelector('#qcf-sig').toBlob(res, 'image/png'));
-        if (blob) fd.append('signature', blob, 'signature.png');
-      }
-      Object.entries(extra).forEach(([k, v]) => { if (v !== null && v !== undefined && v !== '') fd.append(k, v); });
+      preparing = true;
+      try {
+        for (const f of files) fd.append('photos[]', await shrink(f));
+        fd.append('answers', JSON.stringify(answers));
+        const notes = root.querySelector('#qcf-notes')?.value.trim();
+        if (notes) fd.append('notes', notes);
+        if (sigDirty) {
+          const blob = await new Promise(res => root.querySelector('#qcf-sig').toBlob(res, 'image/png'));
+          if (!blob) throw new Error('The signature could not be read. Clear it and sign again');
+          fd.append('signature', blob, 'signature.png');
+        }
+        Object.entries(extra).forEach(([k, v]) => { if (v !== null && v !== undefined && v !== '') fd.append(k, v); });
+      } finally { preparing = false; }
       return fd;
     },
   };

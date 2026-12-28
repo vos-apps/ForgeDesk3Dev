@@ -99,8 +99,33 @@ class InspectionSampler
     /** The line was marked complete: a picked line now shows up for inspection. */
     public function reveal(FdWoElevation $elevation): void
     {
-        ElevationInspectionSample::where('elevation_id', $elevation->id)->where('selected', true)->whereNull('revealed_at')
+        ElevationInspectionSample::open()->where('elevation_id', $elevation->id)->whereNull('revealed_at')
             ->update(['revealed_at' => now()]);
+    }
+
+    /**
+     * Lines were reopened: a pick nobody has inspected yet is hidden again until its line is complete.
+     *
+     * @param  iterable<int>  $elevationIds
+     */
+    public function hide(iterable $elevationIds): void
+    {
+        ElevationInspectionSample::whereIn('elevation_id', collect($elevationIds))->where('selected', true)->where('status', 'required')
+            ->whereDoesntHave('inspections')->update(['revealed_at' => null]);
+    }
+
+    /**
+     * Lines were marked as delivered before ForgeDesk tracked them, so their QC is no longer owed; taking the mark off
+     * owes it again, unless the type's sampling is off. A failed inspection stays open.
+     *
+     * @param  iterable<int>  $elevationIds
+     */
+    public function previouslyDelivered(iterable $elevationIds, bool $delivered): void
+    {
+        ElevationInspectionSample::whereIn('elevation_id', collect($elevationIds))->where('selected', true)
+            ->where('status', $delivered ? 'required' : 'voided')
+            ->when(! $delivered, fn ($q) => $q->whereHas('elevationType', fn ($t) => $t->where('inspection_rate', '>', 0)))
+            ->update(['status' => $delivered ? 'voided' : 'required']);
     }
 
     /** The line is being deleted: keep the draw for the audit, but nothing is owed any more. */

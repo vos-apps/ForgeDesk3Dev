@@ -38,7 +38,8 @@ class QualityInspectionService
      */
     public function elevationChecklist(FdWoElevation $elevation): array
     {
-        $door = $elevation->hasPacket() ? DoorInspection::with('items')->where('elevation_id', $elevation->id)->first() : null;
+        // Synced, not just looked up: a packet nobody has opened yet still has to be signed off first.
+        $door = $elevation->hasPacket() ? app(DoorInspectionService::class)->sync($elevation)?->load('items') : null;
         if ($door && $door->total_count > 0) {
             if (! $door->isSignedOff()) {
                 throw new RuntimeException('The fabricator signs off the packet inspection first; the QC check re-confirms those points.');
@@ -93,10 +94,6 @@ class QualityInspectionService
         if (! $sample || ! $sample->isOpen()) {
             throw new RuntimeException('This line is not waiting for a QC inspection.');
         }
-        // Inspected before it was completed (the completion prompt): the inspection itself shows the pick.
-        if (! $sample->revealed_at) {
-            $sample->update(['revealed_at' => now()]);
-        }
         $sheet = $this->elevationChecklist($elevation);
         $rows = $this->grade($sheet['items'], $answers, $photos);
 
@@ -114,7 +111,9 @@ class QualityInspectionService
                 'supersedes_id' => $sample->inspections()->value('id'),
             ], $rows, $photos, $meta, $fdUser, $user);
 
-            $sample->update(['status' => $result === 'pass' ? 'passed' : 'failed', 'satisfied_by_inspection_id' => $result === 'pass' ? $inspection->id : null]);
+            // Inspected before it was completed (the completion prompt): the inspection itself shows the pick.
+            $sample->update(['status' => $result === 'pass' ? 'passed' : 'failed', 'satisfied_by_inspection_id' => $result === 'pass' ? $inspection->id : null,
+                'revealed_at' => $sample->revealed_at ?? now()]);
             $this->notifyResult($inspection, $elevation->elevation_tag ?: 'Elevation #'.$elevation->id);
 
             return $inspection;
@@ -209,6 +208,10 @@ class QualityInspectionService
             throw new RuntimeException("{$n} item".($n === 1 ? ' is' : 's are').' not checked: '.implode(', ', array_slice($missing, 0, 5)).($n > 5 ? '…' : '').'.');
         }
 
+        if (! collect($rows)->contains(fn ($r) => in_array($r['result'], ['pass', 'fail'], true))) {
+            throw new RuntimeException($rows ? 'Nothing was checked: every item is N/A or blank.' : 'This check sheet has no items. Add some under Quality → Inspections → Check sheets.');
+        }
+
         return $rows;
     }
 
@@ -225,12 +228,14 @@ class QualityInspectionService
             return null;
         }
         $v = trim((string) $v);
-        // Shop fractions: "48 1/4", "3/8".
-        if (preg_match('/^(-?\d+)?\s*(?:(\d+)\/(\d+))?$/', $v, $m) && (($m[1] ?? '') !== '' || isset($m[2]))) {
-            $whole = (float) ($m[1] ?? 0);
-            $frac = isset($m[2]) && (int) $m[3] > 0 ? (int) $m[2] / (int) $m[3] : 0;
+        // Shop fractions: "48 1/4", "13/16", "-1/16". The space is what separates the whole number (QcForm's num() matches).
+        if (preg_match('/^(-)?\s*(?:(\d+)\s+)?(\d+)\/(\d+)$/', $v, $m)) {
+            if ((int) $m[4] === 0) {
+                return null;
+            }
+            $n = (int) $m[2] + (int) $m[3] / (int) $m[4];
 
-            return $whole < 0 ? $whole - $frac : $whole + $frac;
+            return $m[1] === '-' ? -$n : $n;
         }
 
         return is_numeric($v) ? (float) $v : null;
@@ -297,10 +302,10 @@ class QualityInspectionService
         $inspection->syncOriginalAttribute('signature_path');
     }
 
-    /** Whether the fab user worked on the line: completed one of its steps, or signed off its packet. */
+    /** Whether the fab user worked on the line: completed one of its steps, signed off its packet, or is completing it now. */
     public function workedOn(FdWoElevation $elevation, FdUser $fdUser): bool
     {
-        if ((int) $elevation->completed_by_id === $fdUser->id) {
+        if ((int) $elevation->completed_by_id === $fdUser->id || QcCompletionGuard::askedUserId($elevation->id) === $fdUser->id) {
             return true;
         }
         if ($elevation->stages()->where('completed_by_id', $fdUser->id)->exists()) {
@@ -319,7 +324,7 @@ class QualityInspectionService
         $title = $inspection->kind === 'fai' ? "First article failed: {$what}" : "QC inspection failed: {$what}";
         $message = $inspection->kind === 'fai'
             ? "{$by} failed the first article. Correct the program and inspect a new first part."
-            : "{$by} failed the QC inspection. Fix the unit and re-inspect it; it cannot ship until it passes.";
+            : "{$by} failed the QC inspection. Fix the unit and re-inspect it; it stays flagged on its shipment until it passes.";
         SystemNotification::create(['type' => 'quality_inspection_failed', 'level' => 'danger', 'title' => $title, 'message' => $message,
             'data' => ['quality_inspection_id' => $inspection->id, 'elevation_id' => $inspection->elevation_id]]);
     }

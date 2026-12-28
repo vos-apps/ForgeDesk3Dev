@@ -409,6 +409,7 @@ class ShopFloorController extends Controller
 
             $reopened = FdWoElevation::whereIn('id', $reopen)->whereNotNull('date_completed')
                 ->update(['date_completed' => null, 'completed_by_id' => null]);
+            app(\App\Services\Quality\InspectionSampler::class)->hide($reopen);   // a bulk update fires no model event
         });
 
         if (! $restored) {
@@ -607,6 +608,10 @@ class ShopFloorController extends Controller
         $inspection = $this->inspections->sync($elevation);
         if (! $inspection) {
             return response()->json(['message' => 'This line has no packet sheet to sign off.'], 404);
+        }
+        // Signing off completes the step, which must never lift a hold without anyone noticing.
+        if ($elevation->stages->contains(fn ($s) => $s->isInspection() && in_array($s->status, ['on_hold', 'blocked'], true))) {
+            return response()->json(['message' => 'The Inspection step is on hold. Take it off hold (press and hold the step) before signing off.'], 422);
         }
         $resolution = $this->overrides->resolve($request);
 

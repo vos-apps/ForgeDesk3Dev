@@ -1026,8 +1026,11 @@ async function cycleStage(event, stageId) {
   const pStage = sfFindStage(stageId);
   const pElev  = sfFindElevForStage(stageId);
   if (pStage && pElev?.has_packet && sfIsInspectionStage(pStage) && pStage.status !== 'not_required') {
-    sfOpenPacket(pElev.id);
-    return;
+    // Already signed off but the step is open again (reopened by the office), or no sheet can be built: tap it like any step.
+    const signedOff = pElev.inspection?.status === 'signed_off';
+    if (!signedOff || pStage.status === 'complete') {
+      if ((await sfOpenPacket(pElev.id)) !== false) return;
+    }
   }
 
   // If the stage is on hold, require explicit confirmation before clearing it —
@@ -1491,6 +1494,7 @@ function sfNeedsSignIn(r, data) {
   return true;
 }
 
+// Resolves false when the line has no packet sheet to show.
 async function sfOpenPacket(elevId) {
   document.getElementById('sf-packet-title').textContent = 'Loading packet…';
   document.getElementById('sf-packet-sub').textContent = '';
@@ -1502,7 +1506,7 @@ async function sfOpenPacket(elevId) {
     const r = await API(`/shop/elevations/${elevId}/packet`);
     const data = await r.json().catch(() => ({}));
     if (sfPk?.elevId !== elevId) return;
-    if (!r.ok) { sfClosePacket(); fabToast(data.message || 'Could not load the packet.', 'error'); return; }
+    if (!r.ok) { sfClosePacket(); fabToast(data.message || 'Could not load the packet.', 'error'); return r.status === 404 ? false : undefined; }
     sfPk.data = data;
     sfRenderPacket();
   } catch (e) {
@@ -1934,6 +1938,7 @@ function sfQcPromptNow() {
 
 function sfOpenQcList() {
   sfQcTarget = null;
+  sfQcSettle(false);   // backing out of the sheet a completion was waiting for
   document.getElementById('sf-qc-title').textContent = 'Inspections due';
   document.getElementById('sf-qc-sub').textContent = sfQcDue.qc_visible
     ? 'Finished elevations picked for QC, and first articles of CNC programs new to a job'
@@ -1956,6 +1961,10 @@ function sfOpenQcList() {
 function sfCloseQc(saved = false) {
   document.getElementById('sf-qc').style.display = 'none';
   sfQcTarget = null;
+  sfQcSettle(saved);
+}
+
+function sfQcSettle(saved) {
   if (sfQcWaiter) { const w = sfQcWaiter; sfQcWaiter = null; w(saved); }
 }
 
@@ -1969,6 +1978,7 @@ async function sfStartQc(elevId) {
     }
     const r = await API(`/shop/elevations/${elevId}/qc-checklist?fab_user_id=${sfFabUser.user_id}`);
     const d = await r.json().catch(() => ({}));
+    if (sfNeedsSignIn(r, d)) return false;
     if (!r.ok) { fabToast(d.message || 'Could not load the check sheet.', 'error'); return false; }
     sfQcTarget = { kind: 'elevation', id: elevId };
     const t = d.target;

@@ -335,6 +335,10 @@ class WorkOrderShipmentService
         }
 
         DB::transaction(function () use ($ids, $delivered, $on, $note, $userId) {
+            // Only lines whose mark really changes: unmarking one that never had it must not bring cleared QC back.
+            $changing = DB::table('fd_wo_elevations')->whereIn('id', $ids)
+                ->whereNull('previously_delivered_on', not: ! $delivered)->pluck('id');
+            app(\App\Services\Quality\InspectionSampler::class)->previouslyDelivered($changing, $delivered);
             DB::table('fd_wo_elevations')->whereIn('id', $ids)->update($delivered ? [
                 'previously_delivered_on' => $on, 'previously_delivered_note' => $note ? trim($note) : null,
                 'previously_delivered_by' => $userId, 'previously_delivered_marked_at' => now(),

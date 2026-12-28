@@ -619,4 +619,131 @@ class FabricationInspectionTest extends TestCase
         $this->deleteJson("/api/v1/quality-inspections/criteria/{$id}")->assertOk();
         $this->assertFalse(InspectionCriterion::find($id)->is_active);
     }
+
+    // ── Review fixes ─────────────────────────────────────────────────────────
+
+    /** A picked line with one open step, so completing the step completes the line. */
+    private function almostDone(string $tag = 'A1'): array
+    {
+        $e = $this->pickedLine($tag);
+        $stage = FdWoStage::create(['work_order_id' => $this->wo->id, 'elevation_id' => $e->id, 'name' => 'Assemble', 'sort_order' => 1, 'status' => 'in_progress']);
+
+        return [$e, $stage];
+    }
+
+    public function test_a_two_digit_fraction_is_not_read_as_a_mixed_number(): void
+    {
+        $e = $this->pickedLine();
+        $answers = json_decode($this->answers(), true);
+        $key = array_key_first($answers);
+        $answers[$key] = ['nominal' => '13/16', 'measured' => '0.8125'];
+        $this->inspect($e, json_encode($answers))->assertCreated()->assertJsonPath('result', 'pass');
+        $this->assertEquals(0.8125, QualityInspection::first()->items->firstWhere('input_type', 'measurement')->nominal);
+    }
+
+    public function test_an_all_na_or_empty_sheet_is_not_a_pass(): void
+    {
+        $e = $this->pickedLine();
+        $na = json_encode(array_map(fn () => ['result' => 'na'], json_decode($this->answers(), true)));
+        $this->inspect($e, $na)->assertStatus(422);
+        InspectionCriterion::query()->delete();
+        $this->inspect($e, '{"x":{}}')->assertStatus(422);
+        $this->assertSame('required', $e->inspectionSample->fresh()->status);
+        // A refused submission does not give the pick away either.
+        $this->assertNull($e->inspectionSample->fresh()->revealed_at);
+    }
+
+    public function test_the_check_sheet_does_not_give_away_an_unfinished_pick(): void
+    {
+        [$e, $stage] = $this->almostDone();
+        $worker = FdUser::create(['name' => 'Wes Worker', 'initials' => 'WW', 'role' => 'worker', 'active' => true]);
+        $url = "/api/v1/shop/elevations/{$e->id}/qc-checklist?fab_user_id={$worker->id}";
+        $plain = $this->line($this->type('Misc', 0), 'M1');
+
+        $this->getJson($url)->assertStatus(401);
+        $picked = $this->getJson($url, $this->kiosk($worker))->assertStatus(422)->json();
+        $this->assertSame($picked, $this->getJson("/api/v1/shop/elevations/{$plain->id}/qc-checklist?fab_user_id={$worker->id}", $this->kiosk($worker))->assertStatus(422)->json());
+        $this->inspect($e, $this->answers(), $worker)->assertStatus(422);
+
+        // Asked on completing it: now they may, and it counts as inspecting their own work.
+        $this->patchJson("/api/v1/shop/stages/{$stage->id}", ['fab_user_id' => $worker->id])->assertStatus(409);
+        $this->getJson($url, $this->kiosk($worker))->assertOk();
+        $this->getJson("/api/v1/shop/elevations/{$e->id}/qc-self-check?fab_user_id={$worker->id}", $this->kiosk($worker))->assertJsonPath('worked_on', true);
+        $this->inspect($e, $this->answers(), $worker)->assertCreated()->assertJsonPath('self_inspected', true);
+    }
+
+    public function test_reopening_a_line_hides_its_pick_again(): void
+    {
+        [$e, $stage] = $this->almostDone();
+        $undo = $this->patchJson("/api/v1/shop/stages/{$stage->id}", ['qc_ack' => true])->assertOk()->json('undo_token');
+        $this->assertNotNull($e->inspectionSample->fresh()->revealed_at);
+        $this->postJson('/api/v1/shop/undo', ['token' => $undo])->assertOk();
+        $this->assertNull($e->fresh()->date_completed);
+        $this->assertNull($e->inspectionSample->fresh()->revealed_at);
+
+        $e->fresh()->update(['date_completed' => now()->toDateString()]);
+        $this->assertNotNull($e->inspectionSample->fresh()->revealed_at);
+        $e->fresh()->update(['date_completed' => null]);
+        $this->assertNull($e->inspectionSample->fresh()->revealed_at);
+    }
+
+    public function test_a_previously_delivered_line_owes_no_qc(): void
+    {
+        $e = $this->pickedLine();
+        $svc = app(\App\Services\Shipping\WorkOrderShipmentService::class);
+        $this->assertNull($svc->markPreviouslyDelivered([$e->id], true, now()->toDateString(), null, null));
+        $this->assertSame('voided', $e->inspectionSample->fresh()->status);
+        $this->assertNull($svc->markPreviouslyDelivered([$e->id], false, null, null, null));
+        $this->assertSame('required', $e->inspectionSample->fresh()->status);
+    }
+
+    public function test_completing_from_a_shipment_asks_for_qc_first(): void
+    {
+        config(['quality.enforce_shipping' => false]);
+        $e = $this->pickedLine();
+        $s = $this->onShipment([$e]);
+        $manager = $this->admin('manager');
+        if (! $manager->hasPermission('fabrication.work-orders.edit')) {
+            $manager->update(['role' => 'admin']);
+            $this->markTestSkipped('The manager role cannot complete work order lines.');
+        }
+        $this->postJson("/api/v1/shipments/{$s->id}/ship", ['complete_elevation_ids' => [$e->id]])
+            ->assertStatus(409)->assertJsonPath('code', 'qc_before_complete');
+        $this->assertSame('pre_check_done', $s->fresh()->status);
+        $this->postJson("/api/v1/shipments/{$s->id}/ship", ['complete_elevation_ids' => [$e->id], 'qc_ack' => true])->assertOk();
+        $this->assertNotNull($e->fresh()->date_completed);
+    }
+
+    public function test_the_audit_lists_lines_inspected_or_released_only_after_shipping(): void
+    {
+        $lines = collect(['LATE', 'INTIME', 'RELLATE', 'RELOK', 'NONE', 'CLEARED'])->mapWithKeys(fn ($t) => [$t => $this->pickedLine($t)]);
+        $this->inspect($lines['INTIME'], $this->answers())->assertCreated();
+        $admin = $this->admin();
+        $release = fn ($e) => $this->postJson("/api/v1/quality-inspections/samples/{$e->inspectionSample->id}/override", ['reason' => 'Customer waiting'])->assertOk();
+        $release($lines['RELOK']);
+
+        $this->travel(1)->hours();
+        $this->onShipment($lines->values()->all(), 'shipped')->update(['shipped_at' => now()]);
+        $this->travel(1)->hours();
+        $this->inspect($lines['LATE'], $this->answers())->assertCreated();
+        $release($lines['RELLATE']);
+        $lines['CLEARED']->inspectionSample->update(['status' => 'voided']);
+
+        $rows = collect($this->getJson('/api/v1/quality-inspections/compliance')->assertOk()->json('shipped_without_pass'))
+            ->mapWithKeys(fn ($r) => [\Illuminate\Support\Str::afterLast($r['elevation_label'], ' ') => [$r['outcome'], $r['breach']]]);
+        $this->assertEqualsCanonicalizing([
+            'LATE' => ['Inspected after shipping', true], 'RELLATE' => ['Overridden after shipping', true],
+            'RELOK' => ['Overridden', false], 'NONE' => ['Not inspected', true], 'CLEARED' => ['Cleared after shipping', true],
+        ], $rows->all());
+        $this->assertArrayNotHasKey('INTIME', $rows->all());
+    }
+
+    public function test_pages_that_complete_lines_load_the_qc_dialog(): void
+    {
+        $this->admin();
+        foreach (['/fabrication/programming-queue', '/fabrication/quality'] as $page) {
+            $this->get($page)->assertOk()->assertSee('QcForm', false);
+        }
+        $this->get('/fabrication/programming-queue')->assertSee('QcGuard', false);
+    }
 }

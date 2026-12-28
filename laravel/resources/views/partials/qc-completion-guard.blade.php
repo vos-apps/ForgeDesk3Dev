@@ -1,5 +1,5 @@
 {{--
-  Office pages that complete elevations (Work Orders, Work Queue). A line picked for QC is shown to admins as a QC
+  Office pages that complete elevations (Work Orders, Work Queue, Programming Queue, a shipment). A line picked for QC is shown to admins as a QC
   step; anyone else who completes one gets a 409 `qc_before_complete` from the server. QcGuard.handle(response,
   resend) asks them to inspect it first (when they may record inspections) or to complete without it, then calls
   resend() — which repeats the request with `qc_ack: true` — or returns null when cancelled.
@@ -37,13 +37,21 @@
 </div>
 <script>
 window.QcGuard = {
-  _resolve: null, _modal: null, _elevId: null,
+  _resolve: null, _modal: null, _elevId: null, _shown: false, _hideWhenShown: false,
   _el(id) { return document.getElementById(id); },
   _show() {
-    if (!this._modal) this._modal = new bootstrap.Modal(this._el('qcg-modal'));
+    if (!this._modal) {
+      const el = this._el('qcg-modal');
+      document.body.appendChild(el);   // last in the page, so it opens on top of a dialog already showing
+      // Bootstrap ignores hide() while the dialog is still fading in: remember it and hide once it is up.
+      el.addEventListener('shown.bs.modal', () => { this._shown = true; if (this._hideWhenShown) this._modal.hide(); });
+      el.addEventListener('hidden.bs.modal', () => { this._shown = false; });
+      this._modal = new bootstrap.Modal(el);
+    }
+    this._hideWhenShown = false;
     this._modal.show();
   },
-  _hide() { this._modal?.hide(); },
+  _hide() { if (this._shown) this._modal?.hide(); else this._hideWhenShown = true; },
   _toast(msg, kind) { if (typeof fabToast === 'function') fabToast(msg, kind); else if (typeof showNotification === 'function') showNotification(msg, kind === 'error' ? 'danger' : kind); else alert(msg); },
   _answer(v) { const r = this._resolve; this._resolve = null; if (r) r(v); },
   _canInspect() { return typeof hasPermission !== 'function' || hasPermission('quality.inspections.perform'); },

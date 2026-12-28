@@ -9,6 +9,7 @@ use App\Models\FdUser;
 use App\Models\FdWoElevation;
 use App\Services\KioskToken;
 use App\Services\Quality\FabProgramService;
+use App\Services\Quality\QcCompletionGuard;
 use App\Services\Quality\QualityInspectionService;
 use Illuminate\Http\Request;
 use RuntimeException;
@@ -58,10 +59,14 @@ class ShopInspectionController extends Controller
 
     public function elevationChecklist(Request $request, int $id)
     {
+        $fabUser = $this->kioskUser($request);
+        if (! $fabUser) {
+            return $this->signInRequired();
+        }
         $elevation = FdWoElevation::with(['elevationType:id,name', 'workOrder.businessJob:id,job_number,job_name'])->findOrFail($id);
         $sample = ElevationInspectionSample::where('elevation_id', $id)->first();
-        if (! $sample?->isOpen()) {
-            return response()->json(['message' => 'This line is not waiting for a QC inspection.'], 422);
+        if (! QcCompletionGuard::mayInspect($sample, $fabUser->role === 'admin')) {
+            return $this->notWaiting();
         }
         try {
             $sheet = $this->inspections->elevationChecklist($elevation);
@@ -85,6 +90,9 @@ class ShopInspectionController extends Controller
         $fabUser = $this->kioskUser($request);
         if (! $fabUser) {
             return $this->signInRequired();
+        }
+        if (! QcCompletionGuard::mayInspect(ElevationInspectionSample::where('elevation_id', $id)->first(), $fabUser->role === 'admin')) {
+            return $this->notWaiting();
         }
         [$answers, $photos, $meta] = QualityInspectionController::submission($request);
         try {
@@ -152,6 +160,11 @@ class ShopInspectionController extends Controller
         $user = $this->kioskUser($request);
 
         return $user?->role === 'admin' ? $user : null;
+    }
+
+    private function notWaiting()
+    {
+        return response()->json(['message' => 'This line is not waiting for a QC inspection.'], 422);
     }
 
     private function signInRequired()

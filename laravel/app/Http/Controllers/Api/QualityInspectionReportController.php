@@ -148,8 +148,8 @@ class QualityInspectionReportController extends Controller
     }
 
     /**
-     * Picked lines that left on a shipment, in full, without a passed inspection. Overrides are listed with
-     * their reason; anything else here is a breach (for instance shipped while the hold was turned off).
+     * Picked lines that left on a shipment, in full, before they had passed. Overrides made before the truck left are
+     * listed with their reason; anything else is a breach, including a pass, override or clearing that came afterwards.
      */
     private function shippedWithoutPass(Carbon $from, Carbon $to): array
     {
@@ -157,13 +157,24 @@ class QualityInspectionReportController extends Controller
             ->join('shipment_elevations as se', 'se.elevation_id', '=', 's.elevation_id')
             ->join('shipments as sh', 'sh.id', '=', 'se.shipment_id')
             ->leftJoin('users as u', 'u.id', '=', 's.override_by_user_id')
+            ->leftJoin('quality_inspections as qi', 'qi.id', '=', 's.satisfied_by_inspection_id')
             ->where('s.selected', true)->where('se.partial', false)->whereNull('sh.deleted_at')
             ->whereIn('sh.status', self::SHIPPED)->whereBetween('sh.shipped_at', [$from, $to])
-            ->where('s.status', '!=', 'passed')
+            ->where(fn ($q) => $q->whereNotIn('s.status', ['passed', 'voided'])
+                ->orWhere(fn ($p) => $p->where('s.status', 'passed')->whereColumn('qi.inspected_at', '>', 'sh.shipped_at'))
+                // Nothing touches a voided draw again, so updated_at is when it was cleared.
+                ->orWhere(fn ($v) => $v->where('s.status', 'voided')->whereColumn('s.updated_at', '>', 'sh.shipped_at')))
             ->orderBy('sh.shipped_at')
             ->get(['s.id as sample_id', 's.elevation_label', 's.status', 's.override_reason', 's.overridden_at', 'u.name as override_by',
                 'sh.shipment_number', 'sh.shipped_at'])
-            ->map(fn ($r) => (array) $r + ['breach' => $r->status !== 'overridden'])
+            ->map(function ($r) {
+                $overriddenFirst = $r->status === 'overridden' && Carbon::parse($r->overridden_at)->lte(Carbon::parse($r->shipped_at));
+
+                return (array) $r + ['breach' => ! $overriddenFirst, 'outcome' => $overriddenFirst ? 'Overridden' : match ($r->status) {
+                    'passed' => 'Inspected after shipping', 'overridden' => 'Overridden after shipping',
+                    'voided' => 'Cleared after shipping', 'failed' => 'Failed', default => 'Not inspected',
+                }];
+            })
             ->all();
     }
 

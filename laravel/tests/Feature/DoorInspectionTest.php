@@ -410,4 +410,27 @@ class DoorInspectionTest extends TestCase
             $this->assertSame('complete', $stage->fresh()->status, "{$rate}%");
         }
     }
+
+    public function test_qc_cannot_run_before_anyone_has_opened_the_packet(): void
+    {
+        FdElevationType::updateOrCreate(['name' => 'Door'], ['color' => '#000', 'sort_order' => 1, 'active' => true, 'inspection_rate' => 100]);
+        $door = $this->line('Door');
+        $admin = FdUser::create(['name' => 'Al Admin', 'initials' => 'AL', 'role' => 'admin', 'active' => true]);
+        $this->getJson("/api/v1/shop/elevations/{$door->id}/qc-checklist?fab_user_id={$admin->id}", $this->kiosk($admin))
+            ->assertStatus(422)->assertJsonPath('message', 'The fabricator signs off the packet inspection first; the QC check re-confirms those points.');
+    }
+
+    public function test_signing_off_does_not_lift_a_hold(): void
+    {
+        $door = $this->line('Door', stages: ['Assemble' => 'complete', 'Inspection' => 'on_hold']);
+        $this->getJson("/api/v1/shop/elevations/{$door->id}/packet")->assertOk();
+        $this->markAll($door, 'pass', $this->worker);
+        $url = "/api/v1/shop/elevations/{$door->id}/inspection/sign-off";
+        $this->postJson($url, ['fab_user_id' => $this->worker->id], $this->kiosk($this->worker))->assertStatus(422);
+        $this->assertSame('on_hold', $this->inspectionStage($door)->status);
+        $this->assertFalse(DoorInspection::where('elevation_id', $door->id)->first()->isSignedOff());
+
+        $this->inspectionStage($door)->update(['status' => 'pending']);
+        $this->postJson($url, ['fab_user_id' => $this->worker->id], $this->kiosk($this->worker))->assertOk();
+    }
 }

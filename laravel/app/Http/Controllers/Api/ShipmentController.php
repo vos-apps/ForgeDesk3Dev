@@ -474,6 +474,18 @@ class ShipmentController extends Controller
             : null;
     }
 
+    /** Completing a picked line from the shipment asks for its QC first, as every other way of completing it does. */
+    private function qcBeforeCompleting(Shipment $shipment, array $data, Request $request): ?\Illuminate\Http\JsonResponse
+    {
+        if (empty($data['complete_elevation_ids'])) {
+            return null;
+        }
+        $lines = $shipment->elevations()->whereIn('fd_wo_elevations.id', $data['complete_elevation_ids'])->get();
+
+        return app(\App\Services\Quality\QcCompletionGuard::class)
+            ->check($request, $lines->map(fn ($e) => [$e, null])->all(), (bool) $request->user()?->isAdmin());
+    }
+
     private function completeElevations(Shipment $shipment, array $data, Request $request): void
     {
         if (! empty($data['complete_elevation_ids'])) {
@@ -499,6 +511,9 @@ class ShipmentController extends Controller
         }
         if ($held = app(\App\Services\Quality\ShipmentInspectionGate::class)->refusal($shipment, (bool) $request->user()?->isAdmin())) {
             return response()->json($held, 422);
+        }
+        if ($ask = $this->qcBeforeCompleting($shipment, $data, $request)) {
+            return $ask;
         }
         DB::transaction(function () use ($shipment, $data, $request) {
             // Before the status changes: what is still incomplete then is tagged partial.
@@ -583,6 +598,9 @@ class ShipmentController extends Controller
         ] + self::COMPLETE_RULES);
         if ($refused = $this->cannotCompleteElevations($request, $data)) {
             return $refused;
+        }
+        if ($ask = $this->qcBeforeCompleting($shipment, $data, $request)) {
+            return $ask;
         }
         $svc = app(\App\Services\Shipping\WorkOrderShipmentService::class);
         DB::transaction(function () use ($shipment, $data, $request, $svc) {

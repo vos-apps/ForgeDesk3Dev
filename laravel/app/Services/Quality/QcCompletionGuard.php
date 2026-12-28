@@ -6,6 +6,7 @@ use App\Models\ElevationInspectionSample;
 use App\Models\FdWoElevation;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Cache;
 
 /**
  * Asks for the QC inspection before a picked line is completed. Admins see the QC step on the line, so they are
@@ -40,6 +41,9 @@ class QcCompletionGuard
         if (! $lines) {
             return null;
         }
+        foreach ($lines as $line) {
+            Cache::put(self::askedKey($line['elevation_id']), (int) $request->input('fab_user_id'), now()->addHours(2));
+        }
         $what = count($lines) === 1 ? ($lines[0]['tag'] ?: 'This elevation').' was' : count($lines).' of these elevations were';
 
         return response()->json([
@@ -47,6 +51,27 @@ class QcCompletionGuard
             'message' => "{$what} picked for a QC inspection. Inspect before completing.",
             'lines' => $lines,
         ], 409);
+    }
+
+    /**
+     * Whether the line's check sheet may be opened. An unfinished pick is known only to admins, and to whoever was
+     * just asked to inspect it on completing the line; for anyone else it looks like a line that was not picked.
+     */
+    public static function mayInspect(?ElevationInspectionSample $sample, bool $isAdmin): bool
+    {
+        return $sample !== null && $sample->isOpen()
+            && ($isAdmin || $sample->revealed_at !== null || Cache::has(self::askedKey($sample->elevation_id)));
+    }
+
+    /** The fab user last asked to inspect the line, who is the one completing it. */
+    public static function askedUserId(int $elevationId): ?int
+    {
+        return Cache::get(self::askedKey($elevationId)) ?: null;
+    }
+
+    private static function askedKey(int $elevationId): string
+    {
+        return "qc-asked:{$elevationId}";
     }
 
     /**

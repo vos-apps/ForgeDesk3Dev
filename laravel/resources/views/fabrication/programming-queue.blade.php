@@ -117,6 +117,7 @@
 @endsection
 
 @push('scripts')
+@include('partials.qc-completion-guard')
 <script>
 const API = (p, o = {}) => fetch('/api/v1' + p, {
   ...o,
@@ -337,7 +338,10 @@ async function pqResetOrder() {
 }
 
 async function pqPatch(id, body) {
-  const r = await API('/work-order-stages/' + id, { method: 'PATCH', body: JSON.stringify(body) });
+  const send = () => API('/work-order-stages/' + id, { method: 'PATCH', body: JSON.stringify(body) });
+  // Finishing the last step of a line picked for QC is asked about first; cancelled = nothing changed.
+  const r = await QcGuard.handle(await send(), () => { body.qc_ack = true; return send(); });
+  if (!r) return;
   if (!r.ok) {
     const d = await r.json().catch(() => ({}));
     throw new Error(d.message || 'Update failed.');
