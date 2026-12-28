@@ -150,6 +150,62 @@ class ConfiguratorHardwareSectionsTest extends TestCase
         $this->assertSame(['1.25', true], [$row['value'], $row['overridden']]);
     }
 
+    public function test_a_degree_matrix_override_at_one_angle_leaves_the_other_angles_on_the_catalog(): void
+    {
+        $catalog = ['85' => '9.3125', '90' => '8.875', '95' => '8.4375', '100' => '8', '105' => '7.8125', '110' => '7.4375'];
+        ConfiguratorHwlibItemValue::create(['item_id' => $this->stdLink->item_id, 'variable_id' => $this->vars['T_MAT']->id, 'value_text' => json_encode($catalog)]);
+        // The opening overrides 85° only; at 90° it must still read the catalog cell.
+        ConfiguratorHwlibLinkValue::create(['link_id' => $this->stdLink->id, 'variable_id' => $this->vars['T_MAT']->id, 'value_text' => json_encode(['85' => '9'])]);
+
+        $row = $this->row($this->stdLink, 'T_MAT');
+        $this->assertSame(['8.875', false, 90], [$row['value'], $row['overridden'], $row['angle']]);
+        $this->assertCount(6, $row['matrix'], 'every opening angle is listed');
+        $this->assertSame(['value' => '9', 'overridden' => true], $row['matrix']['85']);
+        $this->assertSame(['value' => '7.4375', 'overridden' => false], $row['matrix']['110']);
+        $this->assertNull($this->row($this->stdLink, 'T_NUM')['matrix'], 'only degree matrices carry a table');
+    }
+
+    public function test_clearing_a_degree_matrix_value_on_an_opening_clears_only_that_angle(): void
+    {
+        $value = ConfiguratorHwlibLinkValue::create(['link_id' => $this->stdLink->id, 'variable_id' => $this->vars['T_MAT']->id, 'value_text' => json_encode(['85' => '9', '90' => '1.25'])]);
+
+        $this->putJson($this->url($this->stdLink), ['values' => ['T_MAT' => '']])->assertOk();
+        $this->assertSame(['85' => '9'], json_decode($value->fresh()->value_text, true));
+
+        // Clearing the angle again once 90 is gone leaves 85; clearing the last cell removes the row.
+        $value->update(['value_text' => json_encode(['90' => '1.25'])]);
+        $this->putJson($this->url($this->stdLink), ['values' => ['T_MAT' => '']])->assertOk();
+        $this->assertNull($value->fresh());
+    }
+
+    public function test_the_library_saves_a_whole_degree_matrix_and_refuses_a_single_value(): void
+    {
+        $itemId = $this->stdLink->item_id;
+        $matrix = json_encode(['85' => '9.3125', '90' => '8.875', '110' => '7.4375']);
+
+        $this->putJson("/api/v1/config/hwlib-items/{$itemId}/values", ['values' => [
+            ['variable_id' => $this->vars['T_MAT']->id, 'value_text' => $matrix],
+        ]])->assertOk();
+        $this->assertSame($matrix, ConfiguratorHwlibItemValue::where('item_id', $itemId)->where('variable_id', $this->vars['T_MAT']->id)->value('value_text'));
+
+        // What the old one-angle dropdown would have sent: refused, and the table survives.
+        foreach (['90', '[1,2]', json_encode(['92' => '1']), json_encode(['90' => 'abc'])] as $bad) {
+            $this->putJson("/api/v1/config/hwlib-items/{$itemId}/values", ['values' => [
+                ['variable_id' => $this->vars['T_MAT']->id, 'value_text' => $bad],
+            ]])->assertStatus(422);
+        }
+        $this->assertSame($matrix, ConfiguratorHwlibItemValue::where('item_id', $itemId)->where('variable_id', $this->vars['T_MAT']->id)->value('value_text'));
+    }
+
+    public function test_the_library_editor_renders_a_cell_for_each_opening_angle(): void
+    {
+        $html = $this->get('/config/admin')->assertOk()->getContent();
+
+        $this->assertStringContainsString('const HW_OPENING_ANGLES = [85,90,95,100,105,110]', $html);
+        $this->assertStringContainsString('function hwMatrixGridHtml(', $html);
+        $this->assertStringNotContainsString('for (let d = 85; d <= 110; d++)', $html, 'the one-angle dropdown is gone');
+    }
+
     public function test_prep_values_follow_the_same_edit_locks_and_permissions_as_the_rest_of_the_configuration(): void
     {
         $this->config->update(['status' => 'released']);

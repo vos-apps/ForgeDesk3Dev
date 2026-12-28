@@ -3241,17 +3241,21 @@ class DoorFrameConfigurationController extends Controller
             foreach ($operations as [$variable, $text]) {
                 $existing = ConfiguratorHwlibLinkValue::where('link_id', $link->id)->where('variable_id', $variable->id)->first();
 
+                // A degree matrix is edited one cell at a time (the opening's angle); clearing it clears only that cell.
+                if ($variable->var_type === 'degree_matrix') {
+                    $matrix = HwlibResolver::decodeMatrix($existing?->value_text);
+                    if ($text === null) {
+                        unset($matrix[$angle]);
+                    } else {
+                        $matrix[$angle] = $text;
+                    }
+                    $text = $matrix ? json_encode($matrix) : null;
+                }
+
                 if ($text === null) {
                     $existing?->delete();
 
                     continue;
-                }
-
-                if ($variable->var_type === 'degree_matrix') {
-                    $matrix = json_decode($existing?->value_text ?? '{}', true);
-                    $matrix = is_array($matrix) ? $matrix : [];
-                    $matrix[$angle] = $text;
-                    $text = json_encode($matrix);
                 }
 
                 ConfiguratorHwlibLinkValue::updateOrCreate(
@@ -3325,6 +3329,9 @@ class DoorFrameConfigurationController extends Controller
                     'overridden' => $result['overridden'],
                     'rule' => $result['rule'] ?? null,
                     'unit' => $variable->unit,
+                    // Degree matrix: the opening's angle, and every angle's value so the whole table can be shown.
+                    'angle' => $variable->var_type === 'degree_matrix' ? $resolver->angleFor($link->id) : null,
+                    'matrix' => $variable->var_type === 'degree_matrix' ? $resolver->matrixFor($link->id, $code) : null,
                 ];
             }
             $out[] = [
