@@ -7,4 +7,3 @@ BEGIN;
 ALTER TABLE fa_shipments ADD COLUMN IF NOT EXISTS notes text;
 
 COMMIT;
-a
