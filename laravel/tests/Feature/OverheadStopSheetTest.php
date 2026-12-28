@@ -49,7 +49,7 @@ class OverheadStopSheetTest extends TestCase
         return $config;
     }
 
-    /** @return array<string, array> sheet (active / inactive / door / frame) => inspection rows */
+    /** @return array<string, array> sheet (active / inactive / door / frame) => inspection points as [label, value] */
     private function sheets(DoorFrameConfiguration $config): array
     {
         $out = [];
@@ -59,7 +59,10 @@ class OverheadStopSheetTest extends TestCase
                 str_contains($sheet['title'], '(INACTIVE)') => 'inactive',
                 default => $sheet['kind'],
             };
-            $out[$key] = $sheet['data']['hwlib_inspection'];
+            $points = collect($sheet['data']['hwlib_inspection']);
+            $out[$key] = $points->map(fn ($p) => [$p['label'], $p['value']])->all();
+            // Each point is signed off on its own, also when both leaves print the same one.
+            $this->assertCount($points->count(), $points->pluck('key')->unique());
             // Prep dimensions list the same points as the sign-off (less the item heading).
             $this->assertCount(count($out[$key]), array_slice($sheet['data']['hwlib_variables'], 1));
         }
