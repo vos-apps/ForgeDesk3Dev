@@ -3,10 +3,12 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Models\ElevationInspectionSample;
 use App\Models\FdElevationType;
 use App\Models\FdStageTemplate;
 use App\Models\FdStageTemplateSet;
 use App\Models\FdWoStage;
+use App\Services\Quality\InspectionSampler;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 
@@ -15,6 +17,13 @@ class ElevationTypeController extends Controller
     public function index(Request $request)
     {
         $types = FdElevationType::orderBy('sort_order')->orderBy('name')->get();
+
+        // Lines picked for QC and not inspected yet, for whoever may clear them when turning a type's sampling off.
+        if ($request->user()?->hasPermission('quality.inspections.override')) {
+            $picks = ElevationInspectionSample::where('selected', true)->where('status', 'required')
+                ->groupBy('elevation_type_id')->selectRaw('elevation_type_id, count(*) as n')->pluck('n', 'elevation_type_id');
+            $types->each(fn ($t) => $t->setAttribute('pending_qc_picks', (int) ($picks[$t->id] ?? 0)));
+        }
 
         if ($request->boolean('with_templates')) {
             $mapTpl = fn ($t) => [
@@ -101,7 +110,11 @@ class ElevationTypeController extends Controller
             'standard_joint_count' => 'sometimes|nullable|integer|min:0|max:65535',
             'default_shipment_type_id' => 'sometimes|nullable|integer|exists:shipment_types,id',
             'inspection_rate' => 'sometimes|nullable|integer|min:0|max:100',
+            'clear_qc_picks' => 'sometimes|boolean',
         ]);
+        // Clearing picks lets lines go uninspected, so it takes the same permission as overriding one.
+        $clearPicks = $request->boolean('clear_qc_picks');
+        abort_if($clearPicks && ! $request->user()?->hasPermission('quality.inspections.override'), 403, 'Only someone who can override QC inspections may clear them.');
 
         $type = FdElevationType::findOrFail($id);
         $type->fill($request->only(['name', 'color', 'sort_order', 'active']));
@@ -118,7 +131,8 @@ class ElevationTypeController extends Controller
             $type->default_shipment_type_id = $request->filled('default_shipment_type_id') ? (int) $request->default_shipment_type_id : null;
         }
 
-        // A rate change applies to lines drawn from now on; earlier draws keep the rate they were drawn at.
+        // A rate change applies to lines drawn from now on; earlier draws keep the rate they were drawn at,
+        // unless sampling is turned off (0) and the picks not inspected yet are cleared too (clear_qc_picks).
         if ($request->has('inspection_rate')) {
             $type->inspection_rate = (int) ($request->inspection_rate ?? 0);
             if ($type->isDirty('inspection_rate')) {
@@ -130,7 +144,13 @@ class ElevationTypeController extends Controller
 
         $type->save();
 
-        return response()->json(['elevation_type' => $type]);
+        $cleared = 0;
+        if ($clearPicks && $type->inspection_rate === 0) {
+            $cleared = app(InspectionSampler::class)->clearPending($type);
+            \Illuminate\Support\Facades\Log::info('Pending QC picks cleared', ['elevation_type' => $type->name, 'count' => $cleared, 'user_id' => $request->user()?->id]);
+        }
+
+        return response()->json(['elevation_type' => $type, 'cleared_qc_picks' => $cleared]);
     }
 
     /**

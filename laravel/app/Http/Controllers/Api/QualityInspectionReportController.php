@@ -126,7 +126,7 @@ class QualityInspectionReportController extends Controller
             return [
                 'elevation_type_id' => $typeId ? (int) $typeId : null,
                 'type' => $types[$typeId]->name ?? 'No type',
-                'target_rate' => (int) ($types[$typeId]->inspection_rate ?? $group->last()->rate),
+                'target_rate' => round(($drawn->isEmpty() ? $group : $drawn)->avg('rate'), 1),   // the rates in force when the lines were drawn
                 'drawn' => $drawn->count(),
                 'selected' => $picked->count(),
                 'selected_pct' => $drawn->count() ? round(100 * $picked->count() / $drawn->count(), 1) : null,

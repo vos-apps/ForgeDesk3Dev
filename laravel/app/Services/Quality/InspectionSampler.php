@@ -10,11 +10,12 @@ use Illuminate\Support\Facades\DB;
 
 /**
  * Picks finished elevations for a QC inspection, at the rate set on each elevation type (fd_elevation_types.
- * inspection_rate: storefront 25%, curtain wall 100%, door and frame 25% each).
+ * inspection_rate, set in Admin > Elevation Types).
  *
- * Block randomization rather than a coin flip per line: each type works through blocks of round(100 / rate)
- * lines and one random slot in each block is picked. Over any run of blocks the share is exactly the rate,
- * which a coin flip only reaches on average, yet the floor still cannot tell which line will be picked.
+ * Block randomization rather than a coin flip per line: each type works through small blocks of lines, and the
+ * rate's share of each block is picked at random (25% = 1 of 4, 75% = 3 of 4). Over any run of blocks the share is
+ * exactly the rate, which a coin flip only reaches on average, yet the floor cannot tell which line will be picked.
+ * A rate of 0 turns this off for the type. The digital door inspections (packet sign-off) are separate and unaffected.
  * The draw happens once, when the line is created (the work order upload), and is never re-rolled.
  */
 class InspectionSampler
@@ -109,37 +110,51 @@ class InspectionSampler
             ->update(['status' => 'voided']);
     }
 
+    /**
+     * The type's sampling was turned off: drop the picks not inspected yet, kept as voided for the audit. A failed
+     * inspection stays open, since a known defect still has to be dealt with.
+     */
+    public function clearPending(FdElevationType $type): int
+    {
+        return ElevationInspectionSample::where('elevation_type_id', $type->id)->where('selected', true)->where('status', 'required')
+            ->update(['status' => 'voided']);
+    }
+
+    /** The fewest lines in which the rate comes out exact: 25% = 1 of 4, 75% = 3 of 4, 40% = 2 of 5, 33% = 33 of 100. */
     public static function blockSize(int $rate): int
     {
-        return max(1, (int) round(100 / max(1, min(100, $rate))));
+        $a = max(1, min(100, $rate));
+        $b = 100;
+        while ($b) {
+            [$a, $b] = [$b, $a % $b];
+        }
+
+        return intdiv(100, $a);
     }
 
     /**
-     * Takes the next slot of the type's current block. The row lock keeps two lines imported at the same moment
-     * from taking the same slot. A changed rate starts a fresh block.
+     * Draws the next line of the type's current block: picked with the chance picks left / lines left, which always
+     * ends the block on exactly its share. The row lock keeps two lines imported at the same moment from sharing a
+     * draw. A changed rate starts a fresh block.
      *
      * @return array{0: bool, 1: string}
      */
     private function draw(int $typeId, int $rate): array
     {
+        $rate = min(100, $rate);
         $size = self::blockSize($rate);
+        $fresh = ['rate' => $rate, 'block_size' => $size, 'position' => 0, 'picks_left' => intdiv($size * $rate, 100)];
         $block = InspectionSamplingBlock::where('elevation_type_id', $typeId)->lockForUpdate()->first();
         if (! $block) {
-            $block = InspectionSamplingBlock::create([
-                'elevation_type_id' => $typeId, 'block_size' => $size, 'position' => 0, 'selected_slot' => random_int(0, $size - 1), 'block_number' => 1,
-            ]);
-        } elseif ($block->block_size !== $size || $block->position >= $block->block_size) {
-            $block->fill(['block_size' => $size, 'position' => 0, 'selected_slot' => random_int(0, $size - 1), 'block_number' => $block->block_number + 1]);
+            $block = InspectionSamplingBlock::create($fresh + ['elevation_type_id' => $typeId, 'block_number' => 1]);
+        } elseif ($block->rate !== $rate || $block->block_size !== $size || $block->position >= $size) {
+            $block->fill($fresh + ['block_number' => $block->block_number + 1]);
         }
 
-        $slot = $block->position;
-        $picked = $slot === $block->selected_slot;
-        $key = "{$typeId}:{$block->block_number}:".($slot + 1)."/{$size}";
-
-        $block->position = $slot + 1;
-        if ($block->position >= $block->block_size) {
-            $block->fill(['position' => 0, 'selected_slot' => random_int(0, $size - 1), 'block_number' => $block->block_number + 1]);
-        }
+        $picked = random_int(1, $size - $block->position) <= $block->picks_left;
+        $block->position++;
+        $block->picks_left -= $picked ? 1 : 0;
+        $key = "{$typeId}:{$block->block_number}:{$block->position}/{$size}";
         $block->save();
 
         return [$picked, $key];

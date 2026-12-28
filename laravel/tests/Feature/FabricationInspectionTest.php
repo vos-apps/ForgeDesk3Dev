@@ -153,6 +153,61 @@ class FabricationInspectionTest extends TestCase
         $this->assertNull($none->inspectionSample);
     }
 
+    public function test_any_rate_comes_out_exact(): void
+    {
+        foreach ([75 => [4, 3], 60 => [5, 3], 40 => [5, 2], 10 => [10, 1]] as $rate => [$size, $picks]) {
+            $type = $this->type("R{$rate}", $rate);
+            $this->assertSame($size, InspectionSampler::blockSize($rate));
+            $ids = collect(range(1, $size * 2))->map(fn ($n) => $this->line($type, "R{$rate}-{$n}")->id);
+            $samples = ElevationInspectionSample::whereIn('elevation_id', $ids)->orderBy('id')->get();
+            foreach ($samples->chunk($size) as $block) {
+                $this->assertSame($picks, $block->where('selected', true)->count(), "{$rate}%");
+            }
+        }
+    }
+
+    public function test_an_admin_changes_the_rate_and_zero_turns_it_off(): void
+    {
+        $this->admin();
+        $type = $this->type('CW', 100);
+        $url = "/api/v1/elevation-types/{$type->id}";
+        $picked = $this->line($type, 'P1');
+        $failed = $this->line($type, 'P2');
+        $failed->inspectionSample->update(['status' => 'failed']);
+        $this->assertSame(1, collect($this->getJson('/api/v1/elevation-types')->assertOk()->json('elevation_types'))->firstWhere('id', $type->id)['pending_qc_picks']);
+        $this->putJson($url, ['inspection_rate' => 101])->assertStatus(422);
+
+        // Off: new lines are not drawn. Lines already picked stay due unless cleared as well.
+        $this->putJson($url, ['inspection_rate' => 0])->assertOk()->assertJsonPath('elevation_type.inspection_rate', 0);
+        $off = $this->line($type, 'OFF');
+        $this->assertNull($off->inspectionSample);
+        $this->assertSame('required', $picked->inspectionSample->fresh()->status);
+        $this->putJson($url, ['inspection_rate' => 0, 'clear_qc_picks' => true])->assertOk()->assertJsonPath('cleared_qc_picks', 1);
+        $this->assertSame('voided', $picked->inspectionSample->fresh()->status);
+        $this->assertSame('failed', $failed->inspectionSample->fresh()->status);
+
+        // Back on: the nightly catch-up leaves the line made while it was off alone.
+        $this->travel(1)->hours();
+        $this->putJson($url, ['inspection_rate' => 100])->assertOk();
+        $this->artisan('quality:inspections-reconcile')->assertSuccessful();
+        $this->assertNull($off->fresh()->inspectionSample);
+        $this->travel(1)->hours();
+        $this->assertTrue($this->line($type, 'ON')->inspectionSample->selected);
+    }
+
+    public function test_clearing_picks_needs_the_override_permission(): void
+    {
+        $e = $this->pickedLine();
+        $role = \App\Models\Role::create(['name' => 'shop_setup', 'display_name' => 'Shop setup']);
+        $role->permissions()->sync(\App\Models\Permission::whereIn('name', ['fabrication.view', 'fabrication.work-orders.view', 'fabrication.shop-setup.manage'])->pluck('id'));
+        $this->admin('shop_setup');
+        $url = "/api/v1/elevation-types/{$e->elevation_type_id}";
+        $this->putJson($url, ['inspection_rate' => 0, 'clear_qc_picks' => true])->assertForbidden();
+        $this->assertSame(100, FdElevationType::find($e->elevation_type_id)->inspection_rate);
+        $this->putJson($url, ['inspection_rate' => 0])->assertOk();
+        $this->assertSame('required', $e->inspectionSample->fresh()->status);
+    }
+
     public function test_a_picked_line_is_due_once_complete_and_a_qc_step_for_admins_before(): void
     {
         $e = $this->pickedLine();

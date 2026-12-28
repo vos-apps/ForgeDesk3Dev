@@ -7,6 +7,8 @@
 >
 > - **(Later change) The selection lives on the shop floor; shipping only flags it.** Admins see each picked line's QC inspection as a step on the line (shop floor display and Work Orders). Anyone else who completes a picked line's last step (kiosk or office) is asked to inspect it first, or can complete it without the inspection, which then stays due (`QcCompletionGuard`, a 409 `qc_before_complete`, repeated with `qc_ack`). Packet door/frame lines are asked right after the packet sign-off, because their QC re-checks the signed-off points. Shipping no longer holds loads by default (`QC_ENFORCE_SHIPPING` now defaults to false): shipment rows and queue cards with a pending QC get orange hash marks.
 >
+> - **(2026-12-28) Rates are set per type in Admin → Elevation Types ("Random QC").** Any whole percentage comes out exact (75% = 3 of 4). 0 turns random QC off for new lines, and someone with the override permission is asked whether to clear the picks not inspected yet (kept as `voided`; failed ones stay open). Lines created while a type is off are not drawn when it is turned back on. No rate affects the digital door inspections or the packet on the shop floor.
+>
 > **What changed from the plan:**
 > - There is no go-live date config.
 > - The FAI is keyed on program + revision + **job**: a reusable program is inspected on its first run on each job.

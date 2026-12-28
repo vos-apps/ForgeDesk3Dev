@@ -23,7 +23,7 @@
                               <th style="width:50px">Color</th>
                               <th>Name</th>
                               <th>Standard Joints</th>
-                              <th>QC rate</th>
+                              <th>Random QC</th>
                               <th>Sort</th>
                               <th>Status</th>
                               <th class="w-1">Actions</th>
@@ -93,9 +93,9 @@
                 <div class="form-text">Auto-fills a new elevation's joint count as quantity × this value. Leave blank if not applicable; always editable per elevation.</div>
               </div>
               <div class="col-md-6">
-                <label class="form-label">QC inspection rate (%)</label>
+                <label class="form-label" for="elevTypeInspectionRate">Random QC inspection rate (%)</label>
                 <input type="number" class="form-control" id="elevTypeInspectionRate" min="0" max="100" step="1" placeholder="0">
-                <div class="form-text">Share of this type's lines picked for a finished-elevation QC inspection when the work order is uploaded. A picked line cannot ship until it passes. 0 = never.</div>
+                <div class="form-text">Share of this type's new lines picked at random for a QC inspection. 0 turns it off. Digital door inspections (packet sign-off) are not affected.</div>
               </div>
             </div>
             <div class="mb-3">
@@ -269,7 +269,7 @@
                 : ''}
             </td>
             <td>${t.standard_joint_count != null ? `${t.standard_joint_count} / unit` : '<span class="text-muted">—</span>'}</td>
-            <td>${t.inspection_rate ? `${t.inspection_rate}%` : '<span class="text-muted">—</span>'}</td>
+            <td><button type="button" class="btn btn-sm ${t.inspection_rate ? 'btn-outline-primary' : 'btn-ghost-secondary'}" onclick="openEditElevType(${t.id}, true)" title="Change the random QC inspection rate">${t.inspection_rate ? `${t.inspection_rate}%` : 'Off'}</button></td>
             <td>${t.sort_order}</td>
             <td>${t.active ? '<span class="badge bg-success-lt">Active</span>' : '<span class="badge text-bg-secondary">Inactive</span>'}</td>
             <td>
@@ -305,7 +305,7 @@
         else modal.classList.add('show'), modal.style.display = 'block', document.body.classList.add('modal-open');
       }
 
-      function openEditElevType(id) {
+      function openEditElevType(id, focusRate = false) {
         const t = elevationTypes.find(x => x.id === id);
         if (!t) return;
         document.getElementById('elevTypeModalTitle').textContent = 'Edit Elevation Type';
@@ -319,6 +319,7 @@
         fillShipTypes(t.default_shipment_type_id);
         document.getElementById('elevTypeAliases').value = (t.aliases || []).join('\n');
         const modal = document.getElementById('elevTypeModal');
+        if (focusRate) modal.addEventListener('shown.bs.modal', () => document.getElementById('elevTypeInspectionRate').select(), { once: true });
         if (window.bootstrap?.Modal) new window.bootstrap.Modal(modal).show();
         else modal.classList.add('show'), modal.style.display = 'block', document.body.classList.add('modal-open');
       }
@@ -353,6 +354,18 @@
           aliases: aliases,
         };
         if (!body.name) { fabToast('Name is required.', 'info'); return; }
+        // Turning random QC off: the lines already picked stay due unless they are cleared too.
+        const before = id ? elevationTypes.find(x => x.id === Number(id)) : null;
+        if (before?.pending_qc_picks && body.inspection_rate === 0) {
+          const n = before.pending_qc_picks;
+          body.clear_qc_picks = await fabConfirm({
+            title: 'Random QC is off for new lines',
+            message: `${n} ${before.name} line${n === 1 ? ' is' : 's are'} already picked and not inspected yet. Clear ${n === 1 ? 'it' : 'them'} too? This cannot be undone.`,
+            confirmLabel: 'Clear picks',
+            cancelLabel: 'Keep them due',
+            confirmClass: 'btn-warning',
+          });
+        }
         try {
           const url = id ? `/api/v1/elevation-types/${id}` : '/api/v1/elevation-types';
           const method = id ? 'PUT' : 'POST';

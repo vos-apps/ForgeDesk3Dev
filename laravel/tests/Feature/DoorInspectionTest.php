@@ -349,4 +349,65 @@ class DoorInspectionTest extends TestCase
         $this->assertSame('passed', $door->inspectionSample->fresh()->status);
         $this->assertSame('packet', \App\Models\QualityInspection::first()->source);
     }
+
+    /** What the shop floor display shows and allows for a line's packet, without ids and times. */
+    private function packetView(FdWoElevation $e): array
+    {
+        $packet = $this->getJson("/api/v1/shop/elevations/{$e->id}/packet")->assertOk()->json();
+        $row = collect($this->getJson('/api/v1/shop/work-orders')->assertOk()->json('work_orders.0.elevations'))->firstWhere('id', $e->id);
+
+        return [
+            'sheet' => $packet['sheet'], 'stage' => $packet['stage']['status'], 'inspection' => $packet['inspection']['status'],
+            'points' => collect($packet['inspection']['items'])->map(fn ($i) => [$i['label'], $i['expected'], $i['result']])->all(),
+            'has_packet' => $row['has_packet'], 'board' => [$row['inspection']['status'], $row['inspection']['total']],
+        ];
+    }
+
+    public function test_no_random_qc_rate_changes_what_the_shop_floor_sees_of_a_packet(): void
+    {
+        $this->withoutMiddleware(\Illuminate\Routing\Middleware\ThrottleRequests::class);
+        \App\Models\ConfiguratorSetting::current();   // created on first read; the sheet prints its gaps
+        foreach (['Door', 'Frame'] as $name) {
+            $type = FdElevationType::updateOrCreate(['name' => $name], ['color' => '#000', 'sort_order' => 1, 'active' => true, 'inspection_rate' => 0]);
+            $existing = $this->line($name);
+            $expected = $this->packetView($existing);
+            $this->assertTrue($expected['has_packet']);
+            $this->assertNotEmpty($expected['points']);
+
+            foreach (range(0, 100) as $rate) {
+                $type->update(['inspection_rate' => $rate]);
+                $new = $this->line($name);   // drawn at this rate, picked or not
+                $this->assertSame($expected, $this->packetView($new), "new {$name} at {$rate}%");
+                if ($rate % 25 === 0) {
+                    $this->assertSame($expected, $this->packetView($existing), "existing {$name} at {$rate}%");
+                }
+                $new->delete();
+            }
+        }
+    }
+
+    public function test_the_door_inspection_is_required_and_signed_off_the_same_at_any_random_qc_rate(): void
+    {
+        $this->withoutMiddleware(\Illuminate\Routing\Middleware\ThrottleRequests::class);
+        $type = FdElevationType::updateOrCreate(['name' => 'Door'], ['color' => '#000', 'sort_order' => 1, 'active' => true, 'inspection_rate' => 0]);
+        foreach ([0, 1, 25, 60, 99, 100] as $rate) {
+            $type->update(['inspection_rate' => $rate]);
+            $door = $this->line('Door');
+            $stage = $this->inspectionStage($door);
+
+            // Without the sign-off the step stays blocked, whatever the rate.
+            $stage->update(['status' => 'in_progress']);
+            $this->patchJson("/api/v1/shop/stages/{$stage->id}", ['fab_user_id' => $this->worker->id])
+                ->assertStatus(422)->assertJsonPath('code', 'stage_gated');
+
+            $this->getJson("/api/v1/shop/elevations/{$door->id}/packet")->assertOk();
+            $this->markAll($door, 'pass', $this->worker);
+            // Turning random QC off and clearing its picks midway does not touch the door inspection either.
+            $type->update(['inspection_rate' => 0]);
+            app(\App\Services\Quality\InspectionSampler::class)->clearPending($type);
+            $this->postJson("/api/v1/shop/elevations/{$door->id}/inspection/sign-off", ['fab_user_id' => $this->worker->id], $this->kiosk($this->worker))
+                ->assertOk()->assertJsonPath('stages_completed', [$stage->id])->assertJsonPath('inspection.status', 'signed_off');
+            $this->assertSame('complete', $stage->fresh()->status, "{$rate}%");
+        }
+    }
 }

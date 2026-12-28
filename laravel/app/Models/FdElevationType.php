@@ -11,7 +11,17 @@ class FdElevationType extends Model
 
     protected $fillable = ['name', 'color', 'sort_order', 'active', 'aliases', 'standard_joint_count', 'default_shipment_type_id', 'inspection_rate'];
 
-    protected $casts = ['active' => 'boolean', 'aliases' => 'array', 'standard_joint_count' => 'integer', 'inspection_rate' => 'integer'];
+    protected $casts = ['active' => 'boolean', 'aliases' => 'array', 'standard_joint_count' => 'integer', 'inspection_rate' => 'integer', 'inspection_enabled_at' => 'datetime'];
+
+    protected static function booted(): void
+    {
+        // QC sampling turned back on: lines created while it was off stay undrawn (quality:inspections-reconcile).
+        static::updating(function (self $type) {
+            if ($type->isDirty('inspection_rate') && $type->inspection_rate > 0 && (int) $type->getOriginal('inspection_rate') === 0) {
+                $type->inspection_enabled_at = now();
+            }
+        });
+    }
 
     /**
      * Every string that should resolve a work-order import row to this type:
