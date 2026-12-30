@@ -4,9 +4,9 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project Overview
 
-**ForgeDesk** is a manufacturing/fabrication ERP system built with Laravel 12. It manages inventory, purchase orders, job reservations, cycle counting, machine maintenance, fabrication documents, and a door/frame product configurator.
+**ForgeDesk** is a manufacturing/fabrication ERP system built with Laravel 13. It manages inventory, purchase orders, job reservations, cycle counting, machine maintenance, fabrication documents, and a door/frame product configurator.
 
-**Stack:** PHP 8.4 / Laravel 12, PostgreSQL 16, Redis, Nginx, Vite + Tailwind CSS 4, Tabler UI framework. Deployed via Docker Compose. Laravel Sanctum for API token auth.
+**Stack:** PHP 8.5 / Laravel 13, PostgreSQL 16, Redis, Nginx, Vite + Tailwind CSS 4, Tabler UI framework. Deployed via Docker Compose. Laravel Sanctum for API token auth.
 
 ## Common Commands
 

@@ -26,7 +26,6 @@ class BackupAlertTest extends TestCase
         // Re-run the evaluator the same way backup:record does.
         $cmd = new \App\Console\Commands\RecordBackupRun;
         $m = new \ReflectionMethod($cmd, 'evaluateBackupHealth');
-        $m->setAccessible(true);
         $m->invoke($cmd);
     }
 

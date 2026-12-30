@@ -114,4 +114,17 @@ return [
 
     'prefix' => env('CACHE_PREFIX', Str::slug((string) env('APP_NAME', 'laravel')).'-cache-'),
 
+    /*
+    |--------------------------------------------------------------------------
+    | Serializable Classes
+    |--------------------------------------------------------------------------
+    |
+    | Classes that may be unserialized from the cache. ForgeDesk only caches
+    | arrays and scalars, so no objects are allowed; list a class here before
+    | caching an instance of it.
+    |
+    */
+
+    'serializable_classes' => false,
+
 ];

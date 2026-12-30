@@ -32,8 +32,6 @@ class ImageSanitizer
         ob_start();
         imagejpeg($dst, null, $quality);
         $out = ob_get_clean();
-        imagedestroy($src);
-        imagedestroy($dst);
 
         return $out ?: null;
     }
@@ -51,7 +49,6 @@ class ImageSanitizer
         ob_start();
         $mime === 'image/png' ? imagepng($img) : imagejpeg($img, null, 88);
         $out = ob_get_clean();
-        imagedestroy($img);
 
         return $out ?: $bytes;
     }

@@ -1,4 +1,4 @@
-FROM php:8.4-fpm-alpine
+FROM php:8.5-fpm-alpine
 
 # ghostscript: turns label PDFs into bitmaps for the shop's Zebra printer
 RUN apk add --no-cache \
