@@ -816,6 +816,7 @@ Route::middleware('auth:sanctum')->group(function () {
         // Fabricator package (door/frame sheets + cut list / stock / BOM / field-install) and its layout template
         Route::get('/config/package/sources', [\App\Http\Controllers\Api\PackageReportController::class, 'sources'])->middleware('permission:configurator.view');
         Route::get('/config/package', [\App\Http\Controllers\Api\PackageReportController::class, 'show'])->middleware('permission:configurator.view');
+        Route::get('/config/package/templates-pdf', [\App\Http\Controllers\Api\PackageReportController::class, 'templatesPdf'])->middleware('permission:configurator.view');
         Route::get('/config/package/cut-list-csv', [\App\Http\Controllers\Api\PackageReportController::class, 'cutListCsv'])->middleware('permission:configurator.view');
         Route::get('/config/pdf-templates', [\App\Http\Controllers\Api\PackageReportController::class, 'templates'])->middleware('permission:configurator.view');
         Route::put('/config/pdf-templates/{type}', [\App\Http\Controllers\Api\PackageReportController::class, 'updateTemplate'])->middleware('permission:configurator.catalog.manage');

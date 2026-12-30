@@ -66,10 +66,25 @@
                 <label class="form-check"><input class="form-check-input pk-sec" type="checkbox" value="stock" checked onchange="pkLoad()"><span class="form-check-label">Stock</span></label>
                 <label class="form-check"><input class="form-check-input pk-sec" type="checkbox" value="bom" checked onchange="pkLoad()"><span class="form-check-label">BOM</span></label>
                 <label class="form-check"><input class="form-check-input pk-sec" type="checkbox" value="field_install" checked onchange="pkLoad()"><span class="form-check-label">Field install</span></label>
+                <label class="form-check"><input class="form-check-input pk-sec" type="checkbox" value="templates" checked onchange="pkLoad()"><span class="form-check-label">Hardware templates</span></label>
               </div>
             </div>
           </div>
         </div>
+      </div>
+
+      <div class="card mb-3 d-print-none" id="pk-templates" style="display:none">
+        <div class="card-header">
+          <div>
+            <h3 class="card-title">Hardware templates</h3>
+            <div class="text-muted small">These print separately from the sheets. Set the printer scale to 100% (actual size).</div>
+          </div>
+          <div class="card-actions"><button class="btn btn-primary" id="pk-templates-print" onclick="pkPrintTemplates()"><i class="ti ti-printer me-1"></i>Open templates PDF</button></div>
+        </div>
+        <div class="table-responsive"><table class="table table-vcenter card-table">
+          <thead><tr><th>Hardware</th><th>Template</th><th>Doors</th></tr></thead>
+          <tbody id="pk-templates-rows"></tbody>
+        </table></div>
       </div>
 
       <div class="pk-pages" id="pk-pages"><div class="text-muted">Select a job to build the package.</div></div>
@@ -105,6 +120,29 @@
 
 <script>
 let pkJobs = [];
+let pkQuery = '';   // what the package on screen was built from
+
+function pkRenderTemplates(templates) {
+  document.getElementById('pk-templates').style.display = templates.length ? '' : 'none';
+  document.getElementById('pk-templates-print').disabled = templates.every(t => t.missing);
+  document.getElementById('pk-templates-rows').innerHTML = templates.map(t => `<tr><td>${pkEsc(t.item)}</td>
+    <td>${t.missing ? `${pkEsc(t.title)} <span class="badge bg-danger-lt">File missing, will not print</span>` : `<a href="${pkEsc(t.url)}" target="_blank" rel="noopener">${pkEsc(t.title)}</a>`}</td>
+    <td>${pkEsc(t.doors)}</td></tr>`).join('');
+}
+
+async function pkPrintTemplates() {
+  // Opened before the request, or the browser blocks it as a pop-up.
+  const tab = window.open('', '_blank');
+  const btn = document.getElementById('pk-templates-print');
+  btn.disabled = true;
+  try {
+    const response = await apiCall(`/config/package/templates-pdf?${pkQuery}`);
+    if (!response.ok) { const err = await response.json().catch(() => ({})); throw new Error(err.message || 'The templates could not be opened.'); }
+    const url = URL.createObjectURL(await response.blob());
+    if (tab) tab.location = url; else window.location = url;
+  } catch (err) { tab?.close(); showNotification(err.message, 'danger'); }
+  finally { btn.disabled = false; }
+}
 
 function pkRender(data) {
   const m = data.meta;
@@ -171,6 +209,7 @@ async function pkExportCutCsv() {
 async function pkLoad() {
   const job = pkJobs[document.getElementById('pk-job').value];
   const out = document.getElementById('pk-pages');
+  pkRenderTemplates([]);
   if (!job) { out.innerHTML = '<div class="text-muted">Select a job to build the package.</div>'; return; }
   const woIdx = document.getElementById('pk-wo').value;
   const ids = woIdx === '' ? [...new Set(job.work_orders.flatMap(w => w.configuration_ids))] : job.work_orders[woIdx].configuration_ids;
@@ -182,7 +221,10 @@ async function pkLoad() {
   // Only this work order's pieces of each opening (its door sheets, its frame sheets, or both).
   if (woIdx !== '' && job.work_orders[woIdx].id) qs.set('work_order_id', job.work_orders[woIdx].id);
   document.querySelectorAll('.pk-sec').forEach(b => qs.set(`sections[${b.value}]`, b.checked ? '1' : '0'));
-  pkRender(await authenticatedFetch(`/config/package?${qs.toString()}`));
+  pkQuery = qs.toString();
+  const data = await authenticatedFetch(`/config/package?${pkQuery}`);
+  pkRender(data);
+  pkRenderTemplates(data.templates);
 }
 
 

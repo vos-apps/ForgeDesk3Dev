@@ -3,6 +3,8 @@
 namespace Tests\Feature;
 
 use App\Models\BusinessJob;
+use App\Models\ConfiguratorHwlibCategory;
+use App\Models\ConfiguratorHwlibItem;
 use App\Models\DoorFrameConfiguration;
 use App\Models\DoorFrameConfigurationDoor;
 use App\Models\DoorFrameOpeningSpec;
@@ -10,8 +12,12 @@ use App\Models\FdElevationType;
 use App\Models\FdWoElevation;
 use App\Models\FdWorkOrder;
 use App\Models\User;
+use Barryvdh\DomPDF\Facade\Pdf;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Storage;
 use Laravel\Sanctum\Sanctum;
+use Smalot\PdfParser\Parser;
+use Symfony\Component\Process\ExecutableFinder;
 use Tests\TestCase;
 
 /** The fab package for one work order prints only the pieces of each opening that are on that work order. */
@@ -81,5 +87,47 @@ class PackageWorkOrderFilterTest extends TestCase
         $byWo = collect($job['work_orders'])->mapWithKeys(fn ($w) => [$w['id'] => $w['configuration_ids']]);
         $this->assertEqualsCanonicalizing([$split->id, $draft->id], $byWo[$doors->id]);
         $this->assertEqualsCanonicalizing([$split->id, $whole->id], $byWo[$release->id]);
+    }
+
+    public function test_marked_hardware_templates_come_with_the_package_as_one_pdf(): void
+    {
+        Storage::fake('public');
+        $wo = $this->workOrder(1);
+        $config = $this->opening('101', $wo);
+        $this->line($config, $wo, 'Door');
+        $other = $this->opening('102', $wo);
+        $this->line($other, $wo, 'Frame'); // its door isn't on this work order
+        $category = ConfiguratorHwlibCategory::create(['name' => 'Closer']);
+        $doc = function (string $name, bool $print, array $size, bool $stored = true) use ($category) {
+            $item = ConfiguratorHwlibItem::create(['category_id' => $category->id, 'name' => $name]);
+            if ($stored) {
+                Storage::disk('public')->put("t/{$name}.pdf", Pdf::loadHTML('<p>x</p>')->setPaper($size)->output());
+            }
+            $item->documents()->create(['doc_type' => 'template', 'title' => "{$name} template", 'file_name' => 'a.pdf',
+                'file_path' => "t/{$name}.pdf", 'print_with_package' => $print]);
+
+            return $item;
+        };
+        $items = [$doc('A', true, [0, 0, 300, 500]), $doc('B', true, [0, 0, 792, 1224]), $doc('Off', false, [0, 0, 100, 100]), $doc('Gone', true, [], false)];
+        foreach ($items as $item) {
+            $config->hardwareLinks()->create(['item_id' => $item->id, 'quantity' => 1]);
+        }
+        $elsewhere = $doc('Elsewhere', true, [0, 0, 100, 100]);
+        $other->hardwareLinks()->create(['item_id' => $elsewhere->id, 'quantity' => 1]);
+
+        $qs = http_build_query(['configuration_ids' => [$config->id, $other->id], 'work_order_id' => $wo->id, 'sections' => ['templates' => 1]]);
+        $list = collect($this->getJson("/api/v1/config/package?{$qs}")->assertOk()->json('templates'));
+        $this->assertSame(['A', 'B', 'Gone'], $list->pluck('item')->all());
+        $this->assertSame([false, false, true], $list->pluck('missing')->all());
+        $this->assertSame('101', $list[0]['doors']);
+
+        if (! (new ExecutableFinder)->find('gs')) {
+            $this->markTestSkipped('Ghostscript is not installed.');
+        }
+        $pdf = $this->get("/api/v1/config/package/templates-pdf?{$qs}")->assertOk()->assertHeader('Content-Type', 'application/pdf')->getContent();
+        $pages = (new Parser)->parseContent($pdf)->getPages();
+        $this->assertSame([[300, 500], [792, 1224]], array_map(fn ($p) => array_map(fn ($v) => (int) round((float) $v), array_slice($p->getDetails()['MediaBox'], 2)), $pages));
+
+        $this->getJson('/api/v1/config/package/templates-pdf?'.http_build_query(['configuration_ids' => [$other->id], 'work_order_id' => $wo->id]))->assertStatus(422);
     }
 }

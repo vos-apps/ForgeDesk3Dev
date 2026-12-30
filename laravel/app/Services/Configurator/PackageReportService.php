@@ -3,6 +3,7 @@
 namespace App\Services\Configurator;
 
 use App\Models\ConfiguratorFrameSeries;
+use App\Models\ConfiguratorHwlibItemDocument;
 use App\Models\ConfiguratorHwlibVariable;
 use App\Models\ConfiguratorPdfTemplate;
 use App\Models\ConfiguratorSetting;
@@ -10,6 +11,7 @@ use App\Models\DoorFrameConfiguration;
 use App\Models\FdWoElevation;
 use Illuminate\Database\Eloquent\Collection as EloquentCollection;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\Storage;
 
 /**
  * Data for the fabricators' paper package ("source of truth" for assembling doors/frames and
@@ -85,6 +87,9 @@ class PackageReportService
      */
     private array $pieces = [];
 
+    /** @var array<int, array<int, string>> hardware item id => door tags of the sheets built so far that list it */
+    private array $sheetItems = [];
+
     /** Release label printed on the package and the cut list CSV in place of each opening's own work order. */
     private ?string $workOrderLabel = null;
 
@@ -114,11 +119,12 @@ class PackageReportService
 
     /**
      * @param  Collection<int, DoorFrameConfiguration>  $configs
-     * @param  array{doors?: bool, frames?: bool, cut_list?: bool, stock?: bool, bom?: bool, field_install?: bool}  $sections
+     * @param  array{doors?: bool, frames?: bool, cut_list?: bool, stock?: bool, bom?: bool, field_install?: bool, templates?: bool}  $sections
      */
     public function build(Collection $configs, array $sections = []): array
     {
-        $sections = array_merge(['doors' => true, 'frames' => true, 'cut_list' => true, 'stock' => true, 'bom' => true, 'field_install' => true], $sections);
+        $sections = array_merge(['doors' => true, 'frames' => true, 'cut_list' => true, 'stock' => true, 'bom' => true, 'field_install' => true, 'templates' => false], $sections);
+        $this->sheetItems = [];
 
         $this->load($configs);
 
@@ -175,12 +181,31 @@ class PackageReportService
             'stock' => $sections['stock'] ? $this->stockList($cutList) : [],
             'bom' => $sections['bom'] ? $this->bom($sorted) : [],
             'field_install' => $sections['field_install'] ? $this->fieldInstall($sorted) : [],
+            'templates' => $sections['templates'] ? $this->templates() : [],
             'blocks' => self::BLOCKS,
             'layouts' => [
                 'door' => ConfiguratorPdfTemplate::layoutFor('door'),
                 'frame' => ConfiguratorPdfTemplate::layoutFor('frame'),
             ],
         ];
+    }
+
+    /**
+     * The documents marked to print with the package, for the hardware on the sheets just built: each one once,
+     * with the doors it is for.
+     *
+     * @return array<int, array{id: int, item: string, title: string, url: string, path: string, doors: string, missing: bool}>
+     */
+    private function templates(): array
+    {
+        return ConfiguratorHwlibItemDocument::with('item')->whereIn('item_id', array_keys($this->sheetItems))->where('print_with_package', true)->get()
+            ->filter(fn ($d) => $d->isPdf())
+            ->map(fn ($d) => [
+                'id' => $d->id, 'item' => (string) $d->item->name, 'title' => $d->title, 'url' => $d->url, 'path' => $d->file_path,
+                'doors' => implode(', ', array_unique($this->sheetItems[$d->item_id])),
+                'missing' => ! Storage::disk('public')->exists($d->file_path),
+            ])
+            ->sortBy([['item', 'asc'], ['title', 'asc']])->values()->all();
     }
 
     /**
@@ -451,7 +476,11 @@ class PackageReportService
         $data['hinge_prep'] = $this->hingePrepRows($config, $kind);
 
         $links = $this->pageLinks($config, $kind, $leaf, $variables);
-        $data['hwlib_hardware'] = $this->hardwareSchedule($config, $kind, $this->scheduleLinks($config, $kind, $leaf, $links), $variables, $leaf);
+        $scheduled = $this->scheduleLinks($config, $kind, $leaf, $links);
+        foreach ($scheduled as $link) {
+            $this->sheetItems[$link->item->id][] = $tag;
+        }
+        $data['hwlib_hardware'] = $this->hardwareSchedule($config, $kind, $scheduled, $variables, $leaf);
         $data['hwlib_backers'] = $this->backerRows($config, $kind, $links, $leaf);
         $data['hwlib_variables'] = $this->variableRows($links, $variables, $kind);
         $data['hwlib_inspection'] = $this->inspectionRows($links, $variables, $kind);

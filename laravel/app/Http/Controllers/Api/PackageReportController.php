@@ -7,7 +7,9 @@ use App\Models\ConfiguratorPdfTemplate;
 use App\Models\DoorFrameConfiguration;
 use App\Models\FdWorkOrder;
 use App\Services\Configurator\PackageReportService;
+use App\Services\Configurator\TemplatePacket;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Log;
 
 class PackageReportController extends Controller
 {
@@ -92,6 +94,35 @@ class PackageReportController extends Controller
         $sections = collect($data['sections'] ?? [])->map(fn ($v) => filter_var($v, FILTER_VALIDATE_BOOLEAN))->all();
 
         return response()->json($service->build($configs, $sections));
+    }
+
+    /** The package's hardware templates as one PDF, every page at its own size. */
+    public function templatesPdf(Request $request, PackageReportService $service, TemplatePacket $packet)
+    {
+        $data = $request->validate([
+            'configuration_ids' => 'required|array|min:1',
+            'configuration_ids.*' => 'integer|exists:door_frame_configurations,id',
+            'work_order_id' => 'nullable|integer|exists:fd_work_orders,id',
+            'sections' => 'nullable|array',
+        ]);
+
+        $configs = $this->configsFor($data, $service);
+        $sections = collect($data['sections'] ?? [])->only(['doors', 'frames'])->map(fn ($v) => filter_var($v, FILTER_VALIDATE_BOOLEAN))->all();
+        $built = $service->build($configs, ['cut_list' => false, 'stock' => false, 'bom' => false, 'field_install' => false, 'templates' => true] + $sections);
+        $paths = collect($built['templates'])->where('missing', false)->pluck('path')->unique()->values()->all();
+        if (! $paths) {
+            return response()->json(['message' => 'No hardware templates to print for these openings.'], 422);
+        }
+
+        try {
+            $pdf = $packet->merge($paths);
+        } catch (\Throwable $e) {
+            Log::error('Failed to join the hardware templates', ['paths' => $paths, 'message' => $e->getMessage()]);
+
+            return response()->json(['message' => 'The templates could not be joined. One of the files may be damaged or locked; open them one at a time from the list.'], 422);
+        }
+
+        return response($pdf, 200, ['Content-Type' => 'application/pdf', 'Content-Disposition' => 'inline; filename="HardwareTemplates.pdf"']);
     }
 
     public function cutListCsv(Request $request, PackageReportService $service)
