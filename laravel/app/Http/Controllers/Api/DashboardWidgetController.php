@@ -278,7 +278,9 @@ class DashboardWidgetController extends Controller
     {
         $rows = FdWoStage::actionable()
             ->reorder()
-            ->selectRaw('fd_wo_stages.name as name, COUNT(*) as count')
+            // select() first: the scope already selects fd_wo_stages.*, which PostgreSQL won't group by name.
+            ->select('fd_wo_stages.name')
+            ->selectRaw('COUNT(*) as count')
             ->groupBy('fd_wo_stages.name')
             ->orderByDesc('count')
             ->limit(12)
