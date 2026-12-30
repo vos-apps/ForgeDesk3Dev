@@ -17,9 +17,11 @@ use App\Models\PurchaseOrder;
 use App\Models\StorageLocation;
 use App\Models\Supplier;
 use App\Models\User;
+use App\Services\Fleet\FieldSync;
 use App\Support\MailDeliveryLog;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Process;
 
 class StatusController extends Controller
 {
@@ -209,7 +211,29 @@ class StatusController extends Controller
             'disk_used_percent' => $diskUsedPercent,
         ];
 
+        $services['field_sync'] = $this->getFieldSyncStatus();
+
         return $services;
+    }
+
+    /** Up when both halves of the field-app sync have finished recently (see FieldSync::status). */
+    private function getFieldSyncStatus(): array
+    {
+        try {
+            $sync = app(FieldSync::class)->status();
+
+            return [
+                'status' => match (true) {
+                    ! $sync['enabled'] => 'disabled',
+                    $sync['stale'] => 'down',
+                    default => 'up',
+                },
+                'last_out' => $sync['last_out'],
+                'last_in' => $sync['last_in'],
+            ];
+        } catch (\Exception $e) {
+            return ['status' => 'unknown', 'last_out' => null, 'last_in' => null];
+        }
     }
 
     private function getInventoryStats()
@@ -374,7 +398,7 @@ class StatusController extends Controller
     }
 
     /**
-     * Size and usage of each mounted volume the app container sees: its own root plus the bind, NFS and
+     * What each mounted directory holds, and the space left on the disk behind it, for every volume the app container sees: its own root plus the bind, NFS and
      * named-volume mounts (dev item #72). Virtual filesystems and single-file mounts (/etc/hosts, php.ini)
      * are left out. Server addresses and export paths aren't returned: any signed-in user can open /status.
      */
@@ -404,20 +428,18 @@ class StatusController extends Controller
             if (! $total) {
                 continue;
             }
-            $used = $total - (float) $free;
+            ['size' => $size, 'pending' => $pending] = $this->directorySize($path);
 
             $volumes[$path] = [
                 'mount' => $path,
                 'label' => $this->volumeLabel($path),
                 'type' => $type,
                 'read_only' => in_array('ro', explode(',', $parts[3] ?? ''), true),
-                'total' => $total,
-                'used' => $used,
+                'size' => $size,
+                'size_human' => $size === null ? null : $this->formatBytes($size),
+                'size_pending' => $pending,
                 'free' => $free,
-                'total_human' => $this->formatBytes($total),
-                'used_human' => $this->formatBytes($used),
                 'free_human' => $this->formatBytes($free),
-                'used_percent' => round($used / $total * 100, 1),
             ];
         }
 
@@ -425,6 +447,33 @@ class StatusController extends Controller
         uksort($volumes, fn ($a, $b) => ($a !== '/') <=> ($b !== '/') ?: strcmp($a, $b));
 
         return array_values($volumes);
+    }
+
+    /**
+     * Bytes in a directory, not counting other mounts inside it. Adding up every file can take many seconds, so
+     * this returns the last known size and refreshes it after the response is sent, at most every 10 minutes.
+     *
+     * @return array{size: ?int, pending: bool} size is null while pending, or when it couldn't be worked out
+     */
+    private function directorySize(string $path): array
+    {
+        $key = 'status:dir-size:'.md5($path);
+        $known = Cache::get($key);
+
+        if ((! $known || $known['at'] < now()->subMinutes(10)->timestamp) && Cache::add($key.':running', true, 120)) {
+            defer(function () use ($key, $path) {
+                try {
+                    // Unreadable subfolders make du exit non-zero but still print the rest.
+                    $kb = strtok(Process::timeout(90)->run(['du', '-skx', $path])->output(), "\t ");
+                } catch (\Throwable $e) {
+                    $kb = null;
+                }
+                Cache::forever($key, ['size' => is_numeric($kb) ? (int) $kb * 1024 : null, 'at' => now()->timestamp]);
+                Cache::forget($key.':running');
+            });
+        }
+
+        return ['size' => $known['size'] ?? null, 'pending' => ! $known];
     }
 
     private function volumeLabel(string $path): string

@@ -141,8 +141,8 @@
             </div>
             <div class="table-responsive">
               <table class="table table-vcenter card-table">
-                <thead><tr><th>Volume</th><th>Type</th><th style="width:30%">Used</th><th class="text-end">Used</th><th class="text-end">Free</th><th class="text-end">Size</th></tr></thead>
-                <tbody id="volumeRows"><tr><td colspan="6" class="text-muted text-center">-</td></tr></tbody>
+                <thead><tr><th>Directory</th><th>Type</th><th class="text-end">Directory Size</th><th class="text-end">Free on Disk</th></tr></thead>
+                <tbody id="volumeRows"><tr><td colspan="4" class="text-muted text-center">-</td></tr></tbody>
               </table>
             </div>
           </div>
@@ -471,6 +471,9 @@
   function statusBadge(status) {
     const map = {
       'operational': '<span class="badge bg-success-lt">Operational</span>',
+      'up': '<span class="badge bg-success-lt"><i class="ti ti-arrow-up me-1"></i>Up</span>',
+      'down': '<span class="badge bg-danger-lt"><i class="ti ti-arrow-down me-1"></i>Down</span>',
+      'disabled': '<span class="badge bg-secondary-lt">Off</span>',
       'connected': '<span class="badge bg-success-lt">Connected</span>',
       'degraded': '<span class="badge bg-warning-lt">Degraded</span>',
       'error': '<span class="badge bg-danger-lt">Error</span>',
@@ -595,12 +598,18 @@
       svcHtml += '<tr><td>Storage</td><td>Local</td><td>'
         + statusBadge(svc.storage.status) + '</td><td>' + svc.storage.disk_used_percent + '% used</td></tr>';
 
+      const sync = svc.field_sync;
+      const syncTime = (t) => t ? new Date(t).toLocaleString() : 'never';
+      svcHtml += '<tr><td>Field App Sync</td><td>Database</td><td>' + statusBadge(sync.status) + '</td><td>'
+        + (sync.status === 'disabled' ? '' : 'Sent: ' + syncTime(sync.last_out) + '<br>Received: ' + syncTime(sync.last_in)) + '</td></tr>';
+
       document.getElementById('servicesTable').innerHTML = svcHtml;
 
       // Check overall status
       const allOperational = data.database.status === 'connected'
         && svc.cache.status === 'operational'
-        && svc.storage.status === 'operational';
+        && svc.storage.status === 'operational'
+        && svc.field_sync.status !== 'down';
       const badge = document.getElementById('statusOverallBadge');
       if (allOperational) {
         badge.className = 'badge bg-green text-green-fg';
@@ -623,14 +632,11 @@
       const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
       const vols = data.volumes || [];
       document.getElementById('volumeRows').innerHTML = vols.length ? vols.map((v) => {
-        const color = v.used_percent > 90 ? 'bg-danger' : v.used_percent > 75 ? 'bg-warning' : 'bg-primary';
         return '<tr><td><div class="fw-medium">' + esc(v.label) + (v.read_only ? ' <span class="badge bg-secondary-lt ms-1">read-only</span>' : '') + '</div>'
           + '<div class="small text-muted font-monospace">' + esc(v.mount) + '</div></td>'
           + '<td class="text-muted">' + esc(v.type) + '</td>'
-          + '<td><div class="d-flex align-items-center gap-2"><div class="progress flex-fill"><div class="progress-bar ' + color + '" style="width:' + v.used_percent + '%"></div></div>'
-          + '<span class="small text-muted" style="min-width:3rem">' + v.used_percent + '%</span></div></td>'
-          + '<td class="text-end">' + esc(v.used_human) + '</td><td class="text-end">' + esc(v.free_human) + '</td><td class="text-end">' + esc(v.total_human) + '</td></tr>';
-      }).join('') : '<tr><td colspan="6" class="text-muted text-center">No volume information available.</td></tr>';
+          + '<td class="text-end">' + esc(v.size_human ?? (v.size_pending ? 'Calculating… refresh in a minute' : 'Unknown')) + '</td><td class="text-end">' + esc(v.free_human) + '</td></tr>';
+      }).join('') : '<tr><td colspan="4" class="text-muted text-center">No volume information available.</td></tr>';
 
       // Database
       const db = data.database;
