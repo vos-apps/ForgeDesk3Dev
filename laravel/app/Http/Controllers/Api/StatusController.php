@@ -17,6 +17,7 @@ use App\Models\PurchaseOrder;
 use App\Models\StorageLocation;
 use App\Models\Supplier;
 use App\Models\User;
+use App\Support\MailDeliveryLog;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 
@@ -35,6 +36,7 @@ class StatusController extends Controller
             'operations' => $this->getOperationsStats(),
             'users' => $this->getUserStats(),
             'backups' => $this->getBackupStats(),
+            'email' => MailDeliveryLog::counts(),
         ]);
     }
 

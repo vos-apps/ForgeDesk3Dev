@@ -389,6 +389,27 @@
         </div>
       </div>
 
+      <!-- Email -->
+      <div class="row row-deck row-cards mb-3">
+        <div class="col-12">
+          <div class="card">
+            <div class="card-header">
+              <h3 class="card-title"><i class="ti ti-mail me-2"></i>Email Deliveries</h3>
+              <div class="ms-auto text-muted small" id="emailSince"></div>
+            </div>
+            <div class="card-body">
+              <div class="row g-3">
+                <div class="col-6 col-md-3"><div class="text-muted">Today</div><div class="h3 mb-0" id="emailToday">-</div></div>
+                <div class="col-6 col-md-3"><div class="text-muted">Last 7 Days</div><div class="h3 mb-0" id="email7">-</div></div>
+                <div class="col-6 col-md-3"><div class="text-muted">Last 30 Days</div><div class="h3 mb-0" id="email30">-</div></div>
+                <div class="col-6 col-md-3"><div class="text-muted">Total</div><div class="h3 mb-0" id="emailTotal">-</div></div>
+              </div>
+              <div class="text-muted small mt-2">One per recipient, counted when the mail server accepts the message.</div>
+            </div>
+          </div>
+        </div>
+      </div>
+
       <!-- Users -->
       <div class="row row-deck row-cards mb-3">
         <div class="col-lg-6">
@@ -658,6 +679,14 @@
 
       // Backups
       renderBackupStatus(data.backups);
+
+      // Email
+      document.getElementById('emailToday').textContent = num(data.email.today);
+      document.getElementById('email7').textContent = num(data.email.last_7_days);
+      document.getElementById('email30').textContent = num(data.email.last_30_days);
+      document.getElementById('emailTotal').textContent = num(data.email.total);
+      document.getElementById('emailSince').textContent = data.email.since
+        ? 'Counting since ' + new Date(data.email.since).toLocaleDateString() : 'None counted yet';
 
       // Users
       const usr = data.users;

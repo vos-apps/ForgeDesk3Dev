@@ -2,6 +2,9 @@
 
 namespace App\Providers;
 
+use App\Support\MailDeliveryLog;
+use Illuminate\Mail\Events\MessageSent;
+use Illuminate\Support\Facades\Event;
 use Illuminate\Support\ServiceProvider;
 
 class AppServiceProvider extends ServiceProvider
@@ -24,5 +27,7 @@ class AppServiceProvider extends ServiceProvider
         // migrations directory so `php artisan migrate` still runs both in
         // one command.
         $this->loadMigrationsFrom(database_path('migrations/cutflow'));
+
+        Event::listen(MessageSent::class, fn (MessageSent $event) => MailDeliveryLog::record($event));
     }
 }
