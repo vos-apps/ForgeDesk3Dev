@@ -410,6 +410,8 @@ class ShopFloorController extends Controller
             $reopened = FdWoElevation::whereIn('id', $reopen)->whereNotNull('date_completed')
                 ->update(['date_completed' => null, 'completed_by_id' => null]);
             app(\App\Services\Quality\InspectionSampler::class)->hide($reopen);   // a bulk update fires no model event
+            app(\App\Services\Configurator\DoorPartConsumer::class)
+                ->linesChanged(FdWoElevation::whereIn('id', $reopen)->pluck('door_frame_configuration_id'));
         });
 
         if (! $restored) {

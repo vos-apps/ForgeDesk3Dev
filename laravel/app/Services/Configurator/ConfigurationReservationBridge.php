@@ -160,9 +160,10 @@ class ConfigurationReservationBridge
 
     /**
      * @param  Collection<int, DoorFrameConfiguration>  $configs
+     * @param  bool  $includeCuts  false leaves out what the cut station cuts (and consumes) itself
      * @return Collection<int, float> product_id => quantity to commit
      */
-    public function desiredQuantities(Collection $configs, array &$warnings = []): Collection
+    public function desiredQuantities(Collection $configs, array &$warnings = [], bool $includeCuts = true): Collection
     {
         $cuts = [];   // product_id => [inches, ...]   (extrusions -> sticks)
         $inches = []; // product_id => total inches    (roll stock)
@@ -182,6 +183,9 @@ class ConfigurationReservationBridge
                 $isLength = $part->unit_type === 'length' && (float) $part->calculated_length > 0;
 
                 if ($isLength && in_array($part->source_type, ['extrusion', 'profile'], true)) {
+                    if (! $includeCuts) {
+                        continue;
+                    }
                     for ($i = 0; $i < (int) round((float) $part->quantity); $i++) {
                         $cuts[$pid][] = (float) $part->calculated_length;
                     }

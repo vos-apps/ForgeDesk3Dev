@@ -73,6 +73,10 @@ class FdWoElevation extends Model
             } elseif ($elevation->wasChanged('date_completed')) {
                 app(\App\Services\Quality\InspectionSampler::class)->hide([$elevation->id]);
             }
+
+            if ($elevation->wasChanged('date_completed')) {
+                app(\App\Services\Configurator\DoorPartConsumer::class)->linesChanged([$elevation->door_frame_configuration_id]);
+            }
         });
 
         // The draw stays on record for the audit; it just no longer needs an inspection.

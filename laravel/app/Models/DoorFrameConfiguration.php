@@ -37,6 +37,7 @@ class DoorFrameConfiguration extends Model
         'inventory_reserved' => 'boolean',
         'archived_at' => 'datetime',
         'doors_pre_released_at' => 'datetime',
+        'parts_consumed_at' => 'datetime',
         'rule_signatures' => 'array',
     ];
 

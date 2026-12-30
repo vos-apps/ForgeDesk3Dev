@@ -6,6 +6,7 @@ use App\Models\CutFlow\CutConsumption;
 use App\Models\CutFlow\CutJob;
 use App\Models\CutFlow\CutLogEntry;
 use App\Models\CutFlow\Part;
+use App\Models\DoorPartConsumption;
 use App\Models\FdWorkOrder;
 use App\Models\InventoryTransaction;
 use App\Models\JobReservation;
@@ -35,8 +36,8 @@ use Illuminate\Support\Facades\Log;
  *    (InventoryDeductor — same location/transaction ledger as completing a reservation).
  *
  * A re-cut costs material twice, correctly: the first piece was spoiled, and cutting it again is a second cut.
- * Non-extrusion lines (hardware, components) aren't cut at the station; the normal reservation completion
- * consumes them.
+ * Non-extrusion lines (hardware, components) aren't cut at the station; finishing the door consumes them
+ * (DoorPartConsumer), and completing the reservation whatever is left.
  */
 class CutConsumptionService
 {
@@ -145,7 +146,9 @@ class CutConsumptionService
         }
 
         $jobCutIds = CutJob::whereIn('work_order_id', FdWorkOrder::where('business_job_id', $businessJobId)->pluck('id'))->pluck('id');
-        $consumed = round((float) CutConsumption::whereIn('cut_job_id', $jobCutIds)->where('product_id', $productId)->sum('stock_fraction'), 1);
+        $consumed = round((float) CutConsumption::whereIn('cut_job_id', $jobCutIds)->where('product_id', $productId)->sum('stock_fraction')
+            // A part both cut here and used whole on finished doors keeps both shares.
+            + (float) DoorPartConsumption::where('reservation_id', $reservation->id)->where('product_id', $productId)->value('quantity'), 1);
 
         if ($consumed > (float) $item->committed_qty) {
             Log::info('Cut station over-consumption: committed raised to match', ['product_id' => $productId, 'committed' => $item->committed_qty, 'consumed' => $consumed]);
