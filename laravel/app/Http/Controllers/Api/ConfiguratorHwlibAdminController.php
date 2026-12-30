@@ -791,6 +791,7 @@ class ConfiguratorHwlibAdminController extends Controller
                     'series' => $row->series,
                     'leaf' => $row->leaf,
                     'notes' => $row->notes,
+                    'for_panic' => $row->for_panic,
                 ]);
                 foreach ($row->values as $value) {
                     ConfiguratorHwlibSetItemValue::create([
@@ -834,6 +835,7 @@ class ConfiguratorHwlibAdminController extends Controller
             'items.*.leaf' => 'required|string|max:50',
             'items.*.notes' => 'nullable|string',
             'items.*.id' => 'nullable|integer',
+            'items.*.for_panic' => 'nullable|boolean',
             'items.*.values' => 'nullable|array',
             'items.*.values.*.variable_id' => 'required_with:items.*.values|integer|exists:configurator_hwlib_variables,id',
             'items.*.values.*.value_text' => 'nullable|string',
@@ -863,6 +865,8 @@ class ConfiguratorHwlibAdminController extends Controller
                     'series' => $row['series'],
                     'leaf' => $row['leaf'],
                     'notes' => $row['notes'] ?? null,
+                    // The editors send this only when the strike is picked; after that the set remembers it.
+                    'for_panic' => $row['for_panic'] ?? $previous->contains(fn ($p) => $p->for_panic && $p->item_id === (int) $row['item_id']),
                 ]);
                 foreach ($row['values'] ?? [] as $value) {
                     if (($value['value_text'] ?? '') === '') {

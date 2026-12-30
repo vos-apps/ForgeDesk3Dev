@@ -514,6 +514,7 @@ class DoorFrameConfigurationController extends Controller
                         'series' => $link->series,
                         'leaf' => $link->leaf,
                         'backer_manufacturer' => $link->backer_manufacturer,
+                        'for_panic' => $link->for_panic,
                     ]);
                     foreach ($link->values as $v) {
                         ConfiguratorHwlibLinkValue::create([
@@ -3036,9 +3037,16 @@ class DoorFrameConfigurationController extends Controller
         $addedDefaults = [];
         foreach (['strike_item_id' => 'strike', 'trim_item_id' => 'trim'] as $field => $label) {
             $companionId = $request->input($field);
-            $covered = fn () => ConfiguratorHwlibLink::where('configuration_id', $config->id)->where('item_id', $companionId)
-                ->whereIn('leaf', ['both', $link->leaf])->exists();
-            if (! $companionId || $covered()) {
+            if (! $companionId) {
+                continue;
+            }
+            $there = ConfiguratorHwlibLink::where('configuration_id', $config->id)->where('item_id', $companionId)
+                ->whereIn('leaf', ['both', $link->leaf])->first();
+            if ($there) {
+                if ($label === 'strike') {
+                    $there->update(['for_panic' => true]);
+                }
+
                 continue;
             }
             $companion = ConfiguratorHwlibLink::create([
@@ -3047,6 +3055,7 @@ class DoorFrameConfigurationController extends Controller
                 'quantity' => $quantity,
                 'series' => $link->series,
                 'leaf' => $link->leaf,
+                'for_panic' => $label === 'strike',
             ]);
             $addedDefaults[] = ['link_id' => $companion->id, 'item_id' => (int) $companionId, 'role' => $label];
         }
@@ -3104,10 +3113,6 @@ class DoorFrameConfigurationController extends Controller
         $errors = [];
         if ($strike && $strike->category?->name !== ConfiguratorHwlibCategory::STRIKE) {
             $errors['strike_item_id'] = 'The strike must be in the Strike category.';
-        } elseif ($strike && $item->default_strike_item_id && $strike->id !== $item->default_strike_item_id
-            && ConfiguratorHwlibItem::manufacturerKey($strike->manufacturer) !== ConfiguratorHwlibItem::manufacturerKey($item->manufacturer)) {
-            // Its default would still be added to the parts list, see StandardStrikes::chosenFor.
-            $errors['strike_item_id'] = 'The strike must be from the same manufacturer as the panic.';
         }
         if ($trim && $trim->category?->name !== ConfiguratorHwlibCategory::PANIC_TRIM) {
             $errors['trim_item_id'] = 'The trim must be in the Panic Trim category.';

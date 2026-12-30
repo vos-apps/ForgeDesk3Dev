@@ -84,22 +84,23 @@ class StandardStrikes
     }
 
     /**
-     * The strike picked for a panic in place of its default: another strike of the same make on the same leaf.
-     * Another make's strike (an electric one) says for itself what it replaces, see withoutReplaced.
+     * The strike picked for a panic in place of its default: another strike of the same make on the same leaf, or
+     * one of any make that was picked with the panic (`for_panic`). Another make's strike that was only added next
+     * to it leaves the default alone; an electric one says for itself what it replaces, see withoutReplaced.
      *
      * @param  Collection<int, ConfiguratorHwlibLink>  $links  with their item loaded
      */
     public static function chosenFor(ConfiguratorHwlibItem $panic, ?string $leaf, Collection $links): ?ConfiguratorHwlibLink
     {
         $maker = ConfiguratorHwlibItem::manufacturerKey($panic->manufacturer);
-        if ($maker === '' || $panic->category?->name !== ConfiguratorHwlibCategory::PANIC) {
+        if ($panic->category?->name !== ConfiguratorHwlibCategory::PANIC) {
             return null;
         }
 
         return $links->first(fn ($l) => $l->item
             && $l->item_id !== $panic->default_strike_item_id
             && in_array($l->leaf, ['both', $leaf], true)
-            && ConfiguratorHwlibItem::manufacturerKey($l->item->manufacturer) === $maker
+            && ($l->for_panic || ($maker !== '' && ConfiguratorHwlibItem::manufacturerKey($l->item->manufacturer) === $maker))
             && $l->item->category?->name === ConfiguratorHwlibCategory::STRIKE);
     }
 

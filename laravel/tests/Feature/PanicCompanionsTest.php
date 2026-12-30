@@ -6,6 +6,7 @@ use App\Models\BusinessJob;
 use App\Models\ConfiguratorHwlibCategory;
 use App\Models\ConfiguratorHwlibItem;
 use App\Models\ConfiguratorHwlibLink;
+use App\Models\ConfiguratorHwlibSet;
 use App\Models\ConfiguratorHwlibSubcategory;
 use App\Models\DoorFrameConfiguration;
 use App\Models\User;
@@ -92,15 +93,38 @@ class PanicCompanionsTest extends TestCase
         $this->assertSame(['299', '98'], $this->linked());
     }
 
-    public function test_another_makers_strike_does_not_drop_the_default(): void
+    public function test_another_makers_strike_replaces_the_default_only_when_picked_with_the_panic(): void
     {
         $electric = $this->item('Strike', '9400', 'HES');
         foreach ([$this->panic, $electric] as $item) {
             ConfiguratorHwlibLink::create(['configuration_id' => $this->config->id, 'item_id' => $item->id, 'quantity' => 1, 'series' => 'Standard', 'leaf' => 'both']);
         }
+        $this->assertSame(['299', '9400', '98'], $this->partsList());
 
-        $this->assertContains('299', $this->partsList());
-        $this->add(['item_id' => $this->panic->id, 'strike_item_id' => $electric->id])->assertUnprocessable()->assertJsonValidationErrors('strike_item_id');
+        ConfiguratorHwlibLink::where('item_id', $this->panic->id)->delete();
+        $this->add(['item_id' => $this->panic->id, 'strike_item_id' => $electric->id])->assertCreated(); // already there, now picked
+        $this->assertSame(['9400', '98'], $this->partsList());
+
+        ConfiguratorHwlibLink::query()->delete();
+        $this->add(['item_id' => $this->panic->id, 'strike_item_id' => $electric->id])->assertCreated();
+        $this->assertSame(['9400', '98'], $this->linked());
+        $this->assertSame(['9400', '98'], $this->partsList());
+    }
+
+    public function test_a_set_remembers_another_makers_strike_through_edits_and_copies(): void
+    {
+        $electric = $this->item('Strike', '9400', 'HES');
+        $set = ConfiguratorHwlibSet::create(['business_job_id' => $this->config->business_job_id, 'name' => 'S']);
+        $row = fn ($item) => ['item_id' => $item->id, 'quantity' => 1, 'series' => 'Standard', 'leaf' => 'both'];
+        $url = "/api/v1/config/hwlib-sets/{$set->id}";
+        $this->putJson("{$url}/items", ['items' => [$row($this->panic), $row($electric) + ['for_panic' => true]]])->assertOk();
+        $this->putJson("{$url}/items", ['items' => [$row($this->panic), $row($electric)]])->assertOk(); // saved again by an editor
+
+        $copy = ConfiguratorHwlibSet::find($this->postJson("{$url}/duplicate")->assertCreated()->json('set.id'));
+        foreach ([$set, $copy] as $applied) {
+            $this->postJson("/api/v1/config/hwlib-sets/{$applied->id}/apply", ['configuration_ids' => [$this->config->id]])->assertOk();
+            $this->assertSame(['9400', '98'], $this->partsList());
+        }
     }
 
     public function test_a_strike_on_the_other_leaf_leaves_this_leafs_default(): void

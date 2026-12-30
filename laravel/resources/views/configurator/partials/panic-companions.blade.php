@@ -31,8 +31,7 @@
       const choices = [def, ...fits.filter(i => i !== def && own(i))].filter(Boolean);
       const strikeHtml = (there ? `<option value="" selected>Already here: ${label(there)}</option>` : (def ? '' : '<option value="">— no strike —</option>'))
         + choices.map(i => option(i, strikeNote(i), !there && i === def)).join('')
-        // With no default strike set, any maker's can be chosen.
-        + (def ? '' : group('Other manufacturers', fits.filter(i => !own(i)).map(i => option(i, strikeNote(i)))));
+        + group('Other manufacturers', fits.filter(i => i !== def && !own(i)).map(i => option(i, strikeNote(i))));
 
       const trims = active(cat('Panic Trim'));
       const trimHtml = '<option value="">— no trim —</option>' + trims.filter(own).map(i => option(i)).join('')
@@ -57,9 +56,12 @@
     /** For the set editors: `rows` plus the strike and trim chosen in each row's `el`, as rows of their own. */
     expand(rows) {
       const out = rows.map(r => r.row);
-      rows.forEach(({ row, el }) => Object.values(this.read(el)).forEach(id => {
-        if (out.some(r => r.item_id == id && (r.leaf === 'both' || r.leaf === row.leaf))) return;
-        out.push({ item_id: id, quantity: row.quantity, series: row.series, leaf: row.leaf, notes: null, function_ids: [] });
+      rows.forEach(({ row, el }) => Object.entries(this.read(el)).forEach(([field, id]) => {
+        // Marked as this panic's strike, so its default isn't added as well.
+        const mark = field === 'strike_item_id' ? { for_panic: true } : {};
+        const there = out.find(r => r.item_id == id && (r.leaf === 'both' || r.leaf === row.leaf));
+        if (there) { Object.assign(there, mark); return; }
+        out.push({ item_id: id, quantity: row.quantity, series: row.series, leaf: row.leaf, notes: null, function_ids: [], ...mark });
       }));
       return out;
     },

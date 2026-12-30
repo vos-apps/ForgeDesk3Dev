@@ -27,12 +27,15 @@ class HwlibSetSync
         // Backer choices belong to the opening, not the set, so they survive a re-sync.
         $backerChoices = (clone $existing)->whereNotNull('backer_manufacturer')->get()
             ->mapWithKeys(fn ($l) => [$l->item_id.'|'.$l->leaf => $l->backer_manufacturer]);
+        // So does a strike picked for a panic on the opening itself.
+        $forPanic = (clone $existing)->where('for_panic', true)->get()->map(fn ($l) => $l->item_id.'|'.$l->leaf)->all();
         $existing->delete();
 
         foreach ($set->setItems as $setItem) {
             $link = ConfiguratorHwlibLink::updateOrCreate(
                 ['configuration_id' => $configuration->id, 'item_id' => $setItem->item_id, 'leaf' => $setItem->leaf],
-                ['quantity' => $setItem->quantity, 'series' => $setItem->series, 'notes' => $setItem->notes, 'source_set_id' => $set->id]
+                ['quantity' => $setItem->quantity, 'series' => $setItem->series, 'notes' => $setItem->notes, 'source_set_id' => $set->id,
+                    'for_panic' => $setItem->for_panic || in_array($setItem->item_id.'|'.$setItem->leaf, $forPanic, true)]
             );
 
             if ($choice = $backerChoices[$setItem->item_id.'|'.$setItem->leaf] ?? null) {

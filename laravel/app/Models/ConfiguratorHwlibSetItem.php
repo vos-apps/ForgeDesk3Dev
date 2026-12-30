@@ -9,9 +9,9 @@ class ConfiguratorHwlibSetItem extends Model
 {
     use HasFactory;
 
-    protected $fillable = ['set_id', 'item_id', 'quantity', 'notes', 'series', 'leaf'];
+    protected $fillable = ['set_id', 'item_id', 'quantity', 'notes', 'series', 'leaf', 'for_panic'];
 
-    protected $casts = ['quantity' => 'integer'];
+    protected $casts = ['quantity' => 'integer', 'for_panic' => 'boolean'];
 
     public function set()
     {
