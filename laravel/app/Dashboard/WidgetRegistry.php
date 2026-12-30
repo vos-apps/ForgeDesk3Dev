@@ -81,6 +81,20 @@ class WidgetRegistry
                 $stat('wo_due_week', 'Due This Week', 'Open work orders due within 7 days.', 'ti-calendar-due', 'due_this_week', '/fabrication/work-orders'),
                 $stat('wo_on_hold', 'On Hold', 'Work orders currently on hold.', 'ti-player-pause', 'on_hold_count', '/fabrication/work-orders'),
             ]],
+            ['Work Orders', ['fabrication.work-orders.view'], '/dashboard/widgets/work-orders/backlog-hours', [
+                $stat('wo_backlog_hours', 'Backlog Hours', 'Estimated shop hours left on open work orders. Pick which figures to show; several appear side by side on one card.', 'ti-hourglass', 'total', '/fabrication/work-orders', ' h', [
+                    ['key' => 'metrics', 'label' => 'Hours to show', 'type' => 'multiselect', 'default' => ['total'],
+                        'options' => [
+                            'total' => 'All open work orders',
+                            'active' => 'Active',
+                            'pending' => 'Pending',
+                            'on_hold' => 'On hold',
+                            'overdue' => 'Overdue',
+                            'due_week' => 'Due within 7 days',
+                            'no_due_date' => 'No due date',
+                        ]],
+                ]),
+            ]],
             ['Work Orders', ['fabrication.work-orders.view'], '/dashboard/widgets/work-orders/due', [
                 $list('wo_due_list', 'Work Orders Due Soon', 'Open work orders with the earliest due dates, overdue first.', 'ti-list-details'),
             ]],

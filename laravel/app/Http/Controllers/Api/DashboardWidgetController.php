@@ -68,6 +68,58 @@ class DashboardWidgetController extends Controller
         ]);
     }
 
+    /**
+     * Estimated hours left on open work orders, from the same per-work-order estimate the Work Orders page shows.
+     * Overdue and due within 7 days follow workOrders(). The caption says how many unfinished lines have no
+     * estimate, since those hours are missing from the figures.
+     */
+    public function backlogHours(Request $request)
+    {
+        $settings = WidgetRegistry::resolveSettings('wo_backlog_hours', $request->query());
+        $labels = [
+            'total' => 'Total', 'active' => 'Active', 'pending' => 'Pending', 'on_hold' => 'On hold',
+            'overdue' => 'Overdue', 'due_week' => 'Due in 7 days', 'no_due_date' => 'No due date',
+        ];
+        $picked = array_values(array_intersect(array_keys($labels), $settings['metrics'] ?: ['total']));
+
+        $workOrders = $this->openWorkOrders()->with([
+            'elevations:id,work_order_id,joint_qty,template_set_id,date_completed',
+            'elevations.stages:id,elevation_id,minutes_per_joint,status',
+            'elevations.templateSet:id,minutes_per_joint',
+        ])->get();
+        $today = today()->toDateString();
+        $weekOut = today()->addDays(7)->toDateString();
+        $due = fn (FdWorkOrder $wo) => $wo->due_date?->toDateString();
+        $in = [
+            'total' => fn ($wo) => true,
+            'active' => fn ($wo) => $wo->status === 'active',
+            'pending' => fn ($wo) => $wo->status === 'pending',
+            'on_hold' => fn ($wo) => $wo->status === 'on_hold',
+            'overdue' => fn ($wo) => $due($wo) !== null && $due($wo) < $today,
+            'due_week' => fn ($wo) => $due($wo) !== null && $due($wo) >= $today && $due($wo) <= $weekOut,
+            'no_due_date' => fn ($wo) => $due($wo) === null,
+        ];
+
+        $figures = array_map(fn ($key) => [
+            'key' => $key, 'label' => $labels[$key], 'caption' => $labels[$key].' (hours)',
+            'total' => round($workOrders->filter($in[$key])->sum(fn ($wo) => $wo->estimateRemainingMinutes()['effective'] ?? 0) / 60, 1),
+        ], $picked);
+
+        $unestimated = $workOrders->flatMap->elevations
+            ->filter(fn ($e) => ! $e->date_completed && $e->estimateMinutes()['effective'] === null)->count();
+        $caption = array_filter([
+            // One figure has no column heading, so the caption names it.
+            count($figures) === 1 && $picked[0] !== 'total' ? $labels[$picked[0]] : null,
+            $unestimated ? $unestimated.' open '.($unestimated === 1 ? 'line has' : 'lines have').' no estimate' : null,
+        ]);
+
+        return response()->json([
+            'figures' => $figures,
+            'caption' => $caption ? implode(' · ', $caption) : null,
+            'total' => $figures[0]['total'],
+        ]);
+    }
+
     /** Open work orders with the earliest due dates (overdue first), as generic list items. */
     public function workOrdersDue(Request $request)
     {

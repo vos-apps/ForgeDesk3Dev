@@ -81,6 +81,33 @@ class DashboardWidgetDataTest extends TestCase
         ]);
     }
 
+    public function test_backlog_hours_sum_what_is_left_on_open_work_orders(): void
+    {
+        $this->admin();
+        // 10 joints at 12 + 18 min; the 12 min step is done, so 3 h are left.
+        $line = function (array $wo, ?int $joints = 10, array $attrs = []) {
+            $e = FdWoElevation::create($attrs + ['work_order_id' => $this->workOrder($wo)->id, 'elevation_tag' => 'E', 'joint_qty' => $joints]);
+            $e->stages()->delete();
+            foreach ([['Cut', 12, 'complete'], ['Assemble', 18, 'pending']] as $i => [$name, $minutes, $status]) {
+                FdWoStage::create(['elevation_id' => $e->id, 'name' => $name, 'sort_order' => $i, 'minutes_per_joint' => $minutes, 'status' => $status]);
+            }
+        };
+        $line(['due_date' => today()->subDay()]);
+        $line(['due_date' => today()->addDays(7)], 5);                 // 1.5 h
+        $line(['status' => 'on_hold'], 1);                             // 0.3 h, no due date
+        $line(['due_date' => today()->addDays(30)], 10, ['date_completed' => today()]); // finished line
+        $line(['due_date' => today()->subDay(), 'status' => 'complete']);
+        $line(['due_date' => today()->subDay(), 'archived' => true]);
+        $url = '/api/v1/dashboard/widgets/work-orders/backlog-hours';
+
+        $this->getJson($url)->assertOk()->assertJson(['total' => 4.8, 'caption' => null])->assertJsonCount(1, 'figures');
+
+        $line(['status' => 'pending'], null);                          // no joint count: no estimate
+        $r = $this->getJson($url.'?metrics[]=no_due_date&metrics[]=overdue&metrics[]=due_week&metrics[]=on_hold')->assertOk()
+            ->assertJsonPath('caption', '1 open line has no estimate');
+        $this->assertEquals(['on_hold' => 0.3, 'overdue' => 3, 'due_week' => 1.5, 'no_due_date' => 0.3], array_column($r->json('figures'), 'total', 'key'));
+    }
+
     public function test_due_list_orders_overdue_first_and_labels_them(): void
     {
         $this->admin();

@@ -296,6 +296,7 @@ Route::middleware('auth:sanctum')->group(function () {
         // Widget data (each gated by the permission its WidgetRegistry entries declare).
         Route::middleware('permission:fabrication.work-orders.view')->group(function () {
             Route::get('/dashboard/widgets/work-orders', [\App\Http\Controllers\Api\DashboardWidgetController::class, 'workOrders']);
+            Route::get('/dashboard/widgets/work-orders/backlog-hours', [\App\Http\Controllers\Api\DashboardWidgetController::class, 'backlogHours']);
             Route::get('/dashboard/widgets/work-orders/due', [\App\Http\Controllers\Api\DashboardWidgetController::class, 'workOrdersDue']);
             Route::get('/dashboard/widgets/work-orders/table', [\App\Http\Controllers\Api\DashboardWidgetController::class, 'workOrdersTable']);
             Route::get('/dashboard/widgets/work-orders/schedule', [\App\Http\Controllers\Api\DashboardWidgetController::class, 'workQueueWeek']);
