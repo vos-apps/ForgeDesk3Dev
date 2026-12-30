@@ -1,0 +1,2 @@
+{{-- A circular saw blade, drawn to match the Tabler icons (their font has none). --}}
+<svg class="{{ $class ?? '' }}" xmlns="http://www.w3.org/2000/svg" width="1em" height="1em" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-.125em" aria-hidden="true"><path d="M12 5L12 2L16.9 7.1L19.1 4.9L19 12L22 12L16.9 16.9L19.1 19.1L12 19L12 22L7.1 16.9L4.9 19.1L5 12L2 12L7.1 7.1L4.9 4.9z"/><circle cx="12" cy="12" r="2"/></svg>

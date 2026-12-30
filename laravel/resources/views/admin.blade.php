@@ -87,7 +87,7 @@
                   @isset($tabs['fab-users'])
                   <a href="#tab-fab-users" class="list-group-item list-group-item-action {{ $firstTab === 'fab-users' ? 'active' : '' }}" data-bs-toggle="tab" role="tab" data-title="Fab Users"
                      onclick="loadFabUsersAdmin()">
-                    <i class="ti ti-hard-hat me-2"></i>Fab Users
+                    @include('partials.icon-saw-blade', ['class' => 'me-2'])Fab Users
                   </a>
                   @endisset
                 </div>
