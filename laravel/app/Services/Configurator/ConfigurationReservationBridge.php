@@ -108,6 +108,11 @@ class ConfigurationReservationBridge
                 ]);
             }
 
+            // A door added after the job's last one was finished needs its parts held again.
+            if (! DoorFrameConfiguration::allFinishedForJob($job->id)) {
+                DoorPartConsumer::reopen($reservation);
+            }
+
             $this->syncItems($reservation, $desired, $warnings);
 
             // Revive a reservation that was emptied earlier; stand one down when nothing is left to hold.

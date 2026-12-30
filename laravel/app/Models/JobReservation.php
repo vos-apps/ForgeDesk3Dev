@@ -33,6 +33,7 @@ class JobReservation extends Model
         'release_number' => 'integer',
         'fulfilled_at' => 'datetime',
         'notify_special_received' => 'boolean',
+        'closed_with_doors' => 'boolean',
         'special_received_notified_at' => 'datetime',
     ];
 

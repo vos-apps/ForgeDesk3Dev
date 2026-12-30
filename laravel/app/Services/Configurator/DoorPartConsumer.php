@@ -20,6 +20,9 @@ use Illuminate\Support\Facades\Log;
  * one, so it counts as finished with its last line. Stock then follows the job's total for all its finished openings,
  * less what was already taken, so running this again changes nothing and roll stock is rounded once per job, as it was
  * reserved. Openings finished before this existed have no parts_consumed_at and are never counted.
+ *
+ * The job's reservation closes with its last door, reserved or not: whatever wasn't used (uncut extrusion, mostly) goes
+ * back to available, nothing more is taken from stock. Reopening a door opens it again.
  */
 class DoorPartConsumer
 {
@@ -49,12 +52,35 @@ class DoorPartConsumer
         }
         // Locked first, so two lines finished at the same moment take turns.
         $reservation = JobReservation::where('business_job_id', $config->business_job_id)->where('source', 'configurator')->lockForUpdate()->first();
+        if (! $reservation || $reservation->status === 'cancelled') {
+            return;
+        }
         // Someone entered what a completed reservation really used; that count stands.
-        if (! $reservation || in_array($reservation->status, ['fulfilled', 'cancelled'], true)) {
+        if ($reservation->status === 'fulfilled' && ! $reservation->closed_with_doors) {
             return;
         }
 
-        $finished = $this->isFinished($configurationId);
+        $allFinished = DoorFrameConfiguration::allFinishedForJob($config->business_job_id);
+        if (! $allFinished) {
+            self::reopen($reservation);
+        }
+        $this->syncParts($reservation, $config);
+        if ($allFinished && $reservation->status !== 'fulfilled') {
+            $reservation->forceFill(['status' => 'fulfilled', 'fulfilled_at' => now(), 'fulfilled_by_id' => auth()->id(), 'closed_with_doors' => true])->save();
+        }
+    }
+
+    /** Opens a reservation that closed with its last door; one completed by hand is left alone. */
+    public static function reopen(JobReservation $reservation): void
+    {
+        if ($reservation->status === 'fulfilled' && $reservation->closed_with_doors) {
+            $reservation->forceFill(['status' => 'in_progress', 'fulfilled_at' => null, 'fulfilled_by_id' => null, 'closed_with_doors' => false])->save();
+        }
+    }
+
+    private function syncParts(JobReservation $reservation, DoorFrameConfiguration $config): void
+    {
+        $finished = $this->isFinished($config->id);
         $counted = $config->fresh()->parts_consumed_at !== null;
         if ($finished === $counted || ($finished && ! $config->inventory_reserved)) {
             return;

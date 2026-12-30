@@ -122,4 +122,61 @@ class DoorPartConsumerTest extends TestCase
         $this->assertStock(20, 0);
         $this->assertNull(DoorFrameConfiguration::first()->parts_consumed_at);
     }
+
+    public function test_the_reservation_closes_with_the_jobs_last_door_and_opens_again(): void
+    {
+        [$frame, $door] = $this->opening(3);
+        [$plainFrame, $plainDoor] = $this->opening(4, false);
+        $reservation = JobReservation::where('business_job_id', $this->job->id)->first();
+        foreach ([$frame, $door, $plainFrame] as $line) {
+            $line->update(['date_completed' => today()]);
+        }
+        $this->assertSame('in_progress', $reservation->fresh()->status); // an unreserved door is still open
+
+        $plainDoor->update(['date_completed' => today()]);
+        $this->assertSame('fulfilled', $reservation->fresh()->status);
+        $this->assertNotNull($reservation->fresh()->fulfilled_at);
+        $this->assertStock(17, 3);
+
+        $door->update(['date_completed' => null]);
+        $this->assertSame('in_progress', $reservation->fresh()->status);
+        $this->assertNull($reservation->fresh()->fulfilled_at);
+        $this->assertStock(20, 0);
+        $this->assertEquals(3, $this->hinge->fresh()->quantity_committed);
+        $door->update(['date_completed' => today()]);
+        $this->assertSame('fulfilled', $reservation->fresh()->status);
+        $this->assertStock(17, 3);
+    }
+
+    public function test_unused_material_is_released_not_consumed_when_the_reservation_closes(): void
+    {
+        [$frame, $door] = $this->opening(3);
+        $stile = Product::create(['sku' => 'E1-C2', 'part_number' => 'E1', 'finish' => 'C2', 'description' => 'Stile',
+            'supplier_id' => Supplier::first()->id, 'unit_cost' => 1, 'quantity_on_hand' => 0, 'quantity_committed' => 0]);
+        app(InventoryDeductor::class)->seed($stile, 5);
+        $reservation = JobReservation::first();
+        $reservation->items()->create(['product_id' => $stile->id, 'requested_qty' => 2, 'committed_qty' => 2, 'consumed_qty' => 0]);
+        $this->assertEquals(2, $stile->fresh()->quantity_committed);
+
+        $frame->update(['date_completed' => today()]);
+        $door->update(['date_completed' => today()]);
+
+        $this->assertSame('fulfilled', $reservation->fresh()->status);
+        $this->assertEquals(5, $stile->fresh()->quantity_on_hand);
+        $this->assertEquals(0, $stile->fresh()->quantity_committed);
+    }
+
+    public function test_a_door_added_after_closing_holds_its_parts_again(): void
+    {
+        foreach ($this->opening(3) as $line) {
+            $line->update(['date_completed' => today()]);
+        }
+        $this->assertSame('fulfilled', JobReservation::first()->status);
+
+        $this->opening(4);
+
+        $this->assertSame('in_progress', JobReservation::first()->status);
+        $this->assertStock(17, 3);
+        $this->assertEquals(4, $this->hinge->fresh()->quantity_committed);
+    }
 }

@@ -129,6 +129,19 @@ class DoorFrameConfiguration extends Model
      * per opening (e.g. a pair = 2 Door elevations + 1 Frame elevation).
      * See ElevationConfigurationMatcher for how the link gets stamped.
      */
+    /**
+     * Whether every door on a job is built: each opening that isn't cancelled has work order lines, all complete.
+     * One with no lines yet still counts as open, unless it is archived.
+     */
+    public static function allFinishedForJob(int $businessJobId): bool
+    {
+        $openings = static::where('business_job_id', $businessJobId)->where('status', '!=', 'cancelled')
+            ->withCount(['elevations', 'elevations as open_lines_count' => fn ($q) => $q->whereNull('date_completed')])->get();
+
+        return $openings->isNotEmpty()
+            && $openings->every(fn ($c) => $c->open_lines_count === 0 && ($c->elevations_count > 0 || $c->archived));
+    }
+
     public function elevations()
     {
         return $this->hasMany(FdWoElevation::class, 'door_frame_configuration_id');
