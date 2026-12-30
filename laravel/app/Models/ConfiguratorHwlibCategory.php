@@ -9,6 +9,12 @@ class ConfiguratorHwlibCategory extends Model
 {
     use HasFactory;
 
+    public const PANIC = 'Panic';
+
+    public const PANIC_TRIM = 'Panic Trim';
+
+    public const STRIKE = 'Strike';
+
     protected $fillable = ['name', 'description', 'sort_order'];
 
     protected $casts = ['sort_order' => 'integer'];

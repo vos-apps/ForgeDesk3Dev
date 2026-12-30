@@ -476,6 +476,8 @@ class ConfiguratorHwlibAdminController extends Controller
             'by_others' => 'boolean',
             'handed' => 'boolean',
             'push_pull' => 'nullable|in:push,pull',
+            'strike_types' => 'nullable|array',
+            'strike_types.*' => 'in:'.implode(',', ConfiguratorHwlibItem::STRIKE_TYPES),
             'default_strike_item_id' => [
                 'nullable', 'integer', 'exists:configurator_hwlib_items,id',
                 function ($attribute, $value, $fail) use ($ignoreId) {

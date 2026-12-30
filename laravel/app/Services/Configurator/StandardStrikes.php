@@ -2,6 +2,8 @@
 
 namespace App\Services\Configurator;
 
+use App\Models\ConfiguratorHwlibCategory;
+use App\Models\ConfiguratorHwlibItem;
 use App\Models\ConfiguratorHwlibLink;
 use App\Models\DoorFrameConfiguration;
 use Illuminate\Support\Collection;
@@ -43,7 +45,8 @@ class StandardStrikes
     /**
      * The opening's links plus each item's default strike/cover that isn't linked (openings linked before
      * defaults were wired, or whose link was removed by mistake) — unsaved links attributed to the item they
-     * are the default for (`attached_to_link_id`). The BOM and the shop package both work from this list.
+     * are the default for (`attached_to_link_id`). A panic whose strike was chosen (see chosenFor) gets no
+     * default strike on top of it. The BOM and the shop package both work from this list.
      *
      * @param  Collection<int, ConfiguratorHwlibLink>  $links  with their item loaded
      * @return Collection<int, ConfiguratorHwlibLink>
@@ -56,6 +59,9 @@ class StandardStrikes
             foreach (['default_strike_item_id' => 'defaultStrikeItem', 'default_cover_item_id' => 'defaultCoverItem'] as $field => $relation) {
                 $defaultId = $link->item?->{$field};
                 if (! $defaultId || in_array($defaultId, $linkedItemIds, true) || ! ($default = $link->item->{$relation})) {
+                    continue;
+                }
+                if ($relation === 'defaultStrikeItem' && self::chosenFor($link->item, $link->leaf, $links)) {
                     continue;
                 }
                 $defaultLink = new ConfiguratorHwlibLink([
@@ -75,6 +81,26 @@ class StandardStrikes
         }
 
         return $links;
+    }
+
+    /**
+     * The strike picked for a panic in place of its default: another strike of the same make on the same leaf.
+     * Another make's strike (an electric one) says for itself what it replaces, see withoutReplaced.
+     *
+     * @param  Collection<int, ConfiguratorHwlibLink>  $links  with their item loaded
+     */
+    public static function chosenFor(ConfiguratorHwlibItem $panic, ?string $leaf, Collection $links): ?ConfiguratorHwlibLink
+    {
+        $maker = ConfiguratorHwlibItem::manufacturerKey($panic->manufacturer);
+        if ($maker === '' || $panic->category?->name !== ConfiguratorHwlibCategory::PANIC) {
+            return null;
+        }
+
+        return $links->first(fn ($l) => $l->item
+            && $l->item_id !== $panic->default_strike_item_id
+            && in_array($l->leaf, ['both', $leaf], true)
+            && ConfiguratorHwlibItem::manufacturerKey($l->item->manufacturer) === $maker
+            && $l->item->category?->name === ConfiguratorHwlibCategory::STRIKE);
     }
 
     /**

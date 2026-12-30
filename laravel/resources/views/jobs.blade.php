@@ -923,6 +923,7 @@
       </div>
     </div>
 
+    @include('configurator.partials.panic-companions')
     <script>
         const jobsCsrf = () => document.querySelector('meta[name="csrf-token"]')?.content || '';
         const jobsAPI = (url, opts = {}) => fetch(url, {
@@ -1856,6 +1857,8 @@
             const seq = rowEl.dataset.rowSeq;
             const itemId = rowEl.querySelector('.job-hwsi-item').value;
             const item = itemId ? hwlibFindItem(itemId) : null;
+            PanicCompanions.render(rowEl.querySelector('.job-hwsi-companions'), item, hwlibCategoriesCache || [],
+                [...document.querySelectorAll('#job-hwset-items .job-hwsi-item')].map(s => s.value));
             const functions = item?.functions || [];
             const wrap = rowEl.querySelector('.job-hwsi-functions-wrap');
             const container = rowEl.querySelector('.job-hwsi-functions');
@@ -1917,6 +1920,8 @@
             }
             const preselectedIds = (row?.functions || []).map(f => f.id);
             jobHwsiRenderFunctionPicker(rowEl, preselectedIds);
+            // A saved row's strike and trim are rows of their own; only a newly picked panic asks.
+            if (item) rowEl.querySelector('.job-hwsi-companions').innerHTML = '';
         }
 
         async function loadJobHwSets(jobId) {
@@ -2008,6 +2013,7 @@
                     <div class="row g-2 mt-1">
                         <div class="col-md-8"><input type="text" class="form-control form-control-sm job-hwsi-notes" placeholder="notes"></div>
                     </div>
+                    <div class="job-hwsi-companions"></div>
                     <div class="job-hwsi-functions-wrap mt-2" style="display:none">
                         <div class="job-hwsi-functions"></div>
                     </div>
@@ -2038,14 +2044,15 @@
         }
 
         function jobHwSetCollectItems() {
-            return Array.from(document.querySelectorAll('#job-hwset-items .job-hwset-item-row')).map(row => ({
+            const rows = Array.from(document.querySelectorAll('#job-hwset-items .job-hwset-item-row')).map(row => ({ el: row.querySelector('.job-hwsi-companions'), row: {
                 item_id: row.querySelector('.job-hwsi-item').value,
                 quantity: parseInt(row.querySelector('.job-hwsi-qty').value || 1, 10),
                 series: row.querySelector('.job-hwsi-series').value,
                 leaf: row.querySelector('.job-hwsi-leaf').value,
                 notes: row.querySelector('.job-hwsi-notes').value || null,
                 function_ids: jobHwsiCollectFunctionIds(row),
-            })).filter(r => r.item_id);
+            } })).filter(r => r.row.item_id);
+            return PanicCompanions.expand(rows);
         }
 
         // Tracks which job's Hardware Set modal is currently open, since the

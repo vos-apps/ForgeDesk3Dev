@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Models\ConfiguratorHwlibCategory;
 use App\Models\ConfiguratorHwlibItem;
 use App\Models\ConfiguratorHwlibLink;
 use App\Models\ConfiguratorHwlibLinkValue;
@@ -2976,11 +2977,21 @@ class DoorFrameConfigurationController extends Controller
             'values.*.value_text' => 'nullable|string',
             'function_ids' => 'nullable|array',
             'function_ids.*' => 'integer|exists:configurator_hwlib_functions,id',
+            // The strike and trim that go with a panic.
+            'strike_item_id' => 'nullable|integer|exists:configurator_hwlib_items,id',
+            'trim_item_id' => 'nullable|integer|exists:configurator_hwlib_items,id',
         ]);
+        $validator->after(function ($v) use ($request) {
+            if ($v->errors()->isEmpty()) {
+                foreach ($this->panicCompanionErrors($request) as $field => $message) {
+                    $v->errors()->add($field, $message);
+                }
+            }
+        });
 
         if ($validator->fails()) {
             return response()->json([
-                'message' => 'Validation failed',
+                'message' => $validator->errors()->first(),
                 'errors' => $validator->errors(),
             ], 422);
         }
@@ -3022,12 +3033,35 @@ class DoorFrameConfigurationController extends Controller
             $link->functions()->sync($request->input('function_ids'));
         }
 
-        // An item's default strike/cover (e.g. a lock body's cover, a panic device's strike) is
-        // added alongside it the first time, unless that item is already on this opening.
         $addedDefaults = [];
+        foreach (['strike_item_id' => 'strike', 'trim_item_id' => 'trim'] as $field => $label) {
+            $companionId = $request->input($field);
+            $covered = fn () => ConfiguratorHwlibLink::where('configuration_id', $config->id)->where('item_id', $companionId)
+                ->whereIn('leaf', ['both', $link->leaf])->exists();
+            if (! $companionId || $covered()) {
+                continue;
+            }
+            $companion = ConfiguratorHwlibLink::create([
+                'configuration_id' => $config->id,
+                'item_id' => $companionId,
+                'quantity' => $quantity,
+                'series' => $link->series,
+                'leaf' => $link->leaf,
+            ]);
+            $addedDefaults[] = ['link_id' => $companion->id, 'item_id' => (int) $companionId, 'role' => $label];
+        }
+
+        // An item's default strike/cover (e.g. a lock body's cover, a panic device's strike) is
+        // added alongside it the first time, unless that item is already on this opening or a panic's
+        // strike was chosen instead.
         foreach (['default_strike_item_id' => 'strike', 'default_cover_item_id' => 'cover'] as $field => $label) {
             $defaultId = $item?->{$field};
             if (! $defaultId || ConfiguratorHwlibLink::where('configuration_id', $config->id)->where('item_id', $defaultId)->exists()) {
+                continue;
+            }
+            if ($label === 'strike' && ($request->filled('strike_item_id') || \App\Services\Configurator\StandardStrikes::chosenFor(
+                $item, $link->leaf, ConfiguratorHwlibLink::with('item.category')->where('configuration_id', $config->id)->get()
+            ))) {
                 continue;
             }
             $default = ConfiguratorHwlibLink::create([
@@ -3047,6 +3081,39 @@ class DoorFrameConfigurationController extends Controller
             'hardware_link' => $this->formatHardwareLink($link),
             'added_defaults' => $addedDefaults,
         ], 201);
+    }
+
+    /**
+     * Why the strike or trim sent with a new hardware item can't go with it, by field.
+     *
+     * @return array<string, string>
+     */
+    private function panicCompanionErrors(Request $request): array
+    {
+        $find = fn (string $field) => $request->filled($field) ? ConfiguratorHwlibItem::with('category')->find($request->input($field)) : null;
+        $item = $find('item_id');
+        $strike = $find('strike_item_id');
+        $trim = $find('trim_item_id');
+        if (! $strike && ! $trim) {
+            return [];
+        }
+        if ($item->category?->name !== ConfiguratorHwlibCategory::PANIC) {
+            return ['item_id' => 'Only a panic takes a strike and trim with it.'];
+        }
+
+        $errors = [];
+        if ($strike && $strike->category?->name !== ConfiguratorHwlibCategory::STRIKE) {
+            $errors['strike_item_id'] = 'The strike must be in the Strike category.';
+        } elseif ($strike && $item->default_strike_item_id && $strike->id !== $item->default_strike_item_id
+            && ConfiguratorHwlibItem::manufacturerKey($strike->manufacturer) !== ConfiguratorHwlibItem::manufacturerKey($item->manufacturer)) {
+            // Its default would still be added to the parts list, see StandardStrikes::chosenFor.
+            $errors['strike_item_id'] = 'The strike must be from the same manufacturer as the panic.';
+        }
+        if ($trim && $trim->category?->name !== ConfiguratorHwlibCategory::PANIC_TRIM) {
+            $errors['trim_item_id'] = 'The trim must be in the Panic Trim category.';
+        }
+
+        return $errors;
     }
 
     /**

@@ -137,6 +137,7 @@
 @include('configurator.partials.frame-catalog-modals')
 @include('configurator.partials.hwlib-admin-modals')
 @include('configurator.partials.manufacturer-select')
+@include('configurator.partials.panic-companions')
 <script>
   function esc(s) {
     const d = document.createElement('div');

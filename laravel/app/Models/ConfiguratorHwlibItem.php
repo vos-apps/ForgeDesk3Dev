@@ -9,11 +9,14 @@ class ConfiguratorHwlibItem extends Model
 {
     use HasFactory;
 
+    /** Panic types (Panic subcategories) a strike can be made for. */
+    public const STRIKE_TYPES = ['Rim', 'Mortise', 'CVR'];
+
     protected $fillable = [
         'category_id', 'subcategory_id', 'name', 'manufacturer', 'model_number', 'pn', 'notes',
         'active', 'needs_review', 'vos_standard', 'finishes', 'min_width', 'max_width',
         'min_height', 'max_height', 'field_install', 'by_others', 'handed', 'push_pull',
-        'default_strike_item_id', 'default_cover_item_id', 'replaces_strike_for',
+        'default_strike_item_id', 'default_cover_item_id', 'replaces_strike_for', 'strike_types',
     ];
 
     protected $casts = [
@@ -29,6 +32,7 @@ class ConfiguratorHwlibItem extends Model
         'by_others' => 'boolean',
         'handed' => 'boolean',
         'replaces_strike_for' => 'array',
+        'strike_types' => 'array',
     ];
 
     /** "Von Duprin", "VonDuprin" and "VON-DUPRIN" are the same maker. */

@@ -180,6 +180,12 @@
               <select class="form-select" id="hwlib-item-cover"><option value="">— none —</option></select>
             </div>
           </div>
+          <div class="mb-3" id="hwlib-item-striketypes-wrap" style="display:none">
+            <div class="form-label">Fits panic type <span class="text-muted">(which panics offer this strike; none ticked = not set)</span></div>
+            @foreach (\App\Models\ConfiguratorHwlibItem::STRIKE_TYPES as $type)
+              <label class="form-check form-check-inline"><input class="form-check-input hwlib-item-striketype" type="checkbox" value="{{ $type }}"><span class="form-check-label">{{ $type }}</span></label>
+            @endforeach
+          </div>
           <div class="row" id="hwlib-item-pushpull-wrap" style="display:none">
             <div class="col-md-6 mb-3"><label class="form-label">Push or pull? <span class="text-muted">(limits the prep values asked for)</span></label>
               <select class="form-select" id="hwlib-item-pushpull" onchange="hwItemRenderValueInputs()">

@@ -730,6 +730,8 @@
     const byGroup = {};
     variables.forEach(v => { (byGroup[v.group_name] ||= []).push(v); });
 
+    document.getElementById('hwlib-item-striketypes-wrap').style.display = hwFindCategory(categoryId)?.name === 'Strike' ? '' : 'none';
+
     const wrap = document.getElementById('hwlib-item-values');
     wrap.innerHTML = Object.keys(byGroup).sort().map(group => `
       <div class="col-12"><div class="fw-bold small text-muted mt-2">${esc(group)}</div></div>
@@ -1213,6 +1215,7 @@
     document.getElementById('hwlib-item-byothers').checked = !!i?.by_others;
     document.getElementById('hwlib-item-handed').checked = !!i?.handed;
     document.getElementById('hwlib-item-pushpull').value = i?.push_pull || '';
+    document.querySelectorAll('.hwlib-item-striketype').forEach(cb => { cb.checked = (i?.strike_types || []).includes(cb.value); });
 
     const itemOptions = (excludeId, keep = x => true) => hwItems.filter(x => x.id != excludeId && keep(x)).map(x => `<option value="${x.id}">${esc(x.name)}</option>`).join('');
     // Only items in the Strike category can be a default strike.
@@ -1258,6 +1261,8 @@
       push_pull: hwCategoryHasSides(document.getElementById('hwlib-item-category').value) ? (document.getElementById('hwlib-item-pushpull').value || null) : null,
       default_strike_item_id: document.getElementById('hwlib-item-strike').value || null,
       default_cover_item_id: document.getElementById('hwlib-item-cover').value || null,
+      strike_types: hwFindCategory(document.getElementById('hwlib-item-category').value)?.name === 'Strike'
+        ? [...document.querySelectorAll('.hwlib-item-striketype:checked')].map(cb => cb.value) : null,
       finishes: [],
     };
     try {
@@ -1785,6 +1790,14 @@
     const rowEl = selectEl.closest('.hwlib-set-item-row');
     hwSiRenderFunctions(rowEl, selectEl.value, []);
     hwSiRenderValues(rowEl, selectEl.value, []);
+    hwSiRenderCompanions(rowEl, selectEl.value);
+  }
+
+  // A newly picked panic asks for its strike and trim; saving adds them to the set as rows of their own.
+  function hwSiRenderCompanions(rowEl, itemId) {
+    PanicCompanions.render(rowEl.querySelector('.hwlib-si-companions'), itemId ? hwFindItem(itemId) : null,
+      hwCategories.map(c => ({ ...c, items: hwItems.filter(i => i.category_id == c.id) })),
+      [...document.querySelectorAll('#hwlib-set-items .hwlib-si-part')].map(s => s.value));
   }
 
   function hwSiToggleQuickAdd(link) {
@@ -1819,6 +1832,7 @@
       partSelect.innerHTML = hwSiPartOptionsHtml(categoryId, res.item.manufacturer, res.item.id);
       hwSiRenderFunctions(rowEl, res.item.id, []);
       hwSiRenderValues(rowEl, res.item.id, []);
+      hwSiRenderCompanions(rowEl, res.item.id);
 
       rowEl.querySelector('.hwlib-si-quickadd-form').classList.add('d-none');
       rowEl.querySelector('.hwlib-si-qa-mfr').value = '';
@@ -1879,6 +1893,7 @@
             <button type="button" class="btn btn-sm btn-link text-muted" onclick="hwSiToggleQuickAdd(this)">Cancel</button>
           </div>
         </div>
+        <div class="hwlib-si-companions"></div>
         <div class="hwlib-si-functions mt-2"></div>
         <div class="hwlib-si-values mt-1"></div>
       </div>`;
@@ -1919,7 +1934,7 @@
   }
 
   function hwSetCollectItems() {
-    return Array.from(document.querySelectorAll('.hwlib-set-item-row'))
+    const rows = Array.from(document.querySelectorAll('.hwlib-set-item-row'))
       .map(row => {
         const radios = Array.from(row.querySelectorAll('.hwlib-si-func-radio:checked')).map(r => r.value).filter(Boolean);
         const checks = Array.from(row.querySelectorAll('.hwlib-si-func-cb:checked')).map(c => c.value);
@@ -1929,7 +1944,7 @@
           value_text: el.dataset.matrix ? hwMatrixCollect(el) : el.value,
         })).filter(v => v.value_text !== '' && v.value_text != null);
 
-        return {
+        return { el: row.querySelector('.hwlib-si-companions'), row: {
           id: row.dataset.setItemId ? parseInt(row.dataset.setItemId, 10) : undefined,
           values,
           item_id: row.querySelector('.hwlib-si-part').value,
@@ -1938,9 +1953,10 @@
           leaf: row.querySelector('.hwlib-si-leaf').value,
           notes: row.querySelector('.hwlib-si-notes').value || null,
           function_ids: [...radios, ...checks].map(v => parseInt(v, 10)),
-        };
+        } };
       })
-      .filter(r => r.item_id);
+      .filter(r => r.row.item_id);
+    return PanicCompanions.expand(rows);
   }
 
   function hwSetOpenModal(id) {

@@ -599,6 +599,7 @@
                         <button type="button" class="btn btn-sm btn-outline-primary" onclick="fbHwQuickAddSave()">Add</button>
                       </div>
                     </div>
+                    <div class="col-12" id="fb-hw-companions"></div>
                     <div class="col-12" id="fb-hw-functions-wrap" style="display:none">
                       <label class="form-label mb-1">Functions</label>
                       <div id="fb-hw-functions" class="d-flex flex-wrap gap-3"></div>
@@ -956,6 +957,7 @@
 </style>
 @endif
 @include('configurator.partials.manufacturer-select')
+@include('configurator.partials.panic-companions')
 <script>
 const FB_SPLIT = @json($split);
 let fbConfigs = [];
@@ -1312,6 +1314,7 @@ function fbFindHwItem(id) {
 function fbRenderHwFunctionPicker() {
   const itemId = document.getElementById('fb-hw-item').value;
   const item = itemId ? fbFindHwItem(itemId) : null;
+  PanicCompanions.render(document.getElementById('fb-hw-companions'), item, fbHwCategories, (fbSelectedDetail?.hardware_links || []).map(l => l.item.id));
   const functions = item?.functions || [];
   const wrap = document.getElementById('fb-hw-functions-wrap');
   const container = document.getElementById('fb-hw-functions');
@@ -1661,6 +1664,7 @@ document.getElementById('fb-hardware-add-form').addEventListener('submit', async
     leaf: document.getElementById('fb-hw-leaf').value,
     quantity: parseInt(document.getElementById('fb-hw-qty').value || 1, 10),
     function_ids: fbCollectHwFunctionIds(),
+    ...PanicCompanions.read(document.getElementById('fb-hw-companions')),
   };
   if (!payload.item_id) { showNotification('Select an item first', 'warning'); return; }
   try {
