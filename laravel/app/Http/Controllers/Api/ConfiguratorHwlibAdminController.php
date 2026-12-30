@@ -384,6 +384,7 @@ class ConfiguratorHwlibAdminController extends Controller
             'file' => ['required', 'file', 'max:51200', $this->safeExtensionRule()],
             'doc_type' => 'required|in:'.implode(',', array_keys(ConfiguratorHwlibItemDocument::TYPES)),
             'title' => 'nullable|string|max:255',
+            'print_with_package' => 'nullable|boolean',
         ]);
 
         $file = $request->file('file');
@@ -401,6 +402,7 @@ class ConfiguratorHwlibAdminController extends Controller
             'file_size' => $file->getSize(),
             'file_mime' => $file->getMimeType(),
             'uploaded_by' => $request->user()?->id,
+            'print_with_package' => $request->has('print_with_package') ? $request->boolean('print_with_package') : $request->input('doc_type') === 'template',
         ]);
 
         return response()->json(['documents' => $item->documents()->get()], 201);
@@ -412,6 +414,7 @@ class ConfiguratorHwlibAdminController extends Controller
         $data = $request->validate([
             'doc_type' => 'required|in:'.implode(',', array_keys(ConfiguratorHwlibItemDocument::TYPES)),
             'title' => 'required|string|max:255',
+            'print_with_package' => 'sometimes|boolean',
         ]);
         $doc->update($data);
 

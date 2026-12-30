@@ -71,4 +71,16 @@ class HwlibItemDocumentTest extends TestCase
         $this->deleteJson("/api/v1/config/hwlib-items/{$this->item->id}")->assertOk();
         Storage::disk('public')->assertMissing($path);
     }
+
+    public function test_templates_print_with_the_package_unless_turned_off(): void
+    {
+        $doc = $this->upload()->assertJsonPath('documents.0.print_with_package', true)->json('documents.0');
+        $this->upload('guide.pdf', ['doc_type' => 'instructions'])->assertJsonPath('documents.0.print_with_package', false);
+
+        $url = "/api/v1/config/hwlib-item-documents/{$doc['id']}";
+        $this->putJson($url, ['doc_type' => 'template', 'title' => 'T', 'print_with_package' => false])->assertOk();
+        $this->assertFalse($this->item->documents()->find($doc['id'])->print_with_package);
+        $this->putJson($url, ['doc_type' => 'template', 'title' => 'Renamed'])->assertOk();
+        $this->assertFalse($this->item->documents()->find($doc['id'])->print_with_package);
+    }
 }

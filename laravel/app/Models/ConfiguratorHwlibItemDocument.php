@@ -14,15 +14,21 @@ class ConfiguratorHwlibItemDocument extends Model
         'other' => 'Other',
     ];
 
-    protected $fillable = ['item_id', 'doc_type', 'title', 'file_name', 'file_path', 'file_size', 'file_mime', 'uploaded_by'];
+    protected $fillable = ['item_id', 'doc_type', 'title', 'file_name', 'file_path', 'file_size', 'file_mime', 'uploaded_by', 'print_with_package'];
 
-    protected $casts = ['file_size' => 'integer'];
+    protected $casts = ['file_size' => 'integer', 'print_with_package' => 'boolean'];
 
     protected $appends = ['url'];
 
     public function item()
     {
         return $this->belongsTo(ConfiguratorHwlibItem::class, 'item_id');
+    }
+
+    /** Only PDFs can be joined into the package's template file. */
+    public function isPdf(): bool
+    {
+        return strtolower(pathinfo($this->file_path, PATHINFO_EXTENSION)) === 'pdf';
     }
 
     public function getUrlAttribute(): string

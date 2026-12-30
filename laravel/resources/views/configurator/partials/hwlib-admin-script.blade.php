@@ -1156,7 +1156,9 @@
         <span class="badge bg-blue-lt">${esc(HW_DOC_TYPES[d.doc_type] || d.doc_type)}</span>
         <a href="${esc(d.url)}" target="_blank" rel="noopener">${esc(d.title)}</a>
         <span class="text-muted small">${esc(d.file_name)} ${fmt(d.file_size)}</span>
-        <button type="button" class="btn btn-sm btn-icon text-danger ms-auto" title="Delete" onclick="hwItemDeleteDoc(${d.id})"><i class="ti ti-trash"></i></button>
+        ${/\.pdf$/i.test(d.file_path) ? `<label class="form-check mb-0 ms-auto text-nowrap" title="Print this document with the fabrication package">
+          <input class="form-check-input" type="checkbox" ${d.print_with_package ? 'checked' : ''} onchange="hwItemSetDocPrint(${d.id}, this)"><span class="form-check-label small">Print with package</span></label>` : '<span class="ms-auto"></span>'}
+        <button type="button" class="btn btn-sm btn-icon text-danger" title="Delete" onclick="hwItemDeleteDoc(${d.id})"><i class="ti ti-trash"></i></button>
       </div>`).join('') || '<div class="text-muted small">No documents yet.</div>';
   }
   function hwItemSetDocs(itemId, docs) {
@@ -1184,6 +1186,18 @@
       document.getElementById('hwlib-doc-title').value = '';
     } catch (err) { showNotification(err.message, 'danger'); }
     finally { btn.disabled = false; }
+  }
+  async function hwItemSetDocPrint(docId, box) {
+    const itemId = document.getElementById('hwlib-item-id').value;
+    const doc = (hwFindItem(itemId)?.documents || []).find(d => d.id === docId);
+    if (!doc) return;
+    box.disabled = true;
+    try {
+      const res = await authenticatedFetch(`/config/hwlib-item-documents/${docId}`, {
+        method: 'PUT', body: JSON.stringify({ doc_type: doc.doc_type, title: doc.title, print_with_package: box.checked }),
+      });
+      hwItemSetDocs(itemId, res.documents);
+    } catch (err) { box.checked = !box.checked; box.disabled = false; showNotification(err.message, 'danger'); }
   }
   async function hwItemDeleteDoc(docId) {
     if (!confirm('Delete this document?')) return;
